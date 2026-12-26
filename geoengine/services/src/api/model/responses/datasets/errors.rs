@@ -39,9 +39,21 @@ pub enum CreateDatasetError {
     MdVariableCountMismatch { variables: usize, bands: usize },
     #[error(
         invalid_input,
-        "MD variable '{variable}' has an invalid axis mapping: {details}"
+        caused_by,
+        "MD variable '{variable}' has an invalid axis mapping"
     )]
-    MdVariableAxisMappingInvalid { variable: String, details: String },
+    MdVariableAxisMappingInvalid {
+        variable: String,
+        source: geoengine_operators::source::MdAxisMappingError,
+    },
+    #[error(
+        invalid_input,
+        caused_by,
+        "The variables of the MD dataset cannot be queried together"
+    )]
+    MdVariablesInvalid {
+        source: geoengine_operators::source::MdVariablesError,
+    },
 }
 
 problem_response_error!(CreateDatasetError);
@@ -180,6 +192,8 @@ fn is_bad_tile_file(error: &GdalProcessPoolError) -> bool {
                             | IpcProcessGdalErrorKind::InvalidDataset,
                         ..
                     } | IpcProcessError::NonFiniteMdCoordinate { .. }
+                        | IpcProcessError::TooManyMdCoordinates { .. }
+                        | IpcProcessError::DataType { .. }
                 )
         }
         GdalProcessPoolError::IpcError { .. }
@@ -241,11 +255,29 @@ pub enum AddDatasetMdTilesError {
         file_path: String,
     },
     #[error(
+        invalid_input,
+        "MD tile '{file_path}' declares the spatial partition {declared:?}, but its geo transform and size give {expected:?}, in the file's own coordinates"
+    )]
+    MdTileSpatialPartitionMismatch {
+        declared: geoengine_datatypes::primitives::SpatialPartition2D,
+        expected: geoengine_datatypes::primitives::SpatialPartition2D,
+        file_path: String,
+    },
+    #[error(
         wrapping,
         "MD tile '{file_path}' cannot be presented with the dataset's wrap setting"
     )]
     MdTileUnpresentable {
         source: geoengine_operators::source::MultiDimensionalGdalSourceError,
+        file_path: String,
+    },
+    #[error(
+        invalid_input,
+        "MD tile '{file_path}' has an array of type {found:?}, but the dataset declares {expected:?}"
+    )]
+    MdTileDataTypeMismatch {
+        expected: geoengine_datatypes::raster::RasterDataType,
+        found: geoengine_datatypes::raster::RasterDataType,
         file_path: String,
     },
     #[error(
@@ -259,9 +291,13 @@ pub enum AddDatasetMdTilesError {
     },
     #[error(
         invalid_input,
-        "MD tile '{file_path}' has an invalid axis mapping: {details}"
+        caused_by,
+        "MD tile '{file_path}' does not fit the axis mapping of its variable"
     )]
-    MdTileAxisMappingInvalid { details: String, file_path: String },
+    MdTileAxisMappingInvalid {
+        source: geoengine_operators::source::MdAxisMappingError,
+        file_path: String,
+    },
     #[error(
         invalid_input,
         "MD tile '{file_path}' declares an (x, y) size of {declared:?}, but its array has {found:?}"
@@ -297,7 +333,7 @@ pub enum AddDatasetMdTilesError {
     MdTileMissingTimeSteps { file_path: String },
     #[error(
         invalid_input,
-        "MD tile '{file_path}' declares time steps with a gap or an inverted step; a file's \
+        "MD tile '{file_path}' declares time steps with a gap, or an inverted or empty step; a file's \
          slices must be consecutive, since the reader maps a requested time step to a slice by \
          offset"
     )]

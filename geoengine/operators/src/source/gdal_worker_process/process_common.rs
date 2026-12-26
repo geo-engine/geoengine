@@ -64,24 +64,49 @@ pub enum MdAxisMapping {
     },
 }
 
+/// Why an axis mapping is invalid, on its own or for an array.
+#[classified_error(strict)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub enum MdAxisMappingError {
+    #[error(
+        invalid_input,
+        "The axis mapping must contain exactly one X and one Y, and at most one Time axis; found {x} X, {y} Y and {time} Time"
+    )]
+    AxisRoles { x: usize, y: usize, time: usize },
+
+    #[error(
+        invalid_input,
+        "The axis mapping has {entries} entries for an array with {dimensions} dimensions"
+    )]
+    DimensionCount { entries: usize, dimensions: usize },
+
+    #[error(
+        invalid_input,
+        "The fixed index {index} for dimension {dimension} is outside its size {size}"
+    )]
+    FixedIndexOutOfRange {
+        index: u64,
+        dimension: usize,
+        size: usize,
+    },
+}
+
 /// Validates the roles of an axis mapping: exactly one X, exactly one Y, at most one Time.
 ///
 /// Needs no axis sizes, so it also runs where the array is not opened (e.g. external MD rows).
-pub fn validate_md_axis_roles(mapping: &[MdAxisMapping]) -> Result<(), String> {
-    let (mut x_count, mut y_count, mut z_count) = (0, 0, 0);
+pub fn validate_md_axis_roles(mapping: &[MdAxisMapping]) -> Result<(), MdAxisMappingError> {
+    let (mut x, mut y, mut time) = (0, 0, 0);
     for role in mapping {
         match role {
-            MdAxisMapping::X => x_count += 1,
-            MdAxisMapping::Y => y_count += 1,
-            MdAxisMapping::Time => z_count += 1,
+            MdAxisMapping::X => x += 1,
+            MdAxisMapping::Y => y += 1,
+            MdAxisMapping::Time => time += 1,
             MdAxisMapping::Fixed { .. } => {}
         }
     }
 
-    if (x_count, y_count) != (1, 1) || z_count > 1 {
-        return Err(format!(
-            "axis mapping must contain exactly one X and one Y, and at most one Time axis; found {x_count} X, {y_count} Y and {z_count} Time"
-        ));
+    if (x, y) != (1, 1) || time > 1 {
+        return Err(MdAxisMappingError::AxisRoles { x, y, time });
     }
 
     Ok(())
@@ -91,22 +116,23 @@ pub fn validate_md_axis_roles(mapping: &[MdAxisMapping]) -> Result<(), String> {
 pub fn validate_md_axis_mapping(
     mapping: &[MdAxisMapping],
     axis_sizes: &[usize],
-) -> Result<(), String> {
+) -> Result<(), MdAxisMappingError> {
     if mapping.len() != axis_sizes.len() {
-        return Err(format!(
-            "axis mapping has {} entries for an array with {} dimensions",
-            mapping.len(),
-            axis_sizes.len()
-        ));
+        return Err(MdAxisMappingError::DimensionCount {
+            entries: mapping.len(),
+            dimensions: axis_sizes.len(),
+        });
     }
 
-    for (axis, (&role, &size)) in mapping.iter().zip(axis_sizes).enumerate() {
+    for (dimension, (&role, &size)) in mapping.iter().zip(axis_sizes).enumerate() {
         if let MdAxisMapping::Fixed { index } = role
             && !usize::try_from(index).is_ok_and(|index| index < size)
         {
-            return Err(format!(
-                "fixed index {index} for dimension {axis} is outside its size {size}"
-            ));
+            return Err(MdAxisMappingError::FixedIndexOutOfRange {
+                index,
+                dimension,
+                size,
+            });
         }
     }
 
@@ -184,7 +210,7 @@ pub struct MdArrayRead {
 pub enum GdalHeaderKind {
     /// The data type and levels of band `rasterband_channel` and the dataset's CRS.
     Raster,
-    /// The shape and declared CRS of the MD array `array_name` (in `group`).
+    /// The data type, shape and declared CRS of the MD array `array_name` (in `group`).
     MdArray {
         group: Option<String>,
         array_name: String,
@@ -315,9 +341,11 @@ pub struct RasterLevelLayout {
     pub block_size_y: usize,
 }
 
-/// The shape and declared CRS of a multidim array, as read from its header.
+/// The data type, shape and declared CRS of a multidim array, as read from its header.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct MdArrayInfo {
+    /// the stored type, before scale and offset are applied, as an MD read returns its values
+    pub data_type: RasterDataType,
     /// the size of each array dimension, in source order
     pub axis_sizes: Vec<usize>,
     /// the array's CRS as GDAL resolves it, else its `crs`, `spatial_ref` or `grid_mapping`
@@ -774,6 +802,16 @@ pub enum IpcProcessError {
 
     #[error(
         internal,
+        caused_by,
+        "The axis mapping does not fit the MD array '{array}'"
+    )]
+    InvalidMdAxisMapping {
+        array: String,
+        source: MdAxisMappingError,
+    },
+
+    #[error(
+        internal,
         "File {file} has no overview level {factor}, but its dataset declares it"
     )]
     MissingOverviewLevel { file: String, factor: NonZeroUsize },
@@ -801,6 +839,16 @@ pub enum IpcProcessError {
         "The coordinate variable of MD dimension `{dimension}` is not finite"
     )]
     NonFiniteMdCoordinate { dimension: String },
+
+    #[error(
+        internal,
+        "The coordinate variable of MD dimension `{dimension}` has {size} values, more than the {limit} that are read"
+    )]
+    TooManyMdCoordinates {
+        dimension: String,
+        size: usize,
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for IpcProcessGdalErrorKind {
@@ -1058,7 +1106,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn md_axis_mapping_survives_ipc_encoding() {
+    fn it_keeps_md_axis_mappings_over_ipc() {
         let mapping = vec![
             MdAxisMapping::Time,
             MdAxisMapping::Fixed { index: 3 },
@@ -1072,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_md_axis_mapping_cases() {
+    fn it_validates_md_axis_mappings() {
         use MdAxisMapping::{Fixed, Time, X, Y};
 
         assert!(validate_md_axis_mapping(&[Y, X], &[10, 20]).is_ok());
@@ -1089,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_md_axis_roles_needs_no_sizes() {
+    fn it_validates_md_axis_roles_without_sizes() {
         use MdAxisMapping::{Fixed, Time, X, Y};
 
         assert!(validate_md_axis_roles(&[Y, X]).is_ok());

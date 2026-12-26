@@ -2231,7 +2231,7 @@ mod tests {
     /// which requests share a result and must tell apart every read that returns different
     /// data.
     #[test]
-    fn routing_groups_by_file_and_sharing_by_read() {
+    fn it_routes_by_file_and_shares_by_read() {
         let mut other_array = md_message(0);
         let GdalRequest::Read {
             kind:

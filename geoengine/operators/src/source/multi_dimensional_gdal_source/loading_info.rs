@@ -2,8 +2,9 @@ use geoengine_datatypes::primitives::{
     CacheHint, CacheTtlSeconds, RasterQueryRectangle, TimeInterval,
 };
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 
-use super::error::MultiDimensionalGdalSourceError;
+use super::error::{InvalidVariables, MdVariablesError, MultiDimensionalGdalSourceError};
 use super::reader::MdTileRequest;
 use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, MdAxisMapping};
@@ -36,6 +37,32 @@ pub struct MdVariable {
     pub axis_mapping: Vec<MdAxisMapping>,
 }
 
+/// Checks what the variables of a dataset have to share to be queried together: unique names, and
+/// a time axis in all of them or in none.
+pub fn validate_md_variables(variables: &[MdVariable]) -> Result<(), MdVariablesError> {
+    for (i, variable) in variables.iter().enumerate() {
+        if variables[..i]
+            .iter()
+            .any(|other| other.name == variable.name)
+        {
+            return Err(MdVariablesError::DuplicateVariableName {
+                name: variable.name.clone(),
+            });
+        }
+    }
+    // shortcut: every variable's time axis is the one shared `time_steps`, so a variable
+    // with a `Time` dimension cannot be mixed with one that has none, upgrade when each
+    // variable can carry its own axis
+    let with_time = variables
+        .iter()
+        .filter(|variable| variable.axis_mapping.contains(&MdAxisMapping::Time))
+        .count();
+    if with_time != 0 && with_time != variables.len() {
+        return Err(MdVariablesError::MixedZAxisKinds);
+    }
+    Ok(())
+}
+
 /// One MD array file together with its slice range within the concatenated z axis.
 /// `z_start`/`z_end` are *global* indices into `MdLoadingInfo::time_steps`; `output_band` is
 /// the Geo Engine output band this file's variable maps to (0 for single-variable datasets).
@@ -54,11 +81,11 @@ pub struct MdDatasetFile {
     /// `local_z = (gz - z_start) + local_offset` maps a global z to the file's z dimension
     #[serde(default)]
     pub local_offset: usize,
-    /// the file's own time axis, one interval per z slice
-    pub steps: Vec<TimeInterval>,
     /// index into `GdalMdMetaData::variables` of the variable this file holds
     #[serde(default)]
     pub output_band: u32,
+    /// where files of one band overlap in a time step, the one with the higher `z_index` wins
+    pub z_index: i64,
 }
 
 /// The query for an `MdLoadingInfo`. Set `fetch_files` to false to get only the time steps,
@@ -98,16 +125,7 @@ impl MdLoadingInfo {
         cache_ttl: Option<CacheTtlSeconds>,
         wrap: bool,
     ) -> Result<Self, MultiDimensionalGdalSourceError> {
-        for (i, variable) in variables.iter().enumerate() {
-            if variables[..i]
-                .iter()
-                .any(|other| other.name == variable.name)
-            {
-                return Err(MultiDimensionalGdalSourceError::DuplicateVariableName {
-                    name: variable.name.clone(),
-                });
-            }
-        }
+        validate_md_variables(&variables).context(InvalidVariables)?;
         if let Some(file) = files
             .iter()
             .find(|f| f.output_band as usize >= variables.len())
@@ -117,44 +135,22 @@ impl MdLoadingInfo {
                 count: variables.len(),
             });
         }
-        // shortcut: every variable's time axis is the one shared `time_steps`, so a variable
-        // with a `Time` dimension cannot be mixed with one that has none, upgrade when each
-        // variable can carry its own axis
-        let with_time = variables
-            .iter()
-            .filter(|variable| variable.axis_mapping.contains(&MdAxisMapping::Time))
-            .count();
-        if with_time != 0 && with_time != variables.len() {
-            return Err(MultiDimensionalGdalSourceError::MixedZAxisKinds);
-        }
 
         debug_assert!(!time_steps.is_empty(), "time_steps must not be empty");
         debug_assert!(
             time_steps.windows(2).all(|w| w[0] <= w[1]),
             "time_steps must be sorted"
         );
-        let mut bands: Vec<u32> = files.iter().map(|f| f.output_band).collect();
-        bands.sort_unstable();
-        bands.dedup();
-        for band in bands {
-            let band_files: Vec<&MdDatasetFile> =
-                files.iter().filter(|f| f.output_band == band).collect();
-            // ordered by z_start, possibly overlapping (spatial mosaic), and *not* contiguous:
-            // a z index that no file covers is a gap-filling step that `z_slices` reports with
-            // no files, and the reader turns into an empty tile
-            debug_assert!(
-                band_files.windows(2).all(|w| w[0].z_start <= w[1].z_start),
-                "files of a band must be ordered by z_start"
-            );
-            debug_assert!(
-                band_files.iter().all(|f| {
-                    let slices = f.z_end - f.z_start;
-                    f.steps.len() >= f.local_offset + slices
-                }),
-                "a file must have at least one time interval per z slice"
-            );
-        }
-
+        // possibly overlapping (spatial mosaic), and *not* contiguous: a z index that no file covers
+        // is a gap-filling step that `z_slices` reports with no files, and the reader turns into an
+        // empty tile
+        debug_assert!(
+            (0..variables.len()).all(|band| files
+                .iter()
+                .filter(|f| f.output_band as usize == band)
+                .is_sorted_by_key(|f| f.z_start)),
+            "files of a band must be ordered by z_start"
+        );
         debug_assert!(
             files
                 .iter()
@@ -212,7 +208,7 @@ impl MdLoadingInfo {
     /// Maps each ascending global z index to every file of `output_band` that holds it, with
     /// the file-local z index in each; a z index that no file covers maps to no files.
     /// Several files hold one z index when they are spatial pieces of the same time step;
-    /// the reader blits them into one tile.
+    /// the reader blits them into one tile, so they are in ascending `z_index` order.
     #[must_use]
     pub fn z_slices(&self, global_z: &[usize], output_band: u32) -> Vec<ZSlice> {
         // candidate files of the requested band, sorted by z_start.
@@ -237,10 +233,15 @@ impl MdLoadingInfo {
             .map(|&gz| {
                 let first = candidates.partition_point(|&i| self.files[i].z_start + longest <= gz);
                 let last = candidates.partition_point(|&i| self.files[i].z_start <= gz);
-                let covering = candidates[first..last]
+                let mut covering: Vec<usize> = candidates[first..last]
                     .iter()
-                    .filter(|&&i| gz < self.files[i].z_end)
-                    .map(|&file_idx| {
+                    .copied()
+                    .filter(|&i| gz < self.files[i].z_end)
+                    .collect();
+                covering.sort_by_key(|&i| self.files[i].z_index);
+                let reads = covering
+                    .into_iter()
+                    .map(|file_idx| {
                         let file = &self.files[file_idx];
                         MdTileRequest {
                             file_idx,
@@ -248,10 +249,7 @@ impl MdLoadingInfo {
                         }
                     })
                     .collect();
-                ZSlice {
-                    z: gz,
-                    reads: covering,
-                }
+                ZSlice { z: gz, reads }
             })
             .collect()
     }
@@ -278,10 +276,7 @@ mod tests {
         )
     }
 
-    fn file(band: u32, z_start: usize, z_end: usize, slices: usize) -> MdDatasetFile {
-        let intervals = (0..slices)
-            .map(|i| interval((z_start + i) as i64, (z_start + i) as i64 + 1))
-            .collect::<Vec<_>>();
+    fn file(band: u32, z_start: usize, z_end: usize) -> MdDatasetFile {
         MdDatasetFile {
             params: GdalDatasetParameters {
                 file_path: "/test.nc".into(),
@@ -306,8 +301,8 @@ mod tests {
             z_start,
             z_end,
             local_offset: 0,
-            steps: intervals,
             output_band: band,
+            z_index: 0,
         }
     }
 
@@ -330,8 +325,8 @@ mod tests {
     }
 
     #[test]
-    fn z_slices_filters_by_band() {
-        let files = vec![file(0, 0, 4, 4), file(0, 4, 8, 4), file(1, 0, 8, 8)];
+    fn it_filters_z_slices_by_band() {
+        let files = vec![file(0, 0, 4), file(0, 4, 8), file(1, 0, 8)];
         let loading_info = loading_info(
             files,
             vec![time_variable("temperature"), time_variable("precipitation")],
@@ -375,9 +370,9 @@ mod tests {
     }
 
     #[test]
-    fn z_slices_returns_every_file_holding_a_slice() {
+    fn it_returns_every_file_holding_a_z_slice() {
         // two spatial pieces of the same time steps (a mosaic), then a file for the next ones
-        let files = vec![file(0, 0, 4, 4), file(0, 0, 4, 4), file(0, 4, 8, 4)];
+        let files = vec![file(0, 0, 4), file(0, 0, 4), file(0, 4, 8)];
         let loading_info = loading_info(files, vec![time_variable("temperature")]);
 
         let slices = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
@@ -401,10 +396,38 @@ mod tests {
         assert_eq!(slices[5].reads.len(), 1);
     }
 
+    /// The reader paints the files of a slice in order, so the higher `z_index` must come last,
+    /// even if its file starts earlier.
     #[test]
-    fn z_slices_reports_missing_per_band() {
+    fn it_orders_the_files_of_a_slice_by_z_index() {
+        let top = MdDatasetFile {
+            z_index: 10,
+            ..file(0, 0, 5)
+        };
+        let loading_info =
+            loading_info(vec![top, file(0, 3, 8)], vec![time_variable("temperature")]);
+
+        let slices = loading_info.z_slices(&[4], 0);
+
+        assert_eq!(
+            slices[0].reads,
+            vec![
+                MdTileRequest {
+                    file_idx: 1,
+                    local_z: 1
+                },
+                MdTileRequest {
+                    file_idx: 0,
+                    local_z: 4
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn it_reports_missing_z_slices_per_band() {
         // band 0 only covers z 0..4, so z 4..8 is a gap
-        let files = vec![file(0, 0, 4, 4), file(1, 0, 8, 8)];
+        let files = vec![file(0, 0, 4), file(1, 0, 8)];
         let loading_info = loading_info(
             files,
             vec![time_variable("temperature"), time_variable("precipitation")],
@@ -430,10 +453,10 @@ mod tests {
     }
 
     #[test]
-    fn variable_names_must_be_unique() {
+    fn it_rejects_duplicate_variable_names() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(0, 0, 1, 1)],
+            vec![file(0, 0, 1)],
             vec![time_variable("temperature"), time_variable("temperature")],
             None,
             false,
@@ -441,15 +464,17 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MultiDimensionalGdalSourceError::DuplicateVariableName { name }) if name == "temperature"
+            Err(MultiDimensionalGdalSourceError::InvalidVariables {
+                source: MdVariablesError::DuplicateVariableName { name }
+            }) if name == "temperature"
         ));
     }
 
     #[test]
-    fn files_must_refer_to_an_existing_variable() {
+    fn it_rejects_files_of_an_unknown_variable() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(1, 0, 1, 1)],
+            vec![file(1, 0, 1)],
             vec![time_variable("temperature")],
             None,
             false,
@@ -462,10 +487,10 @@ mod tests {
     }
 
     #[test]
-    fn time_and_fixed_variables_cannot_mix() {
+    fn it_rejects_mixed_time_and_fixed_variables() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(0, 0, 1, 1), file(1, 0, 1, 1)],
+            vec![file(0, 0, 1), file(1, 0, 1)],
             vec![time_variable("temperature"), fixed_variable("reflectance")],
             None,
             false,
@@ -473,14 +498,16 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(MultiDimensionalGdalSourceError::MixedZAxisKinds)
+            Err(MultiDimensionalGdalSourceError::InvalidVariables {
+                source: MdVariablesError::MixedZAxisKinds
+            })
         ));
     }
 
     #[test]
-    fn variables_may_all_have_no_time_axis() {
+    fn it_accepts_variables_without_a_time_axis() {
         let loading_info = loading_info(
-            vec![file(0, 0, 1, 1), file(1, 0, 1, 1)],
+            vec![file(0, 0, 1), file(1, 0, 1)],
             vec![fixed_variable("reflectance"), fixed_variable("brightness")],
         );
 

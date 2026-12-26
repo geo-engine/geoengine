@@ -58,9 +58,10 @@ mod loading_info;
 mod presentation;
 mod reader;
 
-pub use error::MultiDimensionalGdalSourceError;
+pub use error::{MdVariablesError, MultiDimensionalGdalSourceError};
 pub use loading_info::{
     GdalMdMetaData, MdDatasetFile, MdLoadingInfo, MdLoadingInfoQueryRectangle, MdVariable,
+    validate_md_variables,
 };
 pub use presentation::MdPresentation;
 
@@ -740,8 +741,8 @@ mod tests {
                 z_start: f.z_start,
                 z_end: f.z_start + f.slices,
                 local_offset: 0,
-                steps: time_steps[f.z_start..f.z_start + f.slices].to_vec(),
                 output_band: f.band,
+                z_index: 0,
             })
             .collect::<Vec<_>>();
 
@@ -836,7 +837,7 @@ mod tests {
 
     /// The same array through the netCDF and the ZARR driver.
     #[tokio::test]
-    async fn test_query_time_series_slices() {
+    async fn it_queries_time_series_slices() {
         for path in ["md/time_series.nc", "md/time_series.zarr"] {
             query_time_series_slices(path).await;
         }
@@ -882,15 +883,12 @@ mod tests {
         }
     }
 
-    /// The end-to-end check for 4D: `depth` is held fixed while `time` is sliced, and each
-    /// slice must come back with the `depth` offset in its values. A read that dropped or
-    /// mis-set the prefix would return another depth's data, not an error.
     /// A query past a wrapped dataset's presented extent still gets one empty tile per tile
     /// position, as `GdalSource` does: raster streams are gap-free, so downstream operators
     /// that zip several inputs stay aligned. This fixture stores lat 1..0 only, so rows below
     /// -1 in the tiling frame are outside the data.
     #[tokio::test]
-    async fn test_query_wrap_beyond_extent_returns_empty_tiles() {
+    async fn it_returns_empty_tiles_beyond_a_wrapped_extent() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(
@@ -940,7 +938,7 @@ mod tests {
     /// whose stored edge is half a pixel west of 0° (longitudes are pixel centres from 0°): it
     /// is presented from −180.125, and the tile lattice follows it.
     #[tokio::test]
-    async fn test_query_wrap_across_multiple_tile_columns() {
+    async fn it_queries_a_wrapped_dataset_across_tile_columns() {
         for origin_x in [0.0, -0.125] {
             query_wrap_across_multiple_tile_columns(origin_x).await;
         }
@@ -950,7 +948,7 @@ mod tests {
     /// which is flipped after its blocks are composed, and for a wrapped one, whose tiles read
     /// two windows of the file.
     #[tokio::test]
-    async fn test_query_through_blocks_equals_direct_reads() {
+    async fn it_reads_the_same_tiles_through_blocks_and_directly() {
         use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
 
         let cases = [
@@ -1106,7 +1104,7 @@ mod tests {
     /// tiles read two windows.
     #[allow(clippy::too_many_lines)]
     #[tokio::test]
-    async fn test_query_overview_level_picks_the_center_pixels() {
+    async fn it_picks_the_center_pixels_for_an_overview_level() {
         use crate::cache::new_raster_cache::{BlockReadMode, NewRasterCacheEnum};
 
         let cases = [
@@ -1304,7 +1302,7 @@ mod tests {
     /// no longer covers a full tile. NEX-GDDP-CMIP6 has exactly this shape: south-up 0..360
     /// stored, a query that touches one tile column and one cell row.
     #[tokio::test]
-    async fn test_query_wrap_south_up_partial_window() {
+    async fn it_queries_a_partial_window_of_a_wrapped_south_up_dataset() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(
@@ -1360,7 +1358,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_query_cf_ascending_lat_flips() {
+    async fn it_flips_ascending_latitudes() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(
@@ -1395,7 +1393,7 @@ mod tests {
     /// Packed netCDF (int16 plus CF `scale_factor`/`add_offset`) must hand the scale and
     /// offset on with the tile; without them the raw integers cannot be turned into values.
     #[tokio::test]
-    async fn test_query_packed_array_carries_scale_and_offset() {
+    async fn it_carries_scale_and_offset_of_a_packed_array() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(
@@ -1433,7 +1431,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_query_fixed_axis_variables() {
+    async fn it_queries_fixed_axis_variables() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(&mut exe_ctx, "md_bands", MdDataset::fixed_axis_variables());
@@ -1482,7 +1480,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_query_mosaic_blends_spatial_pieces() {
+    async fn it_blends_the_spatial_pieces_of_a_mosaic() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let name = add_md_dataset(&mut exe_ctx, "md_mosaic", MdDataset::mosaic_halves());
@@ -1516,7 +1514,7 @@ mod tests {
     /// slice of `(time, level, y, x)`, plus a `(time, y, x)` surface variable from the same
     /// file as band 3.
     #[tokio::test]
-    async fn test_query_pressure_levels_and_surface() {
+    async fn it_queries_pressure_levels_and_surface() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
 
@@ -1586,7 +1584,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_query_variables_bands() {
+    async fn it_queries_variables_as_bands() {
         // explicit variable order -> band order: 0 = temperature (x1), 1 = precipitation (x2)
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
@@ -1639,7 +1637,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_query_grouped_variables_bands() {
+    async fn it_queries_grouped_variables_as_bands() {
         // variables.nc with the data arrays inside the `analysis` subgroup:
         // band 0 = cloud_area_fraction (x3), band 1 = precipitation (x2)
         let mut exe_ctx = MockExecutionContext::test_default();
@@ -1689,7 +1687,7 @@ mod tests {
     /// With several bands *and* several tiles, `band` inside `space` and `space` inside `band`
     /// differ, so only this shape tells them apart.
     #[tokio::test]
-    async fn test_emits_band_inside_space() {
+    async fn it_emits_bands_inside_space() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         // the order does not depend on the values, so one array serves as both bands
@@ -1755,7 +1753,7 @@ mod tests {
     /// Band order must follow the global z, not each file's local z (which restarts at every
     /// file boundary). Band 0 is split across two files at gz 4, band 1 is a single file.
     #[tokio::test]
-    async fn test_emits_band_fastest_across_mismatched_file_splits() {
+    async fn it_emits_bands_fastest_across_mismatched_file_splits() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let mut spec = MdDataset::daily_series("md/time_series_split_a.nc", 4);
@@ -1805,7 +1803,7 @@ mod tests {
     /// A z index no file covers is a gap-filled empty tile, and it belongs at its own time
     /// position - not appended after every real slice of the band.
     #[tokio::test]
-    async fn test_emits_gap_at_its_time_position() {
+    async fn it_emits_a_gap_at_its_time_position() {
         let mut exe_ctx = MockExecutionContext::test_default();
         let query_ctx = exe_ctx.mock_query_context_test_default();
         let mut spec = MdDataset::daily_series("md/time_series_split_a.nc", 2);
@@ -1842,7 +1840,7 @@ mod tests {
     }
 
     #[test]
-    fn params_serde_round_trips() {
+    fn it_round_trips_params_through_serde() {
         let params: MultiDimensionalGdalSourceParameters =
             serde_json::from_str(r#"{"data": "ns:ds"}"#).unwrap();
         assert_eq!(

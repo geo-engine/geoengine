@@ -1355,13 +1355,13 @@ where
         })?;
 
         // Not filtered by bbox or band: the axis is a property of the dataset. Every band's
-        // rows are read, so a file one variable lacks still contributes its steps; the
-        // per-band copies of a shared step collapse in `md_time_axis`. Filtered by time like
-        // the multi-band time query, so a gap at the query's edge is filled from that edge.
+        // rows are read, so a file one variable lacks still contributes its steps. Filtered by
+        // time like the multi-band time query, so a gap at the query's edge is filled from that
+        // edge.
         let rows = conn
             .query(
                 "
-            SELECT
+            SELECT DISTINCT
                 time_steps
             FROM
                 dataset_md_tiles
@@ -1388,7 +1388,7 @@ where
                     .collect()
             })
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })
     }
 
@@ -1410,7 +1410,7 @@ where
         // Resolve the base path once before the row loop to avoid repeated volume lookups
         let base_path = self.data_path.resolve_base_path().map_err(|e| {
             geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })?;
 
@@ -1449,7 +1449,7 @@ where
                 time_interval_intersects(time, $3) AND
                 band = ANY($4)
             ORDER BY
-                band, (time).start, z_index",
+                band, (time).start, z_index, id",
                 &[
                     &self.dataset_id,
                     &first,
@@ -1504,7 +1504,7 @@ where
             self.wrap,
         )
         .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
+            source: geoengine_error::ClassifiedBox::boxed(e),
         })
     }
 
@@ -1569,8 +1569,8 @@ fn md_files_from_rows(
             z_start,
             z_end,
             local_offset,
-            steps: intervals,
             output_band: row.get(1),
+            z_index: row.get(0),
         });
     }
 
@@ -1580,9 +1580,7 @@ fn md_files_from_rows(
 /// The dataset's time axis: the union of every file's per-slice intervals, gap-filled to cover
 /// `query_time`.
 ///
-/// Rows are read in `(band, (time).start, z_index)` order, i.e. by each file's *first* slice, so
-/// the concatenation is only monotonic while no two rows of a band overlap. Sorting gives the
-/// union regardless - and `md_files_from_rows` needs a sorted axis for its
+/// The rows come in no particular order, while `md_files_from_rows` needs a sorted axis for its
 /// `partition_point`. Equal neighbours are the same step stored once per spatial piece (or per
 /// overlapping file), so collapsing them keeps one step instead of N, which would otherwise
 /// leave every file but the first realigned onto one index and the rest of the axis as gap
@@ -1591,26 +1589,34 @@ fn md_time_axis(
     times: &[Vec<TimeInterval>],
     query_time: TimeInterval,
 ) -> Result<Vec<TimeInterval>> {
-    let mut intervals: Vec<TimeInterval> = times.iter().flatten().copied().collect();
-    intervals.sort_by_key(TimeInterval::start);
-    intervals.dedup();
-    // steps that overlap without being equal (e.g. bands with different steps) have no z index
-    // on a shared axis; `md_files_from_rows` would place files onto the wrong steps
-    if let Some(steps) = intervals.windows(2).find(|w| w[1].start() < w[0].end()) {
-        return Err(geoengine_operators::error::Error::from(
-            geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
-                first: steps[0],
-                second: steps[1],
-            },
-        )
-        .into());
-    }
-
-    intervals
+    md_time_steps_union(times)
+        .map_err(|(first, second)| {
+            geoengine_operators::error::Error::from(
+                geoengine_operators::source::MultiDimensionalGdalSourceError::OverlappingTimeSteps {
+                    first,
+                    second,
+                },
+            )
+        })?
         .into_iter()
         .map(Result::Ok)
         .try_time_irregular_range_fill(query_time)
         .collect()
+}
+
+/// The distinct steps of `times` in ascending order. Steps that overlap without being equal (e.g.
+/// bands with different steps) have no z index on a shared axis, `md_files_from_rows` would place
+/// files onto the wrong steps; the error is the first such pair.
+fn md_time_steps_union(
+    times: &[Vec<TimeInterval>],
+) -> std::result::Result<Vec<TimeInterval>, (TimeInterval, TimeInterval)> {
+    let mut steps: Vec<TimeInterval> = times.iter().flatten().copied().collect();
+    steps.sort_by_key(TimeInterval::start);
+    steps.dedup();
+    match steps.windows(2).find(|pair| pair[0].intersects(&pair[1])) {
+        Some(pair) => Err((pair[0], pair[1])),
+        None => Ok(steps),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
@@ -1945,7 +1951,11 @@ where
 
         validate_md_tiles(&tx, dataset, &tiles).await?;
 
+        validate_md_time_steps(&tx, dataset, &tiles).await?;
+
         batch_insert_md_tiles(&tx, dataset, &tiles).await?;
+
+        validate_md_z_index(&tx, dataset, &tiles).await?;
 
         update_dataset_extents(
             &tx,
@@ -2038,6 +2048,97 @@ async fn validate_md_tiles(
     if !duplicates.is_empty() {
         return Err(Error::DuplicateMdTiles {
             files: duplicates.iter().map(|row| row.get(0)).collect(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Rejects MD tiles whose time steps overlap those of an existing row or another tile of the batch
+/// without being equal: the files of a dataset share one time axis, so every query over such steps
+/// would fail.
+async fn validate_md_time_steps(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let mut file_times: Vec<TimeInterval> = tiles
+        .iter()
+        .map(|tile| tile.file_time_bounds().into())
+        .collect();
+    file_times.sort_by_key(|time| (time.start(), time.end()));
+    file_times.dedup();
+
+    let rows = tx
+        .query(
+            r#"
+                SELECT DISTINCT
+                    dt.time_steps
+                FROM
+                    dataset_md_tiles dt JOIN
+                    unnest($2::"TimeInterval"[]) as nt
+                    ON (time_interval_intersects(dt.time, nt))
+                WHERE
+                    dataset_id = $1;
+                "#,
+            &[&dataset, &file_times],
+        )
+        .await?;
+
+    let times: Vec<Vec<TimeInterval>> = rows
+        .iter()
+        .map(|row| row.get(0))
+        .chain(
+            tiles
+                .iter()
+                .map(|tile| tile.time_steps.iter().map(|&step| step.into()).collect()),
+        )
+        .collect();
+
+    md_time_steps_union(&times).map_err(|(first, second)| Error::MdTileTimeConflict {
+        first: first.into(),
+        second: second.into(),
+    })?;
+
+    Ok(())
+}
+
+/// Rejects a batch if one of its rows overlaps another row of the same band and `z_index` in
+/// space and time, as neither would win there. Runs after the insert, so that it also compares
+/// the rows of the batch with each other.
+async fn validate_md_z_index(
+    tx: &Transaction<'_>,
+    dataset: DatasetId,
+    tiles: &[AddDatasetMdTile],
+) -> Result<()> {
+    let batch = tiles
+        .iter()
+        .map(|tile| tile.params.file_path.to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    let conflicts = tx
+        .query(
+            "
+                SELECT DISTINCT
+                    (b.gdal_params).file_path
+                FROM
+                    dataset_md_tiles a JOIN dataset_md_tiles b
+                    ON (a.dataset_id = b.dataset_id AND
+                        a.band = b.band AND
+                        a.z_index = b.z_index AND
+                        a.id != b.id AND
+                        TIME_INTERVAL_INTERSECTS(a.time, b.time) AND
+                        SPATIAL_PARTITION2D_INTERSECTS(a.bbox, b.bbox))
+                WHERE
+                    b.dataset_id = $1 AND
+                    (b.gdal_params).file_path = ANY($2);
+                ",
+            &[&dataset, &batch],
+        )
+        .await?;
+
+    if !conflicts.is_empty() {
+        return Err(Error::DatasetTileZIndexConflict {
+            files: conflicts.iter().map(|row| row.get(0)).collect(),
         });
     }
 

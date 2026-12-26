@@ -1,9 +1,9 @@
 use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
-        GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        IpcProcessGdalErrorKind, MdArrayInfo, MdArrayRead, MdAxisCoordinates, MdAxisMapping,
-        RasterInfo, level_of_factor, validate_md_axis_mapping,
+        GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, InvalidMdAxisMapping,
+        IpcProcessError, IpcProcessGdalErrorKind, MdArrayInfo, MdArrayRead, MdAxisCoordinates,
+        MdAxisMapping, RasterInfo, level_of_factor, validate_md_axis_mapping,
     },
     throttle::{report_throttled, take_rate_limit_status},
 };
@@ -20,7 +20,7 @@ use gdal::{
     Dataset as GdalDataset, DatasetOptions, GdalOpenFlags, Metadata as GdalMetadata,
     cpl::CslStringList,
     errors::GdalError,
-    raster::{GdalType, RasterBand as GdalRasterBand},
+    raster::{GdalDataType, GdalType, RasterBand as GdalRasterBand},
     spatial_ref::SpatialRef,
 };
 use gdal_sys::{GDALGetDataCoverageStatus, VSICurlPartialClearCache};
@@ -36,10 +36,11 @@ use geoengine_datatypes::{
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::{
     env,
-    ffi::CString,
+    ffi::{CStr, CString},
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -498,6 +499,14 @@ impl GdalDatasetHolder {
         unsafe { gdal_sys::VSICurlClearCache() };
     }
 }
+
+/// The most bytes of source pixels that one GDAL read of a strided MD read loads, see
+/// [`read_md_slice`].
+const MD_STRIDED_READ_BYTES: usize = 64 * 1024 * 1024;
+
+/// The most coordinates of one axis that a header read loads, far more than any raster has rows or
+/// columns.
+const MD_MAX_COORDINATES: usize = 10_000_000;
 
 /// Builds GDAL's per-dimension `[start, count]` vectors from the explicit axis mapping.
 fn md_read_window(
@@ -1185,7 +1194,7 @@ impl GdalHandling {
         })
     }
 
-    /// Reads the shape and declared CRS of a multidimensional array, without pixel data. It
+    /// Reads the header of a multidimensional array ([`MdArrayInfo`]), without pixel data. It
     /// continues the retries from `progress` and defers rate limited ones to the caller, see
     /// [`Self::open_with_retry`]. The result is an error if the file, group or array cannot be
     /// opened.
@@ -1198,7 +1207,7 @@ impl GdalHandling {
     ) -> RetryOutcome<MdArrayInfo, IpcProcessError> {
         Self::open_with_retry(cache, dataset_params, progress, true, |ds, _| {
             let mut info = with_md_array(ds, group, array_name, md_array_info)?;
-            info.crs = md_array_crs(ds, group, array_name).or(info.crs);
+            info.crs = md_array_crs(ds, group, array_name)?.or(info.crs);
             Ok(info)
         })
     }
@@ -1230,33 +1239,36 @@ impl GdalHandling {
         .entered();
         let start = Instant::now();
 
-        let mut properties = RasterProperties::default();
-        let (scale, offset) = md_array_scale_offset(dataset, group, array_name);
-        if let Some(scale) = scale {
-            properties.set_scale(scale);
-        }
-        if let Some(offset) = offset {
-            properties.set_offset(offset);
-        }
-
         with_md_array(dataset, group, array_name, |_, md_array| {
+            let mut properties = RasterProperties::default();
+            let (scale, offset) = md_array_scale_offset(dataset, group, array_name)?;
+            if let Some(scale) = scale {
+                properties.set_scale(scale);
+            }
+            if let Some(offset) = offset {
+                properties.set_offset(offset);
+            }
+
             let axis_sizes: Vec<usize> = md_array
                 .dimensions()?
                 .iter()
                 .map(gdal::raster::Dimension::size)
                 .collect();
-            validate_md_axis_mapping(axis_mapping, &axis_sizes).map_err(|msg| {
-                IpcProcessError::IpcOther {
-                    msg: format!("MD array '{array_name}': {msg}"),
-                }
-            })?;
+            validate_md_axis_mapping(axis_mapping, &axis_sizes)
+                .context(InvalidMdAxisMapping { array: array_name })?;
 
             let (array_start_index, array_count) =
                 md_read_window(axis_mapping, z_index, read_advise.gdal_read_widow)?;
 
             let read_start = Instant::now();
-            let data = md_array.read_as::<T>(array_start_index, array_count.clone())?;
-            let data = gather_md_slice(data, &array_count, axis_mapping, step);
+            let data = read_md_slice(
+                |start, count| Ok(md_array.read_as::<T>(start, count)?),
+                array_start_index,
+                &array_count,
+                axis_mapping,
+                step,
+                MD_STRIDED_READ_BYTES,
+            )?;
             // the server builds its grid from these bounds and would panic on a mismatch
             if data.len() != read_advise.read_window_bounds.number_of_elements() {
                 return Err(IpcProcessError::IpcOther {
@@ -1335,27 +1347,28 @@ fn with_md_array<R>(
 
 // TODO: use MDArray::scale, MDArray::offset and MDArray::spatial_reference once georust/gdal releases them (branch feat/mdarray-scale-offset-srs)
 /// Runs `read` on the raw handle of an MD array, for what the `gdal` crate has no getter for
-/// or panics on. The crate keeps its handle private, so the array is opened again by full name.
+/// or panics on. The crate keeps its handle private, so the array is opened again by full name,
+/// which can fail even after the first open succeeded, e.g. on a remote file.
 fn with_c_md_array<R>(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-    read: impl FnOnce(gdal_sys::GDALMDArrayH) -> Option<R>,
-) -> Option<R> {
+    read: impl FnOnce(gdal_sys::GDALMDArrayH) -> R,
+) -> Result<R, IpcProcessError> {
     let full_name = md_group_segments(group).fold(String::new(), |mut name, segment| {
         name.push('/');
         name.push_str(segment);
         name
     }) + "/"
         + array_name;
-    let full_name = CString::new(full_name).ok()?;
+    let full_name = CString::new(full_name).map_err(GdalError::from)?;
 
     // SAFETY: every handle is checked for null before use and released exactly once; the
     // array keeps its own reference to the group, so the group can be released first.
     unsafe {
         let root = gdal_sys::GDALDatasetGetRootGroup(dataset.c_dataset());
         if root.is_null() {
-            return None;
+            return Err(last_null_pointer_error("GDALDatasetGetRootGroup"));
         }
         let array = gdal_sys::GDALGroupOpenMDArrayFromFullname(
             root,
@@ -1364,12 +1377,27 @@ fn with_c_md_array<R>(
         );
         gdal_sys::GDALGroupRelease(root);
         if array.is_null() {
-            return None;
+            return Err(last_null_pointer_error("GDALGroupOpenMDArrayFromFullname"));
         }
         let result = read(array);
         gdal_sys::GDALMDArrayRelease(array);
-        result
+        Ok(result)
     }
+}
+
+/// The error of a GDAL function that returned null, with GDAL's last error message, like the
+/// errors of the `gdal` crate.
+fn last_null_pointer_error(method_name: &'static str) -> IpcProcessError {
+    // SAFETY: GDAL returns a pointer to a NUL-terminated message of this thread, which is copied
+    // before the reset
+    let msg = unsafe {
+        let msg = CStr::from_ptr(gdal_sys::CPLGetLastErrorMsg())
+            .to_string_lossy()
+            .into_owned();
+        gdal_sys::CPLErrorReset();
+        msg
+    };
+    GdalError::NullPointer { method_name, msg }.into()
 }
 
 /// The scale and offset of an MD array, e.g. from netCDF's CF `scale_factor`/`add_offset`,
@@ -1378,7 +1406,7 @@ fn md_array_scale_offset(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-) -> (Option<f64>, Option<f64>) {
+) -> Result<(Option<f64>, Option<f64>), IpcProcessError> {
     with_c_md_array(dataset, group, array_name, |array| {
         // SAFETY: `array` is a valid handle for the duration of the callback
         unsafe {
@@ -1386,13 +1414,12 @@ fn md_array_scale_offset(
             let scale = gdal_sys::GDALMDArrayGetScale(array, &raw mut has_scale);
             let mut has_offset = 0;
             let offset = gdal_sys::GDALMDArrayGetOffset(array, &raw mut has_offset);
-            Some((
+            (
                 (has_scale != 0).then_some(scale),
                 (has_offset != 0).then_some(offset),
-            ))
+            )
         }
     })
-    .unwrap_or_default()
 }
 
 /// The CRS of an MD array as GDAL resolves it, e.g. from CF's `grid_mapping`, which names a
@@ -1401,7 +1428,7 @@ fn md_array_crs(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-) -> Option<SpatialReference> {
+) -> Result<Option<SpatialReference>, IpcProcessError> {
     with_c_md_array(dataset, group, array_name, |array| {
         // SAFETY: `array` is valid for the callback; a non-null SRS is ours to destroy, and
         // `from_c_obj` clones it first
@@ -1417,11 +1444,22 @@ fn md_array_crs(
     })
 }
 
-/// The shape, CRS attribute and coordinates of an open MD array.
+/// The data type, shape, CRS attribute and coordinates of an open MD array.
 fn md_array_info(
     group: &gdal::raster::Group<'_>,
     md_array: &gdal::raster::MDArray<'_>,
 ) -> Result<MdArrayInfo, IpcProcessError> {
+    let gdal_data_type = md_array.datatype().numeric_datatype();
+    let data_type = GdalDataType::try_from(gdal_data_type)
+        .ok()
+        .and_then(|data_type| RasterDataType::from_gdal_data_type(data_type).ok())
+        .ok_or_else(|| IpcProcessError::DataType {
+            datatype: format!(
+                "MD array of class {:?} with GDAL data type {gdal_data_type}",
+                md_array.datatype().class()
+            )
+            .into(),
+        })?;
     let dimensions = md_array.dimensions()?;
     let axis_sizes = dimensions
         .iter()
@@ -1437,6 +1475,7 @@ fn md_array_info(
         .map(|dimension| md_axis_coordinates(group, dimension))
         .collect::<Result<_, _>>()?;
     Ok(MdArrayInfo {
+        data_type,
         axis_sizes,
         crs,
         coordinates,
@@ -1446,7 +1485,7 @@ fn md_array_info(
 /// The coordinate variable of `dimension`, by the CF/Zarr convention of an array with the
 /// dimension's name. Only degrees and metres are read, the units a geo transform is stated in;
 /// e.g. the scan angles of a geostationary product are skipped. Fails if the first or last
-/// coordinate is not finite.
+/// coordinate is not finite, or if there are more than [`MD_MAX_COORDINATES`].
 fn md_axis_coordinates(
     group: &gdal::raster::Group<'_>,
     dimension: &gdal::raster::Dimension<'_>,
@@ -1457,6 +1496,14 @@ fn md_axis_coordinates(
     let unit = coordinates.unit();
     if coordinates.num_dimensions() != 1 || !(unit.starts_with("degree") || unit == "m") {
         return Ok(None);
+    }
+    // the size is only declared: a small file can state one that does not fit into memory
+    if dimension.size() > MD_MAX_COORDINATES {
+        return Err(IpcProcessError::TooManyMdCoordinates {
+            dimension: dimension.name(),
+            size: dimension.size(),
+            limit: MD_MAX_COORDINATES,
+        });
     }
     let Ok(values) = coordinates.read_as::<f64>(vec![0], vec![dimension.size()]) else {
         return Ok(None);
@@ -1481,6 +1528,50 @@ fn md_axis_coordinates(
     }))
 }
 
+/// Reads the window `start`, `count` of an MD array with `read` and gathers every `step`-th row and
+/// column of it, see [`gather_md_slice`]. A strided window is up to `step`² times larger than its
+/// result, so it is read in strips of rows of at most `max_bytes` (but at least one row).
+fn read_md_slice<T: Copy>(
+    read: impl Fn(Vec<u64>, Vec<usize>) -> Result<Vec<T>, IpcProcessError>,
+    start: Vec<u64>,
+    count: &[usize],
+    axis_mapping: &[MdAxisMapping],
+    step: NonZeroUsize,
+    max_bytes: usize,
+) -> Result<Vec<T>, IpcProcessError> {
+    if step == NonZeroUsize::MIN {
+        let data = read(start, count.to_vec())?;
+        return Ok(gather_md_slice(data, count, axis_mapping, step));
+    }
+
+    let y_axis = md_axis_position(axis_mapping, MdAxisMapping::Y);
+    let (size_y, size_x) = (
+        count[y_axis],
+        count[md_axis_position(axis_mapping, MdAxisMapping::X)],
+    );
+    let max_rows = max_bytes / (size_x * size_of::<T>()).max(1);
+    // a strip starts and ends with a picked row, the rows up to the next strip are not read
+    let strip_rows = max_rows.saturating_sub(1) / step * step.get() + 1;
+
+    let mut slice = Vec::with_capacity(size_y.div_ceil(step.get()) * size_x.div_ceil(step.get()));
+    for first_row in (0..size_y).step_by(strip_rows + step.get() - 1) {
+        let (mut strip_start, mut strip_count) = (start.clone(), count.to_vec());
+        strip_start[y_axis] += first_row as u64;
+        strip_count[y_axis] = strip_rows.min(size_y - first_row);
+        let data = read(strip_start, strip_count.clone())?;
+        slice.extend(gather_md_slice(data, &strip_count, axis_mapping, step));
+    }
+    Ok(slice)
+}
+
+/// The position of the axis `role` (X or Y) in a mapping that `validate_md_axis_mapping` accepted.
+fn md_axis_position(axis_mapping: &[MdAxisMapping], role: MdAxisMapping) -> usize {
+    axis_mapping
+        .iter()
+        .position(|axis| *axis == role)
+        .expect("an MD axis mapping has one X and one Y axis")
+}
+
 /// Gathers every `step`-th row and column of the z-slice of a worker buffer, from the first,
 /// into row-major `[y, x]` order. The buffer has the array's own axis order with `axis_sizes`, as
 /// validated by `validate_md_axis_mapping`; the worker reads one z index, so a z axis has size 1.
@@ -1490,13 +1581,8 @@ fn gather_md_slice<T: Copy>(
     axis_mapping: &[MdAxisMapping],
     step: NonZeroUsize,
 ) -> Vec<T> {
-    let axis = |role: MdAxisMapping| {
-        axis_mapping
-            .iter()
-            .position(|axis| *axis == role)
-            .expect("an MD axis mapping has one X and one Y axis")
-    };
-    let (y_axis, x_axis) = (axis(MdAxisMapping::Y), axis(MdAxisMapping::X));
+    let y_axis = md_axis_position(axis_mapping, MdAxisMapping::Y);
+    let x_axis = md_axis_position(axis_mapping, MdAxisMapping::X);
 
     let mut strides = vec![1usize; axis_sizes.len()];
     for axis in (0..axis_sizes.len().saturating_sub(1)).rev() {
@@ -1554,7 +1640,7 @@ mod tests {
     use httptest::{Expectation, Server, matchers::request, responders};
 
     #[test]
-    fn md_read_window_uses_axis_roles_not_position_assumptions() {
+    fn it_builds_the_md_read_window_from_axis_roles() {
         let mapping = [MdAxisMapping::Y, MdAxisMapping::Time, MdAxisMapping::X];
         let window = GdalReadWindow {
             start_x: 10,
@@ -1648,7 +1734,7 @@ mod tests {
     /// Both fall out of `is_hit` looking only at the path, the open/config options and the open mode.
     #[test]
     #[serial_test::serial]
-    fn dataset_cache_is_keyed_on_the_file_not_the_request() {
+    fn it_keys_the_dataset_cache_on_the_file_not_the_request() {
         let params = get_params();
         let mut holder = GdalDatasetHolder::default();
         assert!(
@@ -1692,7 +1778,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn classic_open_reads_netcdf_subdataset_path() {
+    fn it_opens_a_netcdf_subdataset_path_without_the_multidim_flag() {
         let mut params = get_params();
         params.file_path = format!(
             "NETCDF:{}:/metric_1/ebv_cube",
@@ -3310,9 +3396,86 @@ mod tests {
 #[cfg(test)]
 mod md_slice_tests {
     use super::*;
+    use crate::test_data;
+
+    /// Without its scale and offset, a packed array would be served as if its integers were the
+    /// values, so an array that cannot be opened for them is an error.
+    #[test]
+    #[serial_test::serial]
+    fn it_fails_if_the_scale_and_offset_cannot_be_read() {
+        let dataset = GdalDataset::open_ex(
+            test_data!("md/packed.nc"),
+            DatasetOptions {
+                open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER,
+                ..DatasetOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            md_array_scale_offset(&dataset, None, "Band1").unwrap(),
+            (Some(0.5), Some(10.0))
+        );
+        let error = md_array_scale_offset(&dataset, None, "no_such_array").unwrap_err();
+        assert!(
+            matches!(error, IpcProcessError::GdalError { .. }),
+            "{error:?}"
+        );
+    }
+
+    /// A Zarr array only declares its size, so a few bytes can state a coordinate array of 80 GB.
+    #[test]
+    #[serial_test::serial]
+    fn it_rejects_a_huge_md_coordinate_array() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, content: serde_json::Value| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content.to_string()).unwrap();
+        };
+        write(".zgroup", serde_json::json!({"zarr_format": 2}));
+        for name in ["lat", "data"] {
+            write(
+                &format!("{name}/.zarray"),
+                serde_json::json!({
+                    "zarr_format": 2,
+                    "shape": [10_000_000_000_u64],
+                    "chunks": [1000],
+                    "dtype": "<f8",
+                    "compressor": null,
+                    "fill_value": 0.0,
+                    "order": "C",
+                    "filters": null,
+                }),
+            );
+            write(
+                &format!("{name}/.zattrs"),
+                serde_json::json!({"_ARRAY_DIMENSIONS": ["lat"], "units": "degrees_north"}),
+            );
+        }
+        let dataset = GdalDataset::open_ex(
+            dir.path(),
+            DatasetOptions {
+                open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER,
+                ..DatasetOptions::default()
+            },
+        )
+        .unwrap();
+
+        let error = with_md_array(&dataset, None, "data", md_array_info).unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                IpcProcessError::TooManyMdCoordinates { dimension, size: 10_000_000_000, .. }
+                    if dimension == "lat"
+            ),
+            "{error:?}"
+        );
+    }
 
     #[test]
-    fn md_slice_without_z_role_is_the_whole_buffer() {
+    fn it_gathers_an_md_slice_without_z_role_as_the_whole_buffer() {
         let mapping = [MdAxisMapping::Y, MdAxisMapping::X];
 
         let slice = gather_md_slice((0..4).collect(), &[2, 2], &mapping, NonZeroUsize::MIN);
@@ -3321,7 +3484,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_slice_gathers_strided_x_axis() {
+    fn it_gathers_an_md_slice_with_a_strided_x_axis() {
         let mapping = [MdAxisMapping::X, MdAxisMapping::Time, MdAxisMapping::Y];
 
         let slice = gather_md_slice((0..4).collect(), &[2, 1, 2], &mapping, NonZeroUsize::MIN);
@@ -3330,7 +3493,7 @@ mod md_slice_tests {
     }
 
     #[test]
-    fn md_slice_gathers_every_second_row_and_column() {
+    fn it_gathers_every_second_row_and_column_of_an_md_slice() {
         // a 3 x 5 [y, x] slice: rows 0 and 2, columns 0, 2 and 4
         let mapping = [MdAxisMapping::Time, MdAxisMapping::Y, MdAxisMapping::X];
 
@@ -3352,8 +3515,77 @@ mod md_slice_tests {
         assert_eq!(slice, vec![0, 2, 4, 10, 12, 14]);
     }
 
+    /// A strided read in strips gives the pixels of one read of the whole window, for every axis
+    /// order, and no read is larger than the budget.
     #[test]
-    fn md_group_segments_skip_empty_segments() {
+    fn it_reads_a_strided_md_slice_in_strips() {
+        use MdAxisMapping::{Fixed, Time, X, Y};
+
+        const COLUMNS: usize = 9;
+        // two rows of the window at most
+        const MAX_BYTES: usize = 2 * COLUMNS * size_of::<u32>();
+
+        let window = GdalReadWindow::new([3, 2].into(), [11, COLUMNS].into());
+        for mapping in [
+            vec![Time, Y, X],
+            vec![X, Time, Y],
+            vec![Y, X, Fixed { index: 1 }],
+        ] {
+            let (start, count) = md_read_window(&mapping, 4, window).unwrap();
+            // an array whose values are the indices of its elements, in the array's own axis order
+            let read = |start: Vec<u64>, count: Vec<usize>| {
+                let mut data = Vec::new();
+                for i in 0..count[0] {
+                    for j in 0..count[1] {
+                        for k in 0..count[2] {
+                            data.push(
+                                (start[0] as u32 + i as u32) * 10_000
+                                    + (start[1] as u32 + j as u32) * 100
+                                    + start[2] as u32
+                                    + k as u32,
+                            );
+                        }
+                    }
+                }
+                Ok::<_, IpcProcessError>(data)
+            };
+            let whole = read(start.clone(), count.clone()).unwrap();
+
+            for step in 1..=5 {
+                let step = NonZeroUsize::new(step).unwrap();
+                let reads = std::cell::RefCell::new(Vec::new());
+                let slice = read_md_slice(
+                    |start, count| {
+                        let data = read(start, count)?;
+                        reads.borrow_mut().push(size_of_val(data.as_slice()));
+                        Ok(data)
+                    },
+                    start.clone(),
+                    &count,
+                    &mapping,
+                    step,
+                    MAX_BYTES,
+                )
+                .unwrap();
+
+                assert_eq!(
+                    slice,
+                    gather_md_slice(whole.clone(), &count, &mapping, step),
+                    "{mapping:?} step {step}"
+                );
+                let reads = reads.into_inner();
+                if step == NonZeroUsize::MIN {
+                    assert_eq!(reads.len(), 1);
+                } else {
+                    assert!(reads.len() > 1);
+                    assert!(reads.iter().all(|&bytes| bytes <= MAX_BYTES), "{reads:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn it_skips_empty_md_group_segments() {
         assert_eq!(md_group_segments(None).count(), 0);
         assert_eq!(md_group_segments(Some("/")).count(), 0);
         assert_eq!(
