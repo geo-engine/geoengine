@@ -1,7 +1,7 @@
 use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_error::classified_error;
+use geoengine_error::{ErrorReport, classified_error};
 use lru::LruCache;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -896,7 +896,8 @@ impl GdalProcessPool {
                     return;
                 }
                 Err(e) => tracing::error!(
-                    "Failed to respawn GDAL Worker {worker_id}, retrying in {backoff:?}: {e:?}",
+                    "Failed to respawn GDAL Worker {worker_id}, retrying in {backoff:?}: {}",
+                    ErrorReport::new(&e).single_line(),
                 ),
             }
             tokio::time::sleep(backoff).await;
