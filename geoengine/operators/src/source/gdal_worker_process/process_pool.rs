@@ -896,8 +896,10 @@ impl GdalProcessPool {
                     return;
                 }
                 Err(e) => tracing::error!(
-                    "Failed to respawn GDAL Worker {worker_id}, retrying in {backoff:?}: {}",
-                    ErrorReport::new(&e).single_line(),
+                    %worker_id,
+                    ?backoff,
+                    error = %ErrorReport::new(&e).single_line(),
+                    "Failed to respawn GDAL worker, retrying"
                 ),
             }
             tokio::time::sleep(backoff).await;
