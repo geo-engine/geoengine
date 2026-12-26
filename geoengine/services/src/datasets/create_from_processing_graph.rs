@@ -422,6 +422,7 @@ async fn create_dataset<C: SessionContext>(
     .context(crate::error::Io)?;
 
     let db = ctx.db();
+    // shortcut: an abort while `add_dataset` waits for its commit can keep the dataset without its files, choose the dataset id before the insert if such datasets show up
     let result = db
         .add_dataset(properties.into(), meta_data, Some(data_path))
         .await?;
