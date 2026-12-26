@@ -18,8 +18,8 @@ use geoengine_datatypes::collections::{
 };
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::primitives::{
-    ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeGranularity,
-    TimeInstance, TimeInterval,
+    ColumnSelection, Duration, Geometry, RasterQueryRectangle, SpatialResolution, TimeDimension,
+    TimeGranularity, TimeInstance, TimeInterval,
 };
 use geoengine_datatypes::primitives::{TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::raster::{Pixel, RasterTile2D};
@@ -246,7 +246,9 @@ impl VectorOperator for TimeShift {
             ) => {
                 let shift = AbsoluteShift { time_interval };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let result_descriptor = source
+                    .result_descriptor()
+                    .map_time(|time| time.map(|_| time_interval));
 
                 Ok(Box::new(InitializedVectorTimeShift {
                     name,
@@ -292,7 +294,10 @@ impl RasterOperator for TimeShift {
                     },
                 };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let mut result_descriptor =
+                    shift_result_descriptor(source.result_descriptor(), shift);
+                result_descriptor.time.dimension =
+                    shift_time_dimension(result_descriptor.time.dimension, shift, granularity);
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -314,7 +319,10 @@ impl RasterOperator for TimeShift {
                     },
                 };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let mut result_descriptor =
+                    shift_result_descriptor(source.result_descriptor(), shift);
+                result_descriptor.time.dimension =
+                    shift_time_dimension(result_descriptor.time.dimension, shift, granularity);
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -331,7 +339,11 @@ impl RasterOperator for TimeShift {
             ) => {
                 let shift = AbsoluteShift { time_interval };
 
-                let result_descriptor = shift_result_descriptor(source.result_descriptor(), shift);
+                let mut result_descriptor = source
+                    .result_descriptor()
+                    .map_time(|time| time.map(|_| time_interval));
+                // where the steps of the result are depends on the query
+                result_descriptor.time.dimension = TimeDimension::Irregular;
 
                 Ok(Box::new(InitializedRasterTimeShift {
                     name,
@@ -351,17 +363,37 @@ impl RasterOperator for TimeShift {
     span_fn!(TimeShift);
 }
 
-fn shift_result_descriptor<R: ResultDescriptor, S: TimeShiftOperation>(
+/// The result has the opposite shift of the query.
+fn shift_result_descriptor<R: ResultDescriptor, S: TimeShiftOperation<State = ()>>(
     result_descriptor: &R,
     shift: S,
 ) -> R {
-    result_descriptor.map_time(|time| {
-        if let Some(time) = time {
-            shift.shift(*time).map(|r| r.0).ok()
-        } else {
-            None
-        }
-    })
+    result_descriptor.map_time(|time| time.and_then(|time| shift.reverse_shift(time, ()).ok()))
+}
+
+/// The time steps of the result of a relative shift by a step of `granularity`. They are only
+/// regular if the shift moves all steps of the source alike, e.g. not for days shifted by a month.
+fn shift_time_dimension<S: TimeShiftOperation<State = ()>>(
+    dimension: TimeDimension,
+    shift: S,
+    granularity: TimeGranularity,
+) -> TimeDimension {
+    let is_calendar = |granularity| {
+        matches!(
+            granularity,
+            TimeGranularity::Months | TimeGranularity::Years
+        )
+    };
+
+    dimension
+        .unwrap_regular()
+        .filter(|regular| is_calendar(regular.step.granularity) == is_calendar(granularity))
+        .and_then(|regular| {
+            let origin = TimeInterval::new_instant(regular.origin).ok()?;
+            let origin = shift.reverse_shift(origin, ()).ok()?.start();
+            Some(TimeDimension::new_regular(origin, regular.step))
+        })
+        .unwrap_or(TimeDimension::Irregular)
 }
 
 pub struct InitializedVectorTimeShift<Shift: TimeShiftOperation> {
@@ -640,9 +672,17 @@ mod tests {
     use super::*;
 
     use crate::{
-        engine::{MockExecutionContext, MultipleRasterSources, SingleRasterSource},
+        engine::{
+            MockExecutionContext, MultipleRasterSources, SingleRasterSource,
+            StatisticsWrappingMockExecutionContext, TimeDescriptor,
+            footprint_test_util::{source, tile_box, tile_in},
+        },
+        meta::quota::{QuotaCheck, QuotaTracking},
         mock::MockFeatureCollectionSource,
-        processing::{Expression, ExpressionParams, RasterStacker, RasterStackerParams},
+        processing::{
+            Aggregation, Expression, ExpressionParams, RasterStacker, RasterStackerParams,
+            TemporalRasterAggregation, TemporalRasterAggregationParameters,
+        },
         source::{GdalSource, GdalSourceParameters},
         util::{gdal::add_ndvi_dataset, input::RasterOrVectorOperator, test::AsciiRasterTilesExt},
     };
@@ -653,7 +693,10 @@ mod tests {
         primitives::{
             BandSelection, BoundingBox2D, CacheHint, DateTime, MultiPoint, TimeGranularity,
         },
-        raster::{GridBoundingBox2D, RasterDataType, RenameBands},
+        raster::{
+            Grid2D, GridBoundingBox2D, GridIndexAccess, GridShape2D, RasterDataType, RenameBands,
+            TileSize,
+        },
         util::test::{AsciiRasterTiles, TestDefault, assert_raster_tiles_eq_ascii},
     };
     use indoc::indoc;
@@ -1268,6 +1311,209 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    struct UnlimitedQuota;
+
+    #[async_trait]
+    impl QuotaCheck for UnlimitedQuota {
+        async fn ensure_quota_available(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn day(day: u8, hour: u8) -> TimeInstance {
+        DateTime::new_utc(2001, 1, day, hour, 0, 0).into()
+    }
+
+    /// Sums windows of two days over daily steps, the first one starting on January 1st at
+    /// `start_hour` with the value 1, the next one with the value 2, and so on.
+    async fn sums_of_two_days(
+        start_hour: u8,
+        shift_hours: Option<i32>,
+        cache_raster_operators: bool,
+    ) -> Vec<(TimeInterval, Option<u8>)> {
+        let daily = (1..=7)
+            .map(|d| RasterTile2D {
+                grid_array: Grid2D::new_filled(GridShape2D::new_2d(2, 2), d).into(),
+                ..tile_in(
+                    TimeInterval::new_unchecked(day(d, start_hour), day(d + 1, start_hour)),
+                    0,
+                    0,
+                    false,
+                )
+            })
+            .collect();
+        let mut raster = source(
+            daily,
+            1,
+            TimeDescriptor::new_regular_with_origin_at_start(
+                TimeInterval::new_unchecked(day(1, start_hour), day(8, start_hour)),
+                TimeStep::days(1).unwrap(),
+            ),
+        );
+        if let Some(value) = shift_hours {
+            raster = RasterOperator::typed(TimeShift {
+                params: TimeShiftParams::Relative {
+                    granularity: TimeGranularity::Hours,
+                    value,
+                },
+                sources: SingleRasterOrVectorSource {
+                    source: raster.into(),
+                },
+            });
+        }
+        let aggregation = TemporalRasterAggregation {
+            params: TemporalRasterAggregationParameters {
+                aggregation: Aggregation::Sum {
+                    ignore_no_data: true,
+                },
+                window: TimeStep::days(2).unwrap(),
+                window_reference: Some(day(3, 0)),
+                output_type: None,
+            },
+            sources: SingleRasterSource { raster },
+        }
+        .typed();
+
+        let mut execution_context = StatisticsWrappingMockExecutionContext::test_default();
+        execution_context.cache_raster_operators = cache_raster_operators;
+        execution_context.inner.tiling_specification.tile_size = TileSize::new_unchecked(2, 2);
+        let mut query_context = execution_context.inner.mock_query_context_test_default();
+        query_context.quota_checker = Some(Box::new(UnlimitedQuota));
+        query_context.quota_tracking = Some(QuotaTracking::new(
+            tokio::sync::mpsc::unbounded_channel().0,
+            uuid::Uuid::nil(),
+            uuid::Uuid::nil(),
+            uuid::Uuid::nil(),
+        ));
+
+        aggregation
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap()
+            .raster_query(
+                RasterQueryRectangle::new(
+                    tile_box(0),
+                    TimeInterval::new_unchecked(day(3, 0), day(7, 0)),
+                    BandSelection::first(),
+                ),
+                &query_context,
+            )
+            .await
+            .unwrap()
+            .map(|tile| {
+                let tile = tile.unwrap();
+                (tile.time, tile.get_at_grid_index([0, 0]).unwrap())
+            })
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    async fn it_aggregates_only_the_shifted_steps_of_a_window() {
+        for (start_hour, shift_hours, sums) in [
+            (0, None, [3 + 4, 5 + 6]),
+            // the result has the opposite shift: noon to noon becomes the same day...
+            (12, Some(12), [3 + 4, 5 + 6]),
+            // ... or the next one
+            (12, Some(-12), [2 + 3, 4 + 5]),
+        ] {
+            for cache_raster_operators in [false, true] {
+                assert_eq!(
+                    sums_of_two_days(start_hour, shift_hours, cache_raster_operators).await,
+                    [
+                        (
+                            TimeInterval::new_unchecked(day(3, 0), day(5, 0)),
+                            Some(sums[0])
+                        ),
+                        (
+                            TimeInterval::new_unchecked(day(5, 0), day(7, 0)),
+                            Some(sums[1])
+                        )
+                    ],
+                    "shift {shift_hours:?}, cache {cache_raster_operators}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn it_describes_the_time_of_the_shifted_raster() {
+        let noon = day(2, 12);
+        let relative = |granularity, value| TimeShiftParams::Relative { granularity, value };
+        let bounds = |start, end| Some(TimeInterval::new_unchecked(start, end));
+        let days = TimeStep::days(1).unwrap();
+        let months = TimeStep::months(1).unwrap();
+
+        for (step, params, expected) in [
+            (
+                days,
+                relative(TimeGranularity::Hours, 12),
+                TimeDescriptor::new_regular(bounds(day(2, 0), day(4, 0)), day(2, 0), days),
+            ),
+            (
+                days,
+                relative(TimeGranularity::Hours, -12),
+                TimeDescriptor::new_regular(bounds(day(3, 0), day(5, 0)), day(3, 0), days),
+            ),
+            (
+                months,
+                relative(TimeGranularity::Years, 1),
+                TimeDescriptor::new_regular(
+                    bounds(
+                        DateTime::new_utc(2000, 1, 2, 12, 0, 0).into(),
+                        DateTime::new_utc(2000, 1, 4, 12, 0, 0).into(),
+                    ),
+                    DateTime::new_utc(2000, 1, 2, 12, 0, 0).into(),
+                    months,
+                ),
+            ),
+            // months differ in length, so the steps do not stay regular
+            (
+                days,
+                relative(TimeGranularity::Months, -1),
+                TimeDescriptor::new_irregular(bounds(
+                    DateTime::new_utc(2001, 2, 2, 12, 0, 0).into(),
+                    DateTime::new_utc(2001, 2, 4, 12, 0, 0).into(),
+                )),
+            ),
+            (
+                months,
+                relative(TimeGranularity::Days, 1),
+                TimeDescriptor::new_irregular(bounds(day(1, 12), day(3, 12))),
+            ),
+            (
+                days,
+                TimeShiftParams::Absolute {
+                    time_interval: TimeInterval::new_unchecked(day(7, 0), day(8, 0)),
+                },
+                TimeDescriptor::new_irregular(bounds(day(7, 0), day(8, 0))),
+            ),
+        ] {
+            let time = TimeDescriptor::new_regular(bounds(noon, day(4, 12)), noon, step);
+            let shifted = RasterOperator::typed(TimeShift {
+                params: params.clone(),
+                sources: SingleRasterOrVectorSource {
+                    source: source(vec![], 1, time).into(),
+                },
+            })
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &MockExecutionContext::test_default(),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(shifted.result_descriptor().time, expected, "{params:?}");
+        }
     }
 
     #[test]
