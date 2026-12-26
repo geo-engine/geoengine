@@ -883,9 +883,6 @@ mod tests {
         }
     }
 
-    /// The end-to-end check for 4D: `depth` is held fixed while `time` is sliced, and each
-    /// slice must come back with the `depth` offset in its values. A read that dropped or
-    /// mis-set the prefix would return another depth's data, not an error.
     /// A query past a wrapped dataset's presented extent still gets one empty tile per tile
     /// position, as `GdalSource` does: raster streams are gap-free, so downstream operators
     /// that zip several inputs stay aligned. This fixture stores lat 1..0 only, so rows below
