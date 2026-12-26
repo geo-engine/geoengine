@@ -838,7 +838,7 @@ mod tests {
         datasets::{DatasetName, RasterDatasetFromProcessingGraphResult, storage::DatasetStore},
         ge_context,
         processing_graphs::registry::ProcessingGraphRegistry,
-        tasks::{TaskManager, TaskStatus, util::test::wait_for_task_to_finish},
+        tasks::{TaskListOptions, TaskManager, TaskStatus, util::test::wait_for_task_to_finish},
         users::UserAuth,
         util::tests::{
             TestDataUploads, add_ndvi_to_datasets, add_ports_to_datasets, admin_login,
@@ -1821,6 +1821,41 @@ mod tests {
         TilingSpecification {
             tile_size: TileSize::new_unchecked(512, 512),
         }
+    }
+
+    #[ge_context::test]
+    async fn it_rejects_creating_a_dataset_from_a_vector_processing_graph(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let id: IdResponse<ProcessingGraphId> =
+            read_body_json_as(register_test_helper(app_ctx.clone(), Method::POST).await).await;
+
+        let req = TestRequest::post()
+            .uri(&format!("/datasetFromProcessingGraph/{}", id.id))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())))
+            .set_json(json!({
+                "displayName": "foo",
+                "query": {
+                    "spatialBounds": {
+                        "upperLeftCoordinate": { "x": 0.0, "y": 1.0 },
+                        "lowerRightCoordinate": { "x": 1.0, "y": 0.0 }
+                    },
+                    "timeInterval": { "start": 0, "end": 1 }
+                }
+            }));
+        let res = send_test_request(req, app_ctx).await;
+
+        ProblemDetails::assert(
+            res,
+            400,
+            "invalid-operator-type",
+            "Invalid operator type: expected Raster found Vector",
+        )
+        .await;
+        let tasks = ctx.tasks().list_tasks(TaskListOptions::default()).await;
+        assert!(tasks.unwrap().is_empty());
     }
 
     #[ge_context::test(tiling_spec = "dataset_from_processing_graph_task_success_tiling_spec")]

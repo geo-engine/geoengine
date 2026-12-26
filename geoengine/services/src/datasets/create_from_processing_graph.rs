@@ -132,8 +132,7 @@ impl<C: SessionContext> RasterDatasetFromProcessingGraphTask<C> {
         let initialized_operator = processing_graph
             .clone()
             .operator
-            .get_raster()
-            .expect("must be raster here")
+            .get_raster()?
             .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
             .await?;
 
@@ -278,6 +277,13 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
     info: RasterDatasetFromProcessingGraphParams,
     compression_num_threads: GdalCompressionNumThreads,
 ) -> error::Result<TaskId> {
+    // answer the request for a graph that is no raster with an error instead of starting a task
+    ctx.db()
+        .load_processing_graph(&processing_graph_id)
+        .await?
+        .operator
+        .get_raster()?;
+
     if let Some(dataset_name) = &info.name {
         let db = ctx.db();
 
