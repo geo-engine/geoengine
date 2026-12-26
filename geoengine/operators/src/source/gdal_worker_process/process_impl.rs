@@ -1477,6 +1477,13 @@ mod tests {
                     Err(IpcProcessError::WorkerConnectTimeout { .. })
                 )),
             }
+
+            // the end of `accept` removes the socket
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while Path::new(&token).exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!Path::new(&token).exists(), "{program}");
         }
     }
 
