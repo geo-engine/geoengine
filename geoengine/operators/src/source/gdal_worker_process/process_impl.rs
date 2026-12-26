@@ -1,9 +1,9 @@
 use super::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalMetadataMapping,
     process_common::{
-        GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, IpcProcessError,
-        IpcProcessGdalErrorKind, MdArrayInfo, MdArrayRead, MdAxisCoordinates, MdAxisMapping,
-        RasterInfo, level_of_factor, validate_md_axis_mapping,
+        GdalDataGridVariant, GdalIpcPayload, GdalReadAdvise, GdalReadWindow, InvalidMdAxisMapping,
+        IpcProcessError, IpcProcessGdalErrorKind, MdArrayInfo, MdArrayRead, MdAxisCoordinates,
+        MdAxisMapping, RasterInfo, level_of_factor, validate_md_axis_mapping,
     },
     throttle::{report_throttled, take_rate_limit_status},
 };
@@ -36,6 +36,7 @@ use geoengine_datatypes::{
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 use num::FromPrimitive;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::{
     env,
@@ -1242,11 +1243,8 @@ impl GdalHandling {
                 .iter()
                 .map(gdal::raster::Dimension::size)
                 .collect();
-            validate_md_axis_mapping(axis_mapping, &axis_sizes).map_err(|msg| {
-                IpcProcessError::IpcOther {
-                    msg: format!("MD array '{array_name}': {msg}"),
-                }
-            })?;
+            validate_md_axis_mapping(axis_mapping, &axis_sizes)
+                .context(InvalidMdAxisMapping { array: array_name })?;
 
             let (array_start_index, array_count) =
                 md_read_window(axis_mapping, z_index, read_advise.gdal_read_widow)?;

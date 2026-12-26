@@ -39,9 +39,13 @@ pub enum CreateDatasetError {
     MdVariableCountMismatch { variables: usize, bands: usize },
     #[error(
         invalid_input,
-        "MD variable '{variable}' has an invalid axis mapping: {details}"
+        caused_by,
+        "MD variable '{variable}' has an invalid axis mapping"
     )]
-    MdVariableAxisMappingInvalid { variable: String, details: String },
+    MdVariableAxisMappingInvalid {
+        variable: String,
+        source: geoengine_operators::source::MdAxisMappingError,
+    },
     #[error(
         invalid_input,
         caused_by,
@@ -278,9 +282,13 @@ pub enum AddDatasetMdTilesError {
     },
     #[error(
         invalid_input,
-        "MD tile '{file_path}' has an invalid axis mapping: {details}"
+        caused_by,
+        "MD tile '{file_path}' does not fit the axis mapping of its variable"
     )]
-    MdTileAxisMappingInvalid { details: String, file_path: String },
+    MdTileAxisMappingInvalid {
+        source: geoengine_operators::source::MdAxisMappingError,
+        file_path: String,
+    },
     #[error(
         invalid_input,
         "MD tile '{file_path}' declares an (x, y) size of {declared:?}, but its array has {found:?}"

@@ -628,6 +628,8 @@ fn check_md_tile_against_array(
     shape: &MdArrayInfo,
     dataset_descriptor: &RasterResultDescriptor,
 ) -> Result<(), AddDatasetMdTilesError> {
+    use geoengine_operators::source::MdAxisMapping;
+
     let file_path = tile.params.file_path.to_string_lossy().to_string();
 
     ensure!(
@@ -640,30 +642,20 @@ fn check_md_tile_against_array(
     );
 
     geoengine_operators::source::validate_md_axis_mapping(axis_mapping, &shape.axis_sizes)
-        .map_err(|details| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
-            details,
+        .context(MdTileAxisMappingInvalid {
             file_path: file_path.clone(),
         })?;
 
-    let axis_size = |role: geoengine_operators::source::MdAxisMapping| {
-        axis_mapping
-            .iter()
-            .position(|axis| *axis == role)
-            .map(|index| shape.axis_sizes[index])
-            .ok_or_else(|| AddDatasetMdTilesError::MdTileAxisMappingInvalid {
-                details: format!("axis mapping has no {role:?} axis"),
-                file_path: file_path.clone(),
-            })
+    // the size and coordinates of the axis `role`; X and Y exist in a valid mapping
+    let axis = |role: MdAxisMapping| {
+        std::iter::zip(axis_mapping, &shape.axis_sizes)
+            .zip(&shape.coordinates)
+            .find(|((axis, _), _)| **axis == role)
+            .map_or((1, None), |((_, size), coordinates)| (*size, *coordinates))
     };
     let slices = tile.time_steps.len();
     // a variable without a z dimension is a single slice
-    let z_size = match axis_mapping
-        .iter()
-        .position(|&axis| axis == geoengine_operators::source::MdAxisMapping::Time)
-    {
-        Some(index) => shape.axis_sizes[index],
-        None => 1,
-    };
+    let (z_size, _) = axis(MdAxisMapping::Time);
     if z_size != slices {
         return Err(AddDatasetMdTilesError::MdTileSliceCountMismatch {
             expected: slices,
@@ -672,8 +664,8 @@ fn check_md_tile_against_array(
         });
     }
 
-    let x_size = axis_size(geoengine_operators::source::MdAxisMapping::X)?;
-    let y_size = axis_size(geoengine_operators::source::MdAxisMapping::Y)?;
+    let (x_size, x_coordinates) = axis(MdAxisMapping::X);
+    let (y_size, y_coordinates) = axis(MdAxisMapping::Y);
     if (x_size, y_size) != (tile.params.width, tile.params.height) {
         return Err(AddDatasetMdTilesError::MdTileArraySizeMismatch {
             declared: (tile.params.width, tile.params.height),
@@ -699,25 +691,23 @@ fn check_md_tile_against_array(
     // the stated transform must put the cell centres where the file's coordinates are; the
     // usual mistake is taking the first centre for the edge, half a pixel off
     let gt = tile.params.geo_transform;
-    for (role, origin, pixel, size) in [
+    for (role, origin, pixel, size, coordinates) in [
         (
-            geoengine_operators::source::MdAxisMapping::X,
+            MdAxisMapping::X,
             gt.origin_coordinate.x,
             f64::from(gt.x_pixel_size),
             x_size,
+            x_coordinates,
         ),
         (
-            geoengine_operators::source::MdAxisMapping::Y,
+            MdAxisMapping::Y,
             gt.origin_coordinate.y,
             f64::from(gt.y_pixel_size),
             y_size,
+            y_coordinates,
         ),
     ] {
-        let Some(found) = axis_mapping
-            .iter()
-            .position(|axis| *axis == role)
-            .and_then(|index| shape.coordinates.get(index).copied().flatten())
-        else {
+        let Some(found) = coordinates else {
             continue;
         };
         let centre = |i: usize| origin + (i as f64 + 0.5) * pixel;
@@ -765,10 +755,13 @@ fn validate_md_tile(
             },
         )?;
 
+    // each band has a variable, unless the dataset is from `add_from_directory`, which did not
+    // pass `create_dataset_handler`
+    let band_count = dataset_descriptor.bands.count().min(variables.len() as u32);
     ensure!(
-        tile.band < dataset_descriptor.bands.count(),
+        tile.band < band_count,
         MdTileBandDoesNotExist {
-            band_count: dataset_descriptor.bands.count(),
+            band_count,
             found: tile.band,
             file_path: file_path.clone(),
         }
@@ -830,15 +823,6 @@ fn validate_md_tile(
                 .all(|pair| pair[0].end == pair[1].start),
         MdTileTimeAxisHoles {
             file_path: file_path.clone(),
-        }
-    );
-
-    // a dataset from `add_from_directory` did not pass `create_dataset_handler`
-    ensure!(
-        (tile.band as usize) < variables.len(),
-        MdTileAxisMappingInvalid {
-            details: format!("dataset has no variable for band {}", tile.band),
-            file_path,
         }
     );
 
@@ -2039,10 +2023,9 @@ fn validate_md_meta_data(
     let variables: Vec<geoengine_operators::source::MdVariable> =
         md.variables.iter().cloned().map(Into::into).collect();
     for variable in &variables {
-        geoengine_operators::source::validate_md_axis_roles(&variable.axis_mapping).map_err(
-            |details| CreateDatasetError::MdVariableAxisMappingInvalid {
-                variable: variable.name.clone(),
-                details,
+        geoengine_operators::source::validate_md_axis_roles(&variable.axis_mapping).context(
+            MdVariableAxisMappingInvalid {
+                variable: &variable.name,
             },
         )?;
     }
