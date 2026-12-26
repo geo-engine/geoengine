@@ -34,6 +34,7 @@ use axum::Extension;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
+use float_cmp::approx_eq;
 use futures::{StreamExt, TryStreamExt};
 use gdal::{
     DatasetOptions,
@@ -736,7 +737,8 @@ fn check_md_tile_against_array(
 
 /// Validates the declared parts of one MD tile at the trust boundary, without opening it: the
 /// path must be valid, the band and its variable must exist, the time steps must be
-/// consecutive, and the raw grid must match the dataset's and be presentable with `wrap`.
+/// consecutive, and the raw grid must match the dataset's, be presentable with `wrap` and fill
+/// the row's spatial partition.
 /// Returns the resolved path. The array itself is checked by [`check_md_tile_against_array`].
 fn validate_md_tile(
     tile: &AddDatasetMdTile,
@@ -801,11 +803,34 @@ fn validate_md_tile(
             file_path: file_path.clone(),
         }
     );
+    let params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
     MdPresentation::from_wrap(wrap)
-        .validate(&tile.params.clone().into())
+        .validate(&params)
         .context(MdTileUnpresentable {
             file_path: file_path.clone(),
         })?;
+
+    // queries find a file by this box, so a wrong one, e.g. the presented box of a wrapped
+    // file, would silently leave parts of the file unread
+    let declared =
+        geoengine_datatypes::primitives::SpatialPartition2D::from(tile.spatial_partition);
+    let expected = params.spatial_grid_definition().spatial_partition();
+    let pixel_size = f64::from(params.geo_transform.x_pixel_size)
+        .abs()
+        .min(f64::from(params.geo_transform.y_pixel_size).abs());
+    ensure!(
+        approx_eq!(
+            geoengine_datatypes::primitives::SpatialPartition2D,
+            declared,
+            expected,
+            epsilon = 1e-3 * pixel_size
+        ),
+        MdTileSpatialPartitionMismatch {
+            declared,
+            expected,
+            file_path: file_path.clone(),
+        }
+    );
 
     // a file's slices must be consecutive and not inverted, which orders them: the reader maps a global z
     // index onto a slice by offset (`gz - z_start + local_offset`), so a hole in the file's own
@@ -6636,7 +6661,6 @@ mod tests {
                     let params = GdalDatasetParameters {
                         file_path: r.path.into(),
                         rasterband_channel: 1,
-                        // the *stored* grid; the presented one is what the descriptor carries
                         geo_transform: GeoTransform {
                             origin_coordinate: Coordinate2D { x: 0.0, y: 0.0 },
                             x_pixel_size:
@@ -6653,8 +6677,6 @@ mod tests {
                         gdal_config_options: None,
                         allow_alphaband_as_mask: false,
                     };
-                    // the presented footprint of an 8x8 grid at 30 degree pixels: no wrap, so
-                    // the stored and presented transforms agree
                     let bounds = grid_8x8_spatial_bounds();
                     AddDatasetMdTile {
                         spatial_partition: bounds.into(),
@@ -7972,6 +7994,21 @@ mod tests {
         assert!(matches!(
             validate_external_md_tile(&tile, true, &md),
             Err(AddDatasetMdTilesError::MdTileGeoTransformMismatch { .. })
+        ));
+    }
+
+    /// Queries look a file up by its raw box; with the presented one, half of it is never found.
+    #[test]
+    fn it_rejects_a_wrapped_md_row_with_the_presented_box() {
+        let (md, tile) = wrapped_md_dataset();
+        let mut tile = external_md_tile(&tile);
+        assert!(validate_external_md_tile(&tile, true, &md).is_ok());
+
+        tile.spatial_partition =
+            SpatialPartition2D::new_unchecked((-180., 1.).into(), (180., 0.).into()).into();
+        assert!(matches!(
+            validate_external_md_tile(&tile, true, &md),
+            Err(AddDatasetMdTilesError::MdTileSpatialPartitionMismatch { .. })
         ));
     }
 

@@ -255,6 +255,15 @@ pub enum AddDatasetMdTilesError {
         file_path: String,
     },
     #[error(
+        invalid_input,
+        "MD tile '{file_path}' declares the spatial partition {declared:?}, but its geo transform and size give {expected:?}, in the file's own coordinates"
+    )]
+    MdTileSpatialPartitionMismatch {
+        declared: geoengine_datatypes::primitives::SpatialPartition2D,
+        expected: geoengine_datatypes::primitives::SpatialPartition2D,
+        file_path: String,
+    },
+    #[error(
         wrapping,
         "MD tile '{file_path}' cannot be presented with the dataset's wrap setting"
     )]
