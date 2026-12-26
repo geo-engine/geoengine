@@ -358,7 +358,7 @@ where
 {
     let deadline = Instant::now() + timeout;
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
-    let accept = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("gdal-worker-accept".to_owned())
         .spawn(move || {
             let _ = accepted_tx.send(server.accept());
@@ -370,11 +370,8 @@ where
                 let (_rx, channels) = accepted.map_err(IpcProcessError::from)?;
                 return Ok((child, channels.0, channels.1));
             }
-            Err(RecvTimeoutError::Disconnected) => std::panic::resume_unwind(
-                accept
-                    .join()
-                    .expect_err("the accept thread sends its result unless it panics"),
-            ),
+            // the accept thread panicked, otherwise it sends its result
+            Err(RecvTimeoutError::Disconnected) => return Err(IpcProcessError::Disconnected),
             Err(RecvTimeoutError::Timeout) => {}
         }
         match child.child.try_wait() {
