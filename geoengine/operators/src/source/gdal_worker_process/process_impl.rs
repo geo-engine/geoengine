@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
 use std::{
     env,
-    ffi::CString,
+    ffi::{CStr, CString},
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -1191,7 +1191,7 @@ impl GdalHandling {
     ) -> RetryOutcome<MdArrayInfo, IpcProcessError> {
         Self::open_with_retry(cache, dataset_params, progress, true, |ds, _| {
             let mut info = with_md_array(ds, group, array_name, md_array_info)?;
-            info.crs = md_array_crs(ds, group, array_name).or(info.crs);
+            info.crs = md_array_crs(ds, group, array_name)?.or(info.crs);
             Ok(info)
         })
     }
@@ -1223,16 +1223,16 @@ impl GdalHandling {
         .entered();
         let start = Instant::now();
 
-        let mut properties = RasterProperties::default();
-        let (scale, offset) = md_array_scale_offset(dataset, group, array_name);
-        if let Some(scale) = scale {
-            properties.set_scale(scale);
-        }
-        if let Some(offset) = offset {
-            properties.set_offset(offset);
-        }
-
         with_md_array(dataset, group, array_name, |_, md_array| {
+            let mut properties = RasterProperties::default();
+            let (scale, offset) = md_array_scale_offset(dataset, group, array_name)?;
+            if let Some(scale) = scale {
+                properties.set_scale(scale);
+            }
+            if let Some(offset) = offset {
+                properties.set_offset(offset);
+            }
+
             let axis_sizes: Vec<usize> = md_array
                 .dimensions()?
                 .iter()
@@ -1334,27 +1334,28 @@ fn with_md_array<R>(
 
 // TODO: use MDArray::scale, MDArray::offset and MDArray::spatial_reference once georust/gdal releases them (branch feat/mdarray-scale-offset-srs)
 /// Runs `read` on the raw handle of an MD array, for what the `gdal` crate has no getter for
-/// or panics on. The crate keeps its handle private, so the array is opened again by full name.
+/// or panics on. The crate keeps its handle private, so the array is opened again by full name,
+/// which can fail even after the first open succeeded, e.g. on a remote file.
 fn with_c_md_array<R>(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-    read: impl FnOnce(gdal_sys::GDALMDArrayH) -> Option<R>,
-) -> Option<R> {
+    read: impl FnOnce(gdal_sys::GDALMDArrayH) -> R,
+) -> Result<R, IpcProcessError> {
     let full_name = md_group_segments(group).fold(String::new(), |mut name, segment| {
         name.push('/');
         name.push_str(segment);
         name
     }) + "/"
         + array_name;
-    let full_name = CString::new(full_name).ok()?;
+    let full_name = CString::new(full_name).map_err(GdalError::from)?;
 
     // SAFETY: every handle is checked for null before use and released exactly once; the
     // array keeps its own reference to the group, so the group can be released first.
     unsafe {
         let root = gdal_sys::GDALDatasetGetRootGroup(dataset.c_dataset());
         if root.is_null() {
-            return None;
+            return Err(last_null_pointer_error("GDALDatasetGetRootGroup"));
         }
         let array = gdal_sys::GDALGroupOpenMDArrayFromFullname(
             root,
@@ -1363,12 +1364,27 @@ fn with_c_md_array<R>(
         );
         gdal_sys::GDALGroupRelease(root);
         if array.is_null() {
-            return None;
+            return Err(last_null_pointer_error("GDALGroupOpenMDArrayFromFullname"));
         }
         let result = read(array);
         gdal_sys::GDALMDArrayRelease(array);
-        result
+        Ok(result)
     }
+}
+
+/// The error of a GDAL function that returned null, with GDAL's last error message, like the
+/// errors of the `gdal` crate.
+fn last_null_pointer_error(method_name: &'static str) -> IpcProcessError {
+    // SAFETY: GDAL returns a pointer to a NUL-terminated message of this thread, which is copied
+    // before the reset
+    let msg = unsafe {
+        let msg = CStr::from_ptr(gdal_sys::CPLGetLastErrorMsg())
+            .to_string_lossy()
+            .into_owned();
+        gdal_sys::CPLErrorReset();
+        msg
+    };
+    GdalError::NullPointer { method_name, msg }.into()
 }
 
 /// The scale and offset of an MD array, e.g. from netCDF's CF `scale_factor`/`add_offset`,
@@ -1377,7 +1393,7 @@ fn md_array_scale_offset(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-) -> (Option<f64>, Option<f64>) {
+) -> Result<(Option<f64>, Option<f64>), IpcProcessError> {
     with_c_md_array(dataset, group, array_name, |array| {
         // SAFETY: `array` is a valid handle for the duration of the callback
         unsafe {
@@ -1385,13 +1401,12 @@ fn md_array_scale_offset(
             let scale = gdal_sys::GDALMDArrayGetScale(array, &raw mut has_scale);
             let mut has_offset = 0;
             let offset = gdal_sys::GDALMDArrayGetOffset(array, &raw mut has_offset);
-            Some((
+            (
                 (has_scale != 0).then_some(scale),
                 (has_offset != 0).then_some(offset),
-            ))
+            )
         }
     })
-    .unwrap_or_default()
 }
 
 /// The CRS of an MD array as GDAL resolves it, e.g. from CF's `grid_mapping`, which names a
@@ -1400,7 +1415,7 @@ fn md_array_crs(
     dataset: &GdalDataset,
     group: Option<&str>,
     array_name: &str,
-) -> Option<SpatialReference> {
+) -> Result<Option<SpatialReference>, IpcProcessError> {
     with_c_md_array(dataset, group, array_name, |array| {
         // SAFETY: `array` is valid for the callback; a non-null SRS is ours to destroy, and
         // `from_c_obj` clones it first
@@ -3345,6 +3360,32 @@ mod tests {
 #[cfg(test)]
 mod md_slice_tests {
     use super::*;
+    use crate::test_data;
+
+    /// Without its scale and offset, a packed array would be served as if its integers were the
+    /// values, so an array that cannot be opened for them is an error.
+    #[test]
+    #[serial_test::serial]
+    fn it_fails_if_the_scale_and_offset_cannot_be_read() {
+        let dataset = GdalDataset::open_ex(
+            test_data!("md/packed.nc"),
+            DatasetOptions {
+                open_flags: GdalOpenFlags::GDAL_OF_MULTIDIM_RASTER,
+                ..DatasetOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            md_array_scale_offset(&dataset, None, "Band1").unwrap(),
+            (Some(0.5), Some(10.0))
+        );
+        let error = md_array_scale_offset(&dataset, None, "no_such_array").unwrap_err();
+        assert!(
+            matches!(error, IpcProcessError::GdalError { .. }),
+            "{error:?}"
+        );
+    }
 
     #[test]
     fn md_slice_without_z_role_is_the_whole_buffer() {
