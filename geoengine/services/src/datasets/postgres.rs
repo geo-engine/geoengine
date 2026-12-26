@@ -1388,7 +1388,7 @@ where
                     .collect()
             })
             .map_err(|e| geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             })
     }
 
@@ -1410,7 +1410,7 @@ where
         // Resolve the base path once before the row loop to avoid repeated volume lookups
         let base_path = self.data_path.resolve_base_path().map_err(|e| {
             geoengine_operators::error::Error::MetaData {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })?;
 
@@ -1504,7 +1504,7 @@ where
             self.wrap,
         )
         .map_err(|e| geoengine_operators::error::Error::MetaData {
-            source: Box::new(e),
+            source: geoengine_error::ClassifiedBox::boxed(e),
         })
     }
 
