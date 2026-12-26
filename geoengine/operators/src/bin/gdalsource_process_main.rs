@@ -492,18 +492,6 @@ fn send_outcome(
         },
     };
     // Propagate channel send errors directly up out of the handler
-    if let WorkerResponse::ReadResult(Err(err)) = &response {
-        // This is the only place the real cause survives. The parent wraps it into
-        // `GdalProcessPoolError`, whose `Display` is just the variant name, so the error that
-        // reaches the client says nothing about *why* the read failed - and the caller's span
-        // (`gdal_worker_read_tile`) carries the read id, dataset and band this happened on.
-        if err.is_file_not_found() {
-            // expected for time series with missing files, which the parent may read as no data
-            tracing::debug!(error = ?err, "gdal worker read failed");
-        } else {
-            tracing::error!(error = ?err, "gdal worker read failed");
-        }
-    }
     sender.send(response)?;
 
     Ok(())
