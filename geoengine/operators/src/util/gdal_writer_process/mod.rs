@@ -684,6 +684,68 @@ mod tests {
         );
     }
 
+    /// A config for a writer that [`writer_pid`] finds by the returned marker.
+    fn marked_worker_config() -> (WorkerConfig, String) {
+        let marker = format!("WRITER_TEST_MARKER={}", uuid::Uuid::new_v4());
+        let (key, value) = marker.split_once('=').unwrap();
+        let mut worker_config = WorkerConfig::default();
+        worker_config
+            .environment
+            .push((key.to_string(), value.to_string()));
+        (worker_config, marker)
+    }
+
+    /// The process id of the running writer with `marker` in its environment.
+    fn writer_pid(marker: &str) -> Option<String> {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .find(|entry| {
+                std::fs::read(entry.path().join("environ")).is_ok_and(|environ| {
+                    environ
+                        .split(|&byte| byte == 0)
+                        .any(|var| var == marker.as_bytes())
+                })
+            })
+            .map(|entry| entry.file_name().into_string().unwrap())
+    }
+
+    #[tokio::test]
+    async fn it_fails_without_hanging_if_the_writer_is_killed() {
+        /// kills the writer with this marker at the first tile
+        struct KillWriter(String);
+
+        #[async_trait::async_trait]
+        impl ToGeoTiffProgressConsumer for KillWriter {
+            async fn consume_progress(&self, status: ToGeoTiffProgress) {
+                if let ToGeoTiffProgress::Processing {
+                    processed_tiles: 1, ..
+                } = status
+                {
+                    let pid = writer_pid(&self.0).expect("the writer runs during the write");
+                    let kill = std::process::Command::new("kill")
+                        .args(["-9", &pid])
+                        .status();
+                    assert!(kill.unwrap().success());
+                }
+            }
+        }
+
+        let (worker_config, marker) = marked_worker_config();
+        let dir = tempfile::tempdir().unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            write(dir.path(), false, &worker_config, KillWriter(marker)),
+        )
+        .await
+        .expect("the write must not wait for the killed writer");
+
+        assert!(
+            matches!(result, Err(Error::GdalWriterProcess { .. })),
+            "{result:?}"
+        );
+    }
+
     #[tokio::test]
     async fn it_kills_the_writer_when_the_write_is_dropped() {
         /// signals the first tile, then stalls the write while its writer runs
@@ -697,21 +759,7 @@ mod tests {
             }
         }
 
-        let marker = uuid::Uuid::new_v4().to_string();
-        let writer_runs = || {
-            std::fs::read_dir("/proc").unwrap().flatten().any(|entry| {
-                std::fs::read(entry.path().join("environ")).is_ok_and(|environ| {
-                    environ
-                        .split(|&byte| byte == 0)
-                        .any(|var| var == format!("WRITER_TEST_MARKER={marker}").as_bytes())
-                })
-            })
-        };
-        let mut worker_config = WorkerConfig::default();
-        worker_config
-            .environment
-            .push(("WRITER_TEST_MARKER".to_string(), marker.clone()));
-
+        let (worker_config, marker) = marked_worker_config();
         let dir = tempfile::tempdir().unwrap();
         let first_tile = std::sync::Arc::new(tokio::sync::Notify::new());
         let mut write = Box::pin(write(
@@ -724,10 +772,10 @@ mod tests {
             result = &mut write => panic!("the write must stall, but returned {result:?}"),
             () = first_tile.notified() => {}
         }
-        assert!(writer_runs());
+        assert!(writer_pid(&marker).is_some());
 
         drop(write);
 
-        assert!(!writer_runs());
+        assert!(writer_pid(&marker).is_none());
     }
 }
