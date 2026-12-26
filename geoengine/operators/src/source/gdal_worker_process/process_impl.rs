@@ -394,7 +394,9 @@ where
     // kill the child first, since ipc-channel calls a second connect to a one-shot server
     // unpredictable; then connect ourselves to end the `accept`
     drop(child);
-    let _ = setup_client::<S, R>(token.to_owned());
+    if let Err(error) = IpcSender::<()>::connect(token.to_owned()) {
+        tracing::warn!(%token, %error, "Failed to unblock the accept of a GDAL worker connection");
+    }
     Err(failure)
 }
 
