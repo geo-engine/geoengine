@@ -1569,7 +1569,6 @@ fn md_files_from_rows(
             z_start,
             z_end,
             local_offset,
-            steps: intervals,
             output_band: row.get(1),
             z_index: row.get(0),
         });

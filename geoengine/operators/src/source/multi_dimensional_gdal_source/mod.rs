@@ -741,7 +741,6 @@ mod tests {
                 z_start: f.z_start,
                 z_end: f.z_start + f.slices,
                 local_offset: 0,
-                steps: time_steps[f.z_start..f.z_start + f.slices].to_vec(),
                 output_band: f.band,
                 z_index: 0,
             })

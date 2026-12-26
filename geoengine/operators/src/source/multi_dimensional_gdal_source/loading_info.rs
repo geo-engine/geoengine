@@ -81,8 +81,6 @@ pub struct MdDatasetFile {
     /// `local_z = (gz - z_start) + local_offset` maps a global z to the file's z dimension
     #[serde(default)]
     pub local_offset: usize,
-    /// the file's own time axis, one interval per z slice
-    pub steps: Vec<TimeInterval>,
     /// index into `GdalMdMetaData::variables` of the variable this file holds
     #[serde(default)]
     pub output_band: u32,
@@ -155,13 +153,6 @@ impl MdLoadingInfo {
             debug_assert!(
                 band_files.windows(2).all(|w| w[0].z_start <= w[1].z_start),
                 "files of a band must be ordered by z_start"
-            );
-            debug_assert!(
-                band_files.iter().all(|f| {
-                    let slices = f.z_end - f.z_start;
-                    f.steps.len() >= f.local_offset + slices
-                }),
-                "a file must have at least one time interval per z slice"
             );
         }
 
@@ -290,10 +281,7 @@ mod tests {
         )
     }
 
-    fn file(band: u32, z_start: usize, z_end: usize, slices: usize) -> MdDatasetFile {
-        let intervals = (0..slices)
-            .map(|i| interval((z_start + i) as i64, (z_start + i) as i64 + 1))
-            .collect::<Vec<_>>();
+    fn file(band: u32, z_start: usize, z_end: usize) -> MdDatasetFile {
         MdDatasetFile {
             params: GdalDatasetParameters {
                 file_path: "/test.nc".into(),
@@ -318,7 +306,6 @@ mod tests {
             z_start,
             z_end,
             local_offset: 0,
-            steps: intervals,
             output_band: band,
             z_index: 0,
         }
@@ -344,7 +331,7 @@ mod tests {
 
     #[test]
     fn z_slices_filters_by_band() {
-        let files = vec![file(0, 0, 4, 4), file(0, 4, 8, 4), file(1, 0, 8, 8)];
+        let files = vec![file(0, 0, 4), file(0, 4, 8), file(1, 0, 8)];
         let loading_info = loading_info(
             files,
             vec![time_variable("temperature"), time_variable("precipitation")],
@@ -390,7 +377,7 @@ mod tests {
     #[test]
     fn z_slices_returns_every_file_holding_a_slice() {
         // two spatial pieces of the same time steps (a mosaic), then a file for the next ones
-        let files = vec![file(0, 0, 4, 4), file(0, 0, 4, 4), file(0, 4, 8, 4)];
+        let files = vec![file(0, 0, 4), file(0, 0, 4), file(0, 4, 8)];
         let loading_info = loading_info(files, vec![time_variable("temperature")]);
 
         let slices = loading_info.z_slices(&(0..8).collect::<Vec<_>>(), 0);
@@ -420,12 +407,10 @@ mod tests {
     fn it_orders_the_files_of_a_slice_by_z_index() {
         let top = MdDatasetFile {
             z_index: 10,
-            ..file(0, 0, 5, 5)
+            ..file(0, 0, 5)
         };
-        let loading_info = loading_info(
-            vec![top, file(0, 3, 8, 5)],
-            vec![time_variable("temperature")],
-        );
+        let loading_info =
+            loading_info(vec![top, file(0, 3, 8)], vec![time_variable("temperature")]);
 
         let slices = loading_info.z_slices(&[4], 0);
 
@@ -447,7 +432,7 @@ mod tests {
     #[test]
     fn z_slices_reports_missing_per_band() {
         // band 0 only covers z 0..4, so z 4..8 is a gap
-        let files = vec![file(0, 0, 4, 4), file(1, 0, 8, 8)];
+        let files = vec![file(0, 0, 4), file(1, 0, 8)];
         let loading_info = loading_info(
             files,
             vec![time_variable("temperature"), time_variable("precipitation")],
@@ -476,7 +461,7 @@ mod tests {
     fn variable_names_must_be_unique() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(0, 0, 1, 1)],
+            vec![file(0, 0, 1)],
             vec![time_variable("temperature"), time_variable("temperature")],
             None,
             false,
@@ -494,7 +479,7 @@ mod tests {
     fn files_must_refer_to_an_existing_variable() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(1, 0, 1, 1)],
+            vec![file(1, 0, 1)],
             vec![time_variable("temperature")],
             None,
             false,
@@ -510,7 +495,7 @@ mod tests {
     fn time_and_fixed_variables_cannot_mix() {
         let result = MdLoadingInfo::new(
             vec![interval(0, 1)],
-            vec![file(0, 0, 1, 1), file(1, 0, 1, 1)],
+            vec![file(0, 0, 1), file(1, 0, 1)],
             vec![time_variable("temperature"), fixed_variable("reflectance")],
             None,
             false,
@@ -527,7 +512,7 @@ mod tests {
     #[test]
     fn variables_may_all_have_no_time_axis() {
         let loading_info = loading_info(
-            vec![file(0, 0, 1, 1), file(1, 0, 1, 1)],
+            vec![file(0, 0, 1), file(1, 0, 1)],
             vec![fixed_variable("reflectance"), fixed_variable("brightness")],
         );
 
