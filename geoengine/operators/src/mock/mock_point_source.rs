@@ -144,6 +144,7 @@ pub struct InitializedMockPointSource {
     points: Vec<Coordinate2D>,
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedMockPointSource {
     fn query_processor(&self) -> Result<TypedVectorQueryProcessor> {
         Ok(TypedVectorQueryProcessor::MultiPoint(
@@ -171,7 +172,7 @@ impl InitializedVectorOperator for InitializedMockPointSource {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         _target_resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {

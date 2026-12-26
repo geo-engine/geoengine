@@ -1,0 +1,23 @@
+error: the display text of `EmbeddedSource` must not embed its source; the report assembles the chain
+ --> tests/compile-fail/strict_rules.rs:7:21
+  |
+7 |     #[snafu(display("Could not read the file: {source}"))]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `NoDisplay` has no `#[snafu(display(...))]`; every variant describes its own level
+  --> tests/compile-fail/strict_rules.rs:12:5
+   |
+12 |     NoDisplay,
+   |     ^^^^^^^^^
+
+error: the display text of `EmbeddedMarkedSource` must not embed its source; the report assembles the chain
+  --> tests/compile-fail/strict_rules.rs:14:21
+   |
+14 |     #[snafu(display("Could not parse the configuration: {cause}"))]
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `ContextFalse`: no `#[snafu(context(false))]`; add context with `.context(...)` at the call site
+  --> tests/compile-fail/strict_rules.rs:21:13
+   |
+21 |     #[snafu(context(false), display("IO error"))]
+   |             ^^^^^^^

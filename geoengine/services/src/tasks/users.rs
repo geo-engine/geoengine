@@ -56,6 +56,24 @@ fn check_task_type_is_allowed(
     Ok(())
 }
 
+impl UserTaskManager {
+    /// Fails with [`TaskError::TaskNotFound`] both if the task does not exist and if its type is
+    /// not allowed for the user, so that the answer does not reveal whether it exists.
+    fn ensure_task_is_visible(&self, task_id: TaskId) -> Result<(), TaskError> {
+        let is_visible = self
+            .backend
+            .task_type_by_id
+            .get(&task_id)
+            .is_some_and(|task_type| check_task_type_is_allowed(&self.session, *task_type).is_ok());
+
+        if is_visible {
+            Ok(())
+        } else {
+            Err(TaskError::TaskNotFound { task_id })
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl TaskManager<SimpleTaskManagerContext> for UserTaskManager {
     async fn schedule_task(
@@ -80,14 +98,7 @@ impl TaskManager<SimpleTaskManagerContext> for UserTaskManager {
     }
 
     async fn get_task_status(&self, task_id: TaskId) -> Result<TaskStatus, TaskError> {
-        check_task_type_is_allowed(
-            &self.session,
-            self.backend
-                .task_type_by_id
-                .get(&task_id)
-                .map(|task_type| *task_type)
-                .ok_or(TaskError::TaskNotFound { task_id })?,
-        )?;
+        self.ensure_task_is_visible(task_id)?;
 
         // TODO: check permissions for user tasks
 
@@ -130,14 +141,7 @@ impl TaskManager<SimpleTaskManagerContext> for UserTaskManager {
     }
 
     async fn abort_tasks(&self, task_id: TaskId, force: bool) -> Result<(), TaskError> {
-        check_task_type_is_allowed(
-            &self.session,
-            self.backend
-                .task_type_by_id
-                .get(&task_id)
-                .map(|task_type| *task_type)
-                .ok_or(TaskError::TaskNotFound { task_id })?,
-        )?;
+        self.ensure_task_is_visible(task_id)?;
 
         // TODO: check permissions for user tasks
 

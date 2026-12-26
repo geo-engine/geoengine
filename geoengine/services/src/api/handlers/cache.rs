@@ -1,20 +1,19 @@
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
     api::model::responses::UnauthorizedAdminResponse, contexts::ApplicationContext, error::Result,
 };
-use axum::Router;
 use axum::extract::{FromRequestParts, State};
 use axum::http::StatusCode;
+use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_cache_routes<C>() -> Router<AppState<C>>
+pub(crate) fn init_cache_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(Router::new(),
-        POST "/cache/clear" -> clear_handler::<C>,
-    )
+    routes!(OpenApiRouter::new(), filter, clear_handler,)
 }
 
 /// Clear operator results, STAC query metadata and GDAL worker caches.
@@ -72,7 +71,7 @@ mod tests {
             app_ctx.clone(),
         )
         .await;
-        assert_eq!(response.status(), 401);
+        assert_eq!(response.status(), 403);
 
         let admin = admin_login(&app_ctx).await;
         // Repeated clearing is supported; caching is not disabled by the endpoint.

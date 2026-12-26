@@ -778,7 +778,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
         debug!("loading_info for: {:?}", &query);
         self.create_loading_info(query).await.map_err(|e| {
             geoengine_operators::error::Error::LoadingInfo {
-                source: Box::new(e),
+                source: geoengine_error::ClassifiedBox::boxed(e),
             }
         })
     }
@@ -831,7 +831,9 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
             .get(
                 &id.external()
                     .ok_or(geoengine_operators::error::Error::LoadingInfo {
-                        source: Box::new(error::Error::DataIdTypeMissMatch),
+                        source: geoengine_error::ClassifiedBox::boxed(
+                            error::Error::DataIdTypeMissMatch,
+                        ),
                     })?
                     .layer_id,
             )

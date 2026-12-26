@@ -44,7 +44,7 @@ Class | Method | HTTP request | Description
 *GeneralApi* | [**available_handler**](docs/GeneralApi.md#available_handler) | **GET** /available | Server availablity check.
 *GeneralApi* | [**server_info_handler**](docs/GeneralApi.md#server_info_handler) | **GET** /info | Shows information about the server software version.
 *LayersApi* | [**add_collection**](docs/LayersApi.md#add_collection) | **POST** /layerDb/collections/{collection}/collections | Add a new collection to an existing collection
-*LayersApi* | [**add_existing_collection_to_collection**](docs/LayersApi.md#add_existing_collection_to_collection) | **POST** /layerDb/collections/{parent}/collections/{collection} | Add an existing collection to a collection
+*LayersApi* | [**add_existing_collection_to_collection**](docs/LayersApi.md#add_existing_collection_to_collection) | **POST** /layerDb/collections/{collection}/collections/{sub_collection} | Add an existing collection to a collection
 *LayersApi* | [**add_existing_layer_to_collection**](docs/LayersApi.md#add_existing_layer_to_collection) | **POST** /layerDb/collections/{collection}/layers/{layer} | Add an existing layer to a collection
 *LayersApi* | [**add_layer**](docs/LayersApi.md#add_layer) | **POST** /layerDb/collections/{collection}/layers | Add a new layer to a collection
 *LayersApi* | [**add_provider**](docs/LayersApi.md#add_provider) | **POST** /layerDb/providers | Add a new provider
@@ -59,7 +59,7 @@ Class | Method | HTTP request | Description
 *LayersApi* | [**list_root_collections_handler**](docs/LayersApi.md#list_root_collections_handler) | **GET** /layers/collections | List all layer collections
 *LayersApi* | [**provider_capabilities_handler**](docs/LayersApi.md#provider_capabilities_handler) | **GET** /layers/{provider}/capabilities | Returns the capabilities of the given provider, e.g., whether it supports listing and search.
 *LayersApi* | [**remove_collection**](docs/LayersApi.md#remove_collection) | **DELETE** /layerDb/collections/{collection} | Remove a collection
-*LayersApi* | [**remove_collection_from_collection**](docs/LayersApi.md#remove_collection_from_collection) | **DELETE** /layerDb/collections/{parent}/collections/{collection} | Delete a collection from a collection
+*LayersApi* | [**remove_collection_from_collection**](docs/LayersApi.md#remove_collection_from_collection) | **DELETE** /layerDb/collections/{collection}/collections/{sub_collection} | Delete a collection from a collection
 *LayersApi* | [**remove_layer**](docs/LayersApi.md#remove_layer) | **DELETE** /layerDb/layers/{layer} | Remove a collection
 *LayersApi* | [**remove_layer_from_collection**](docs/LayersApi.md#remove_layer_from_collection) | **DELETE** /layerDb/collections/{collection}/layers/{layer} | Remove a layer from a collection
 *LayersApi* | [**search_handler**](docs/LayersApi.md#search_handler) | **GET** /layers/collections/search/{provider}/{collection} | Searches the contents of the collection of the given provider
@@ -69,16 +69,16 @@ Class | Method | HTTP request | Description
 *MlApi* | [**add_ml_model**](docs/MlApi.md#add_ml_model) | **POST** /ml/models | Create a new ml model.
 *MlApi* | [**get_ml_model**](docs/MlApi.md#get_ml_model) | **GET** /ml/models/{model_name} | Get ml model by name.
 *MlApi* | [**list_ml_models**](docs/MlApi.md#list_ml_models) | **GET** /ml/models | List ml models.
-*OgcapiApi* | [**collection**](docs/OgcapiApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId} | OGC API Collection Metadata
-*OgcapiApi* | [**collection_coverage_tileset**](docs/OgcapiApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
-*OgcapiApi* | [**collection_coverage_tilesets**](docs/OgcapiApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles | OGC API Collection Coverage Tilesets List
-*OgcapiApi* | [**collection_tileset**](docs/OgcapiApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
-*OgcapiApi* | [**collection_tilesets**](docs/OgcapiApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles | OGC API Collection Tilesets List
+*OgcapiApi* | [**collection**](docs/OgcapiApi.md#collection) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId} | OGC API Collection Metadata
+*OgcapiApi* | [**collection_coverage_tileset**](docs/OgcapiApi.md#collection_coverage_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId} | OGC API Collection Coverage Tileset Metadata
+*OgcapiApi* | [**collection_coverage_tilesets**](docs/OgcapiApi.md#collection_coverage_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles | OGC API Collection Coverage Tilesets List
+*OgcapiApi* | [**collection_tileset**](docs/OgcapiApi.md#collection_tileset) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId} | OGC API Collection Tileset Metadata
+*OgcapiApi* | [**collection_tilesets**](docs/OgcapiApi.md#collection_tilesets) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles | OGC API Collection Tilesets List
 *OgcapiApi* | [**collections**](docs/OgcapiApi.md#collections) | **GET** /ogc/{dataConnectorId}/{layerId}/collections | OGC API Collections List
 *OgcapiApi* | [**conformance**](docs/OgcapiApi.md#conformance) | **GET** /ogc/{dataConnectorId}/{layerId}/conformance | OGC API Conformance Classes
-*OgcapiApi* | [**coverage_tile**](docs/OgcapiApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
+*OgcapiApi* | [**coverage_tile**](docs/OgcapiApi.md#coverage_tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Coverage Tile
 *OgcapiApi* | [**landing_page**](docs/OgcapiApi.md#landing_page) | **GET** /ogc/{dataConnectorId}/{layerId}/ | OGC API Landing Page
-*OgcapiApi* | [**tile**](docs/OgcapiApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
+*OgcapiApi* | [**tile**](docs/OgcapiApi.md#tile) | **GET** /ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol} | OGC API Tile
 *OgcapiApi* | [**tile_matrix_set**](docs/OgcapiApi.md#tile_matrix_set) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets/{tileMatrixSetId} | OGC API Tile Matrix Set Definition
 *OgcapiApi* | [**tile_matrix_sets**](docs/OgcapiApi.md#tile_matrix_sets) | **GET** /ogc/{dataConnectorId}/{layerId}/tileMatrixSets | OGC API Tile Matrix Set List
 *OgcwcsApi* | [**wcs_handler**](docs/OgcwcsApi.md#wcs_handler) | **GET** /wcs/{processingGraph} | OGC WCS endpoint
@@ -97,6 +97,7 @@ Class | Method | HTTP request | Description
 *ProcessingGraphsApi* | [**load_processing_graph_handler**](docs/ProcessingGraphsApi.md#load_processing_graph_handler) | **GET** /processingGraphs/{id} | Retrieves an existing processing graph.
 *ProcessingGraphsApi* | [**raster_stream_websocket**](docs/ProcessingGraphsApi.md#raster_stream_websocket) | **GET** /processingGraphs/{id}/rasterStream | Query a processing graph raster result as a stream of tiles via a websocket connection.
 *ProcessingGraphsApi* | [**register_processing_graph_handler**](docs/ProcessingGraphsApi.md#register_processing_graph_handler) | **POST** /processingGraphs | Registers a new processing graph.
+*ProcessingGraphsApi* | [**vector_stream_websocket**](docs/ProcessingGraphsApi.md#vector_stream_websocket) | **GET** /processingGraphs/{id}/vectorStream | Query a processing graph vector result as a stream of features via a websocket connection.
 *ProjectsApi* | [**create_project_handler**](docs/ProjectsApi.md#create_project_handler) | **POST** /project | Create a new project for the user.
 *ProjectsApi* | [**delete_project_handler**](docs/ProjectsApi.md#delete_project_handler) | **DELETE** /project/{project} | Deletes a project.
 *ProjectsApi* | [**list_projects_handler**](docs/ProjectsApi.md#list_projects_handler) | **GET** /projects | List all projects accessible to the user that match the selected criteria.
@@ -230,7 +231,6 @@ Class | Method | HTTP request | Description
  - [EbvPortalDataProviderDefinition](docs/EbvPortalDataProviderDefinition.md)
  - [EdrDataProviderDefinition](docs/EdrDataProviderDefinition.md)
  - [EdrVectorSpec](docs/EdrVectorSpec.md)
- - [ErrorResponse](docs/ErrorResponse.md)
  - [Expression](docs/Expression.md)
  - [ExpressionParameters](docs/ExpressionParameters.md)
  - [Extent](docs/Extent.md)
@@ -388,6 +388,7 @@ Class | Method | HTTP request | Description
  - [PolygonRasterizationValueConstant](docs/PolygonRasterizationValueConstant.md)
  - [PolygonRasterizationValueCount](docs/PolygonRasterizationValueCount.md)
  - [PolygonSymbology](docs/PolygonSymbology.md)
+ - [ProblemDetails](docs/ProblemDetails.md)
  - [ProcessingGraph](docs/ProcessingGraph.md)
  - [ProcessingGraphReadStatus](docs/ProcessingGraphReadStatus.md)
  - [Project](docs/Project.md)

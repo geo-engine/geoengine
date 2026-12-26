@@ -22,10 +22,10 @@ describe('mapImageFilename', () => {
 });
 
 describe('mapImageDownload', () => {
-    let notificationService: {error: ReturnType<typeof vi.fn>};
+    let notificationService: {errorOf: ReturnType<typeof vi.fn>};
 
     beforeEach(() => {
-        notificationService = {error: vi.fn()};
+        notificationService = {errorOf: vi.fn()};
         TestBed.configureTestingModule({providers: [{provide: NotificationService, useValue: notificationService}]});
     });
 
@@ -69,7 +69,11 @@ describe('mapImageDownload', () => {
             'map.png',
         );
 
-        expect(notificationService.error).toHaveBeenCalledWith('The map image could not be created: tainted canvas');
+        expect(notificationService.errorOf).toHaveBeenCalledWith(
+            new Error('tainted canvas'),
+            'Unknown error',
+            'The map image could not be created',
+        );
         expect(download.loading()).toBe(false);
     });
 });

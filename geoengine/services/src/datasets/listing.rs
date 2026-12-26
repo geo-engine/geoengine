@@ -88,6 +88,8 @@ pub trait DatasetProvider: Send
 
     async fn load_loading_info(&self, dataset: &DatasetId) -> Result<MetaDataDefinition>;
 
+    /// The id of the dataset with `name`, or `None` if it does not exist or the user may not
+    /// read it, so that the answer does not reveal whether it exists.
     async fn resolve_dataset_name_to_id(&self, name: &DatasetName) -> Result<Option<DatasetId>>;
 
     async fn dataset_autocomplete_search(

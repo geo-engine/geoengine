@@ -46,6 +46,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collection().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling collection().');
+            }
             const queryParameters = {};
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
@@ -55,9 +58,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             return {
                 path: urlPath,
                 method: 'GET',
@@ -98,6 +102,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionCoverageTileset().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling collectionCoverageTileset().');
+            }
             if (requestParameters['tileMatrixSetId'] == null) {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling collectionCoverageTileset().');
             }
@@ -110,9 +117,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
             return {
                 path: urlPath,
@@ -154,6 +162,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionCoverageTilesets().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling collectionCoverageTilesets().');
+            }
             const queryParameters = {};
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
@@ -163,9 +174,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             return {
                 path: urlPath,
                 method: 'GET',
@@ -206,6 +218,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionTileset().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling collectionTileset().');
+            }
             if (requestParameters['tileMatrixSetId'] == null) {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling collectionTileset().');
             }
@@ -218,9 +233,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
             return {
                 path: urlPath,
@@ -262,6 +278,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling collectionTilesets().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling collectionTilesets().');
+            }
             const queryParameters = {};
             const headerParameters = {};
             if (this.configuration && this.configuration.accessToken) {
@@ -271,9 +290,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             return {
                 path: urlPath,
                 method: 'GET',
@@ -430,6 +450,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling coverageTile().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling coverageTile().');
+            }
             if (requestParameters['tileMatrixSetId'] == null) {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling coverageTile().');
             }
@@ -460,9 +483,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
             urlPath = urlPath.replace('{tileMatrix}', encodeURIComponent(String(requestParameters['tileMatrix'])));
             urlPath = urlPath.replace('{tileRow}', encodeURIComponent(String(requestParameters['tileRow'])));
@@ -493,7 +517,14 @@ class OGCAPIApi extends runtime.BaseAPI {
     coverageTile(requestParameters, initOverrides) {
         return __awaiter(this, void 0, void 0, function* () {
             const response = yield this.coverageTileRaw(requestParameters, initOverrides);
-            return yield response.value();
+            switch (response.raw.status) {
+                case 200:
+                    return yield response.value();
+                case 204:
+                    return null;
+                default:
+                    return yield response.value();
+            }
         });
     }
     /**
@@ -559,6 +590,9 @@ class OGCAPIApi extends runtime.BaseAPI {
             if (requestParameters['layerId'] == null) {
                 throw new runtime.RequiredError('layerId', 'Required parameter "layerId" was null or undefined when calling tile().');
             }
+            if (requestParameters['collectionId'] == null) {
+                throw new runtime.RequiredError('collectionId', 'Required parameter "collectionId" was null or undefined when calling tile().');
+            }
             if (requestParameters['tileMatrixSetId'] == null) {
                 throw new runtime.RequiredError('tileMatrixSetId', 'Required parameter "tileMatrixSetId" was null or undefined when calling tile().');
             }
@@ -583,9 +617,10 @@ class OGCAPIApi extends runtime.BaseAPI {
                     headerParameters["Authorization"] = `Bearer ${tokenString}`;
                 }
             }
-            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
+            let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
             urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
             urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+            urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
             urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
             urlPath = urlPath.replace('{tileMatrix}', encodeURIComponent(String(requestParameters['tileMatrix'])));
             urlPath = urlPath.replace('{tileRow}', encodeURIComponent(String(requestParameters['tileRow'])));
@@ -616,7 +651,14 @@ class OGCAPIApi extends runtime.BaseAPI {
     tile(requestParameters, initOverrides) {
         return __awaiter(this, void 0, void 0, function* () {
             const response = yield this.tileRaw(requestParameters, initOverrides);
-            return yield response.value();
+            switch (response.raw.status) {
+                case 200:
+                    return yield response.value();
+                case 204:
+                    return null;
+                default:
+                    return yield response.value();
+            }
         });
     }
     /**

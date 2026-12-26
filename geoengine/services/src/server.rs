@@ -1,29 +1,33 @@
 use crate::{
-    api::{apidoc::ApiDoc, handlers},
+    api::{
+        apidoc::{ApiDoc, ApiSpecs},
+        handlers,
+    },
     config::{self, get_config_element},
     contexts::{ApplicationContext, PostgresContext},
     error::{self, Result},
     users::UserSession,
     util::{
-        middleware::{finish_write_requests, output_request_id, reject_head_requests},
+        apidoc::{CollapseInlinedFieldDescriptions, DeriveDiscriminatorMapping},
+        middleware::{error_boundary, finish_write_requests, reject_head_requests},
         postgres::DatabaseConnectionConfig,
-        server::{
-            AppState, ServerInfo, log_server_info, not_found_handler, render_framework_errors,
-            request_span,
-        },
+        route_filter::RouteFilter,
+        server::{AppState, ServerInfo, log_server_info, not_found_handler, request_span, routes},
     },
 };
 use bb8_postgres::tokio_postgres::NoTls;
 use futures::StreamExt;
 use geoengine_datatypes::raster::TilingSpecification;
+use geoengine_error::classified_error;
 use geoengine_operators::{
     engine::ChunkByteSize, machine_learning::inference::InferenceEnvironment,
     processing::ExpressionEnvironment, util::gdal::register_gdal_drivers_from_list,
 };
-use snafu::{ResultExt, Snafu};
+use snafu::ResultExt;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
-use utoipa::OpenApi;
+use utoipa::{Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
 
 /// Logged once the server accepts requests; `check-successful-startup` waits for it.
 pub const STARTUP_MESSAGE: &str = "✅ Server accepts requests";
@@ -37,20 +41,24 @@ const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Errors of the web server.
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)))] // disables default `Snafu` suffix
+#[classified_error(strict)]
 pub enum WebServerError {
     /// The web server could not bind to its configured address, e.g. because it is in use.
-    #[snafu(display("Could not bind to address {address}"))]
+    #[error(internal, "Could not bind to address {address}")]
     BindAddress {
         address: SocketAddr,
         source: std::io::Error,
     },
     /// The handlers of SIGINT and SIGTERM could not be installed.
-    #[snafu(display("Could not install the signal handlers"))]
+    #[error(internal, "Could not install the signal handlers")]
     SignalHandlers { source: std::io::Error },
+    /// The configured `[web.routes]` do not fit the routes of the API.
+    #[error(wrapping, "Invalid configuration of the API routes")]
+    Routes {
+        source: crate::util::route_filter::RouteFilterError,
+    },
     /// The task that serves the requests on the HTTP runtime panicked or was cancelled.
-    #[snafu(display("The web server stopped unexpectedly"))]
+    #[error(internal, "The web server stopped unexpectedly")]
     ServerTask { source: tokio::task::JoinError },
 }
 
@@ -71,7 +79,9 @@ where
         "HTTP runtime"
     );
 
-    let mut api = api_routes::<C>(web_config.version_api).merge(api_docs_routes());
+    let Api { router, specs } = api::<C>(web_config.version_api, &web_config.routes);
+    web_config.routes.check_served(&specs).context(Routes)?;
+    let mut api = router.merge(api_docs_routes(specs));
     if let Some(static_files_dir) = static_files_dir {
         api = api.nest_service(
             "/static",
@@ -91,6 +101,13 @@ where
         .spawn(bind_and_serve(app, web_config.bind_address))
         .await
         .context(ServerTask)?
+}
+
+/// Checks `filter` against the complete specs, so a pattern for a switched-off route is no typo.
+fn check_route_filter(filter: &RouteFilter) -> Result<(), WebServerError> {
+    filter
+        .check(&crate::api::apidoc::api_specs())
+        .context(Routes)
 }
 
 /// Serves `app` on `bind_address` until SIGINT or SIGTERM.
@@ -240,13 +257,10 @@ fn swagger_ui_file(
 }
 
 /// The OpenAPI documents and the Swagger UI.
-fn api_docs_routes<S>() -> axum::Router<S>
+fn api_docs_routes<S>(ApiSpecs { openapi, ebv }: ApiSpecs) -> axum::Router<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    let api_doc = ApiDoc::openapi();
-    let ebv_api_doc = handlers::ebv::ApiDoc::openapi();
-
     // relative URLs, so the Swagger UI also finds the documents behind a proxy
     let swagger_config = Arc::new(utoipa_swagger_ui::Config::new([
         utoipa_swagger_ui::Url::new("Geo Engine", "../api-docs/openapi.json"),
@@ -256,11 +270,11 @@ where
     axum::Router::new()
         .route(
             "/api-docs/openapi.json",
-            axum::routing::get(move || std::future::ready(axum::Json(api_doc))),
+            axum::routing::get(move || std::future::ready(axum::Json(openapi))),
         )
         .route(
             "/api-docs/ebv/openapi.json",
-            axum::routing::get(move || std::future::ready(axum::Json(ebv_api_doc))),
+            axum::routing::get(move || std::future::ready(axum::Json(ebv))),
         )
         .route(
             "/swagger-ui",
@@ -285,46 +299,79 @@ where
         .route_layer(axum::middleware::from_fn(reject_head_requests))
 }
 
-/// The API routes on axum, without prefix and middleware, so tests can use them as well.
-pub fn api_routes<C>(version_api: bool) -> axum::Router<AppState<C>>
+/// The API: its routes and its OpenAPI documents, both built from the `#[utoipa::path]` attributes
+/// of the handlers.
+pub struct Api<C> {
+    /// The routes, without prefix and middleware, so tests can use them as well.
+    pub router: axum::Router<AppState<C>>,
+    pub specs: ApiSpecs,
+}
+
+/// Builds the [`Api`] with the routes `filter` lets through. `version_api` only decides whether
+/// `/info` is routed; the spec always has it, so it does not depend on that setting.
+pub fn api<C>(version_api: bool, filter: &RouteFilter) -> Api<C>
 where
     C: ApplicationContext<Session = UserSession>,
     C::Session: axum::extract::FromRequestParts<AppState<C>> + Send,
 {
-    let routes = axum::Router::new()
-        .merge(handlers::cache::init_cache_routes::<C>())
-        .merge(handlers::wcs::init_wcs_routes::<C>())
-        .merge(handlers::wfs::init_wfs_routes::<C>())
-        .merge(handlers::wms::init_wms_routes::<C>())
-        .merge(handlers::users::init_user_routes::<C>())
-        .merge(handlers::projects::init_project_routes::<C>())
-        .merge(handlers::layers::init_layer_routes::<C>())
-        .merge(handlers::datasets::init_dataset_routes::<C>())
-        .merge(handlers::upload::init_upload_routes::<C>())
-        .merge(handlers::plots::init_plot_routes::<C>())
-        .merge(handlers::machine_learning::init_ml_routes::<C>())
-        .merge(handlers::permissions::init_permissions_routes::<C>())
-        .merge(handlers::spatial_references::init_spatial_reference_routes::<C>())
-        .merge(handlers::tasks::init_task_routes::<C>())
-        .merge(handlers::processing_graphs::init_processing_graph_routes::<C>())
-        .merge(handlers::ebv::init_ebv_routes::<C>())
-        .route(
-            "/available",
-            axum::routing::get(crate::util::server::available_handler),
-        );
-    let routes = if version_api {
-        routes.route(
-            "/info",
-            axum::routing::get(crate::util::server::server_info_handler::<C>),
-        )
+    let (router, mut openapi) = routes!(
+        OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        filter,
+        crate::util::server::available_handler
+    )
+    .merge(handlers::cache::init_cache_routes::<C>(filter))
+    .merge(handlers::wcs::init_wcs_routes::<C>(filter))
+    .merge(handlers::wfs::init_wfs_routes::<C>(filter))
+    .merge(handlers::wms::init_wms_routes::<C>(filter))
+    .merge(handlers::users::init_user_routes::<C>(filter))
+    .merge(handlers::projects::init_project_routes::<C>(filter))
+    .merge(handlers::layers::init_layer_routes::<C>(filter))
+    .merge(handlers::datasets::init_dataset_routes::<C>(filter))
+    .merge(handlers::upload::init_upload_routes::<C>(filter))
+    .merge(handlers::plots::init_plot_routes::<C>(filter))
+    .merge(handlers::machine_learning::init_ml_routes::<C>(filter))
+    .merge(handlers::permissions::init_permissions_routes::<C>(filter))
+    .merge(handlers::spatial_references::init_spatial_reference_routes::<C>(filter))
+    .merge(handlers::tasks::init_task_routes::<C>(filter))
+    .merge(handlers::processing_graphs::init_processing_graph_routes::<C>(filter))
+    .split_for_parts();
+
+    let (info_router, info_openapi) = routes!(
+        OpenApiRouter::<AppState<C>>::new(),
+        filter,
+        crate::util::server::server_info_handler
+    )
+    .split_for_parts();
+    openapi.merge(info_openapi);
+
+    let ogc_routes = handlers::ogc::init_ogc_routes::<C>(&filter.nested("/ogc"));
+    // without an active OGC route, its catch-all and its CORS handling are left out as well
+    let (ogc_router, ogc_openapi) = if ogc_routes.get_openapi().paths.paths.is_empty() {
+        OpenApiRouter::new()
     } else {
-        routes
+        OpenApiRouter::new().nest("/ogc", ogc_routes)
+    }
+    .split_for_parts();
+    openapi.merge(ogc_openapi);
+
+    // they work on the schemas, which the router only collects from the handlers
+    DeriveDiscriminatorMapping.modify(&mut openapi);
+    CollapseInlinedFieldDescriptions.modify(&mut openapi);
+
+    // EBV is served with the API, but documented separately
+    let (ebv_router, ebv) = handlers::ebv::init_ebv_routes::<C>(filter).split_for_parts();
+
+    let router = router.merge(ebv_router);
+    let router = if version_api {
+        router.merge(info_router)
+    } else {
+        router
     };
 
-    routes
-        // `HEAD` only where a route has its own, cheap handler for it, see `reject_head_requests`
-        .route_layer(axum::middleware::from_fn(reject_head_requests))
-        .merge(handlers::ogc::init_ogc_routes::<C>())
+    Api {
+        router: router.merge(ogc_router),
+        specs: ApiSpecs { openapi, ebv },
+    }
 }
 
 /// The whole app: `api` under `api_prefix`, with all middleware.
@@ -343,7 +390,6 @@ where
         .layer(axum::middleware::from_fn(finish_write_requests))
         // accepts request bodies with `gzip`, `deflate`, `br` or `zstd` encoding
         .layer(tower_http::decompression::RequestDecompressionLayer::new())
-        .layer(axum::middleware::map_response(render_framework_errors))
         .layer(
             // only the span with the request log of `request_span`; the default events would log
             // every 5xx response a second time, at ERROR level
@@ -355,7 +401,7 @@ where
                 .on_eos(())
                 .on_failure(()),
         )
-        .layer(axum::middleware::from_fn(output_request_id))
+        .layer(axum::middleware::from_fn(error_boundary))
 }
 
 ///
@@ -372,6 +418,8 @@ pub async fn start_server(
 
     let oidc_config: crate::config::Oidc = get_config_element()?;
     let web_config: crate::config::Web = get_config_element()?;
+    // before the database setup, so an invalid configuration stops the server right away
+    check_route_filter(&web_config.routes).context(error::WebServer)?;
     let cache_config: crate::config::Cache = get_config_element()?;
     let quota_config: crate::config::Quota = get_config_element()?;
     let gdal_process_pool_config: crate::config::GdalProcessPool = get_config_element()?;
@@ -475,17 +523,120 @@ mod tests {
     use std::time::{Duration, Instant};
     use tokio_postgres::NoTls;
 
+    /// Status and body of a request to `app` with the session of `session`.
+    async fn send(
+        app: &axum::Router,
+        method: axum::http::Method,
+        uri: &str,
+        session: &crate::users::UserSession,
+    ) -> (u16, String) {
+        use tower::ServiceExt;
+
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", session.id()))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[ge_context::test]
+    async fn it_switches_off_the_denied_routes(app_ctx: PostgresContext<NoTls>) {
+        use crate::util::route_filter::RouteFilter;
+        use crate::util::server::AppState;
+        use crate::util::tests::TEST_SERVER_INFO;
+        use axum::http::Method;
+
+        const ROUTE_NOT_FOUND: &str = "https://geoengine.io/errors/#route-not-found";
+        const OGC_LAYER: &str =
+            "/ogc/ce5e84db-cbf9-48a2-9a32-d4b7cc56ea74/cd1e7d80-dd84-488c-9440-cf7bac70a143";
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let filter: RouteFilter = serde_json::from_value(serde_json::json!({
+            "allow": ["*"],
+            "deny": ["ML", "/layerDb/*", "OGC API", "/dataset/volumes", "/dataset/auto"],
+        }))
+        .unwrap();
+
+        // the router must find the disabled routes without and with the prefix the API is nested at
+        for prefix in ["", "/api"] {
+            let super::Api { router, specs } = super::api(true, &filter);
+            let app = super::app(
+                prefix,
+                router.merge(super::api_docs_routes(specs)),
+                AppState {
+                    app_ctx: app_ctx.clone(),
+                    server_info: TEST_SERVER_INFO,
+                },
+            );
+
+            for (method, path) in [
+                (Method::GET, "/ml/models".to_owned()),
+                (Method::GET, "/layerDb/providers".to_owned()),
+                (Method::GET, OGC_LAYER.to_owned()),
+                // the aliases of OGC routes, which are not in the spec
+                (Method::HEAD, OGC_LAYER.to_owned()),
+                (Method::GET, format!("{OGC_LAYER}/collections/")),
+                // static paths next to `/dataset/{dataset}`, which must not get its handlers
+                (Method::GET, "/dataset/volumes".to_owned()),
+                (Method::HEAD, "/dataset/volumes".to_owned()),
+                (Method::POST, "/dataset/auto".to_owned()),
+            ] {
+                let (status, body) =
+                    send(&app, method.clone(), &format!("{prefix}{path}"), &session).await;
+                assert_eq!(status, 404, "{method} {prefix}{path}");
+                if method != Method::HEAD {
+                    let problem: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(problem["type"], ROUTE_NOT_FOUND, "{method} {prefix}{path}");
+                }
+            }
+
+            for path in ["/available", "/layers/collections?offset=0&limit=10"] {
+                let (status, body) =
+                    send(&app, Method::GET, &format!("{prefix}{path}"), &session).await;
+                assert!(status < 300, "GET {prefix}{path}: {status} {body}");
+            }
+
+            let (status, spec) = send(
+                &app,
+                Method::GET,
+                &format!("{prefix}/api-docs/openapi.json"),
+                &session,
+            )
+            .await;
+            assert_eq!(status, 200);
+            let spec: serde_json::Value = serde_json::from_str(&spec).unwrap();
+            let paths = spec["paths"].as_object().unwrap();
+            assert!(paths.contains_key("/layers/collections"));
+            assert!(
+                !paths.keys().any(|path| path.starts_with("/ml/")
+                    || path.starts_with("/layerDb/")
+                    || path.starts_with("/ogc/")),
+                "{:?}",
+                paths.keys().collect::<Vec<_>>()
+            );
+        }
+    }
+
     /// An error case of [`it_keeps_the_error_responses_stable`]: a request and its response.
     struct ErrorCase {
         name: &'static str,
         request: TestRequest,
         status: u16,
+        /// The problem details without the `requestId`, which differs in each response.
         body: &'static str,
     }
 
-    /// Status and body of error responses are part of the API: clients rely on the `error` codes
-    /// and messages, so they must not change by accident.
+    /// Status and body of error responses are part of the API: clients rely on the problem types
+    /// and details, so they must not change by accident.
     #[ge_context::test]
+    #[allow(clippy::too_many_lines)] // one table of all cases
     async fn it_keeps_the_error_responses_stable(app_ctx: PostgresContext<NoTls>) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let auth = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
@@ -495,7 +646,7 @@ mod tests {
                 name: "unknown route",
                 request: TestRequest::get().uri("/doesNotExist"),
                 status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#route-not-found","title":"Route not found","status":404,"detail":"The requested route does not exist","retryable":false}"#,
             },
             ErrorCase {
                 name: "wrong method",
@@ -503,29 +654,29 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header(auth.clone()),
                 status: 405,
-                body: r#"{"error":"MethodNotAllowed","message":"HTTP method not allowed."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#method-not-allowed","title":"Method not allowed","status":405,"detail":"The HTTP method is not allowed for this route","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid path parameter",
                 request: TestRequest::get()
                     .uri("/tasks/no-uuid/status")
                     .append_header(auth.clone()),
-                status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                status: 400,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `id` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid path parameter before missing session",
                 request: TestRequest::get().uri("/wms/no-uuid?request=GetMap"),
-                status: 404,
-                body: r#"{"error":"NotFound","message":"Not Found"}"#,
+                status: 400,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-path","title":"Invalid path","status":400,"detail":"The path is invalid","causes":["Cannot parse `processingGraph` with value `no-uuid`: UUID parsing failed: invalid character: found `n` at 0"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "unknown task",
                 request: TestRequest::get()
                     .uri("/tasks/4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11/status")
                     .append_header(auth.clone()),
-                status: 400,
-                body: r#"{"error":"Task","message":"TaskError: Task not found with id: 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11"}"#,
+                status: 404,
+                body: r#"{"type":"https://geoengine.io/errors/#task-not-found","title":"Task not found","status":404,"detail":"Task 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11 does not exist or is not accessible","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid query",
@@ -533,7 +684,7 @@ mod tests {
                     .uri("/tasks/list?limit=abc")
                     .append_header(auth.clone()),
                 status: 400,
-                body: r#"{"error":"UnableToParseQueryString","message":"Unable to parse query string: invalid digit found in string"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#invalid-query","title":"Invalid query","status":400,"detail":"The query string is invalid","causes":["invalid digit found in string"],"retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid query values",
@@ -541,13 +692,13 @@ mod tests {
                     .uri("/tasks/list?offset=0&limit=100000")
                     .append_header(auth.clone()),
                 status: 400,
-                body: r#"{"error":"ValidationError","message":"limit: invalid limit (too large)\n"}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#validation-failed","title":"Validation failed","status":400,"detail":"The request is invalid: limit: invalid limit (too large)","retryable":false}"#,
             },
             ErrorCase {
                 name: "missing session",
                 request: TestRequest::get().uri("/tasks/list"),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Header with authorization token not provided."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Header with authorization token not provided.","retryable":false}"#,
             },
             ErrorCase {
                 name: "wrong auth scheme",
@@ -555,7 +706,7 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header((header::AUTHORIZATION, "Basic abc")),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Authentication scheme must be Bearer."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Authentication scheme must be Bearer.","retryable":false}"#,
             },
             ErrorCase {
                 name: "invalid session token",
@@ -563,7 +714,7 @@ mod tests {
                     .uri("/tasks/list")
                     .append_header((header::AUTHORIZATION, "Bearer abc")),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: Identifier does not have the right format."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"Identifier does not have the right format.","retryable":false}"#,
             },
             ErrorCase {
                 name: "unknown session",
@@ -572,20 +723,24 @@ mod tests {
                     "Bearer 4b5f2a9e-5c43-4a3e-9e0f-3d9b8f9f3c11",
                 )),
                 status: 401,
-                body: r#"{"error":"Unauthorized","message":"Authorization error: The session id is invalid."}"#,
+                body: r#"{"type":"https://geoengine.io/errors/#unauthorized","title":"Unauthorized","status":401,"detail":"The session id is invalid.","retryable":false}"#,
             },
         ];
 
         for case in cases {
             let response = send_test_request(case.request, app_ctx.clone()).await;
             let status = response.status().as_u16();
-            let body = read_body_string(response).await;
-            assert_eq!(
-                (status, body.as_str()),
-                (case.status, case.body),
-                "{}",
-                case.name
-            );
+            let mut body: serde_json::Value =
+                serde_json::from_str(&read_body_string(response).await)
+                    .expect("the body should be JSON");
+            // the request id differs in each response
+            let request_id = body
+                .as_object_mut()
+                .and_then(|body| body.remove("requestId"));
+            assert!(request_id.is_some(), "{}: {body}", case.name);
+            let expected: serde_json::Value =
+                serde_json::from_str(case.body).expect("the expected body should be JSON");
+            assert_eq!((status, body), (case.status, expected), "{}", case.name);
         }
     }
 
@@ -595,7 +750,7 @@ mod tests {
 
         let app = super::app(
             "/api",
-            super::api_docs_routes(),
+            super::api_docs_routes(crate::api::apidoc::api_specs()),
             crate::util::server::AppState {
                 app_ctx: (),
                 server_info: crate::util::tests::TEST_SERVER_INFO,
@@ -704,13 +859,13 @@ mod tests {
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), 415);
         let body = crate::util::tests::read_body(response).await;
+        let problem: crate::api::model::responses::ProblemDetails =
+            serde_json::from_slice(&body).unwrap();
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({
-                "error": "UnsupportedMediaType",
-                "message": "Unsupported content encoding of the request body.",
-            })
+            problem.r#type,
+            "https://geoengine.io/errors/#unsupported-media-type"
         );
+        assert_eq!(problem.detail, "The request is invalid.");
     }
 
     /// Waits until the server closes `client` and returns how long that took.

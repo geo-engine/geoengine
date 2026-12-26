@@ -1,68 +1,72 @@
-use geoengine_datatypes::error::ErrorSource;
-use snafu::Snafu;
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 
-#[derive(Debug, Snafu)]
-#[snafu(visibility(pub(crate)), context(suffix(false)))]
+#[classified_error]
 pub enum WildliveError {
-    #[snafu(display("Unable to parse collection id"))]
-    UnableToSerializeCollectionId {
-        source: Box<dyn ErrorSource>,
-    },
-    #[snafu(display("Unable to parse JSON: {source}"), context(false))]
-    InvalidJSON {
-        source: serde_json::Error,
-    },
-    #[snafu(display("Unable to parse URL: {source}"), context(false))]
-    InvalidUrl {
-        source: url::ParseError,
-    },
-    #[snafu(display("Unable to make web request: {source}"), context(false))]
-    InvalidRequest {
-        source: reqwest::Error,
-    },
-    #[snafu(display("Unable to get bounds for project: {source}"))]
+    #[error(internal, "Unable to parse collection id")]
+    UnableToSerializeCollectionId { source: Box<dyn ErrorSource> },
+    #[error(
+        external,
+        internal_message,
+        no_context,
+        "Unable to parse JSON: {source}"
+    )]
+    InvalidJSON { source: serde_json::Error },
+    #[error(internal, no_context, "Unable to parse URL: {source}")]
+    InvalidUrl { source: url::ParseError },
+    #[error(
+        external,
+        transience = crate::error::reqwest_transience,
+        internal_message,
+        no_context,
+        "Unable to make web request: {source}"
+    )]
+    InvalidRequest { source: reqwest::Error },
+    #[error(external, embedding, "Unable to get bounds for project: {source}")]
     InvalidProjectBounds {
         source: geoengine_datatypes::error::Error,
     },
-    #[snafu(display("Empty project bounds for project: {project}"))]
-    EmptyProjectBounds {
-        project: String,
+    #[error(external, "Empty project bounds for project: {project}")]
+    EmptyProjectBounds { project: String },
+    #[error(
+        internal,
+        caused_by,
+        recover(crate::error::Error),
+        "Unexpected execution error: Please contact the system administrator"
+    )]
+    UnexpectedExecution { source: Box<dyn ErrorSource> },
+    #[error(with = crate::error::bb8_classification, "Cannot get a database connection")]
+    DatabaseConnection {
+        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
     },
-    #[snafu(display("Unexpected execution error: Please contact the system administrator"))]
-    UnexpectedExecution {
-        source: Box<dyn ErrorSource>,
-    },
-    #[snafu(display("Unable to create temporary directory: {source}"))]
-    TempDirCreation {
-        source: std::io::Error,
-    },
-    UnableToCreateDatasetFilename {
-        source: std::fmt::Error,
-    },
-    UnableToWriteDataset {
-        source: std::io::Error,
-    },
+    #[error(internal, "Unable to create temporary directory: {source}")]
+    TempDirCreation { source: std::io::Error },
+    #[error(internal)]
+    UnableToCreateDatasetFilename { source: std::fmt::Error },
+    #[error(internal)]
+    UnableToWriteDataset { source: std::io::Error },
 
-    InvalidCaptureTimeStamp {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(external)]
+    InvalidCaptureTimeStamp { source: Box<dyn ErrorSource> },
 
+    #[error(external)]
     UnableToLookupStation,
 
-    #[snafu(display("Invalid authentication key"))]
-    AuthKeyInvalid {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(external, "Invalid authentication key")]
+    AuthKeyInvalid { source: Box<dyn ErrorSource> },
 
-    #[snafu(display("Missing configuration for Wildlive OIDC on server"))]
-    MissingConfiguration {
-        source: Box<dyn ErrorSource>,
-    },
+    #[error(
+        internal,
+        caused_by,
+        recover(crate::error::Error),
+        "Missing configuration for Wildlive OIDC on server"
+    )]
+    MissingConfiguration { source: Box<dyn ErrorSource> },
 
-    #[snafu(display("The provided connector is not of type Wildlive"))]
+    #[error(invalid_input, "The provided connector is not of type Wildlive")]
     WrongConnectorType,
 
-    #[snafu(display("OIDC Error: {info}"))]
+    #[error(external, "OIDC Error: {info}")]
     Oidc {
         info: &'static str,
         source: Box<dyn ErrorSource>,

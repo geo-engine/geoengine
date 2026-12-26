@@ -101,7 +101,7 @@
                 <geoengine-code-editor [formField]="form.expression" language="Rust" [header]="fnSignature()" />
 
                 @if (lastError(); as lastError) {
-                    <pre class="error">{{ lastError }}</pre>
+                    <geoengine-error-message class="error" [error]="lastError" defaultMessage="Could not add the layer" />
                 }
             </div>
         </ng-container>

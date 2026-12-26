@@ -4,7 +4,7 @@
     @let error = plotError();
     @if (!data && error) {
         <p>
-            <em>{{ error.message }}</em>
+            <em><geoengine-error-message [error]="error" defaultMessage="The plot could not be computed" /></em>
         </p>
     } @else if (!data) {
         <mat-progress-bar mode="indeterminate" />

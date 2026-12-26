@@ -82,6 +82,13 @@ class TestProcessingGraphsApi(unittest.TestCase):
         """
         pass
 
+    def test_vector_stream_websocket(self) -> None:
+        """Test case for vector_stream_websocket
+
+        Query a processing graph vector result as a stream of features via a websocket connection.
+        """
+        pass
+
 
 if __name__ == '__main__':
     unittest.main()

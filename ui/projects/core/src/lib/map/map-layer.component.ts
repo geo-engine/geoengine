@@ -411,8 +411,8 @@ export class OlWmsLayerComponent
                 }
                 this.loadState.emit(state);
             },
-            onError: (message): void => {
-                this.notificationService.error(message);
+            onError: (message, error): void => {
+                this.notificationService.error(message, error);
             },
             onDiagnostic: (diagnostic): void => this.reportTileDiagnostic(diagnostic),
             tileExtentInView: (tile): TileInView => ({
@@ -477,8 +477,38 @@ export function tileVersion(processingGraphId: UUID | undefined, symbology: Rast
 
 /**
  * All TMS ids that are supported by the backend. The TMS id is used to request the correct tile matrix set from the backend.
+ * `Custom` is the grid in the spatial reference of the data, and `Custom:{srs}` is the same grid in the spatial reference
+ * `srs`, e.g., `Custom:EPSG:4326`. The backend reprojects the data only if it is in another spatial reference.
  */
-export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad';
+export type TMSId = 'Custom' | 'CustomWebMercator' | 'WebMercatorQuad' | `Custom:${string}`;
+
+/**
+ * The tile matrix set for a map in `mapSpatialReference`, so that the backend delivers tiles in the projection of the
+ * map and OpenLayers does not reproject them.
+ */
+export function tileMatrixSetOfMap(mapSpatialReference: SpatialReference): TMSId {
+    const srsString = mapSpatialReference.srsString;
+    return srsString === 'EPSG:3857' ? 'CustomWebMercator' : `Custom:${srsString}`;
+}
+
+/** A tile matrix set of one layer, in the version of its processing graph */
+interface TileMatrixSetOfLayer {
+    dataConnectorId: UUID;
+    layerId: string;
+    processingGraph?: UUID;
+    tms: TMSId;
+}
+
+function isSameTileMatrixSetOfLayer(a: TileMatrixSetOfLayer | undefined, b: TileMatrixSetOfLayer): boolean {
+    return (
+        a?.dataConnectorId === b.dataConnectorId && a.layerId === b.layerId && a.processingGraph === b.processingGraph && a.tms === b.tms
+    );
+}
+
+/** Whether the backend reprojects the layer into the tile matrix set `tms`, which it may not offer for every layer */
+function isReprojectedByBackend(tms: TMSId): boolean {
+    return tms === 'CustomWebMercator' || tms.startsWith('Custom:');
+}
 
 /**
  * The CRS of a tile matrix set, as OGC Two Dimensional Tile Matrix Set 2.0 allows it: a URI, or a definition
@@ -539,13 +569,14 @@ export class OlOgcApiMapTileLayerComponent
 
     readonly dataConnectorId = input.required<UUID>();
     readonly sessionToken = input.required<UUID>();
-    readonly spatialReference = input.required<SpatialReference>(); // TODO: do we need this?
+    /** The projection of the map, which the layer needs to know which tiles are in view and to zoom to its extent */
+    readonly spatialReference = input.required<SpatialReference>();
     readonly time = input.required<Time>();
     /**
-     * The tile matrix set. By default, the backend renders web mercator tiles for a web mercator
-     * map and tiles in the projection of the data otherwise, which OpenLayers reprojects.
+     * The tile matrix set. A tile matrix set in another projection than the map's makes OpenLayers reproject the tiles,
+     * so `tileMatrixSetOfMap` gives the one that matches the map.
      */
-    readonly tmsId = input<TMSId>();
+    readonly tmsId = input.required<TMSId>();
     /**
      * While it is true, no new tile requests start and cached imagery stays drawn, e.g. while a picked date waits to be
      * requested. A signal, so the layer reads it at every frame and request, not only after change detection.
@@ -578,10 +609,6 @@ export class OlOgcApiMapTileLayerComponent
         return processingGraph ? tileVersion(processingGraph, this.symbology()) : undefined;
     });
 
-    private readonly effectiveTmsId = computed<TMSId>(
-        () => this.tmsId() ?? (this.spatialReference().srsString === 'EPSG:3857' ? 'CustomWebMercator' : 'Custom'),
-    );
-
     /** Loads the tiles of the current source. */
     private loader?: TileLoader;
 
@@ -592,6 +619,12 @@ export class OlOgcApiMapTileLayerComponent
      */
     private sourceController?: AbortController;
 
+    /**
+     * The tile matrix set that the backend did not offer for the layer, with the layer it did not offer it for, so that
+     * the next source of the same layer, e.g., at another time, asks for `Custom` right away.
+     */
+    private notOfferedTileMatrixSet?: TileMatrixSetOfLayer;
+
     readonly tileSource = resource({
         params: () => ({
             dataConnectorId: this.dataConnectorId(),
@@ -599,7 +632,7 @@ export class OlOgcApiMapTileLayerComponent
             sessionToken: this.sessionToken(),
             spatialReference: this.spatialReference(),
             time: this.time(), // no way to just update `context` field in OGCMapTile…
-            tmsId: this.effectiveTmsId(),
+            tmsId: this.tmsId(),
             layerVersion: this.layerVersion(),
         }),
         loader: async ({abortSignal: loadSignal, params}): Promise<OGCMapTile> => {
@@ -636,8 +669,8 @@ export class OlOgcApiMapTileLayerComponent
                     this.loading.emit(state === 'loading');
                     this.loadState.emit(state);
                 },
-                onError: (message): void => {
-                    this.notificationService.error(message);
+                onError: (message, error): void => {
+                    this.notificationService.error(message, error);
                 },
                 onDiagnostic: (diagnostic): void => this.reportTileDiagnostic(diagnostic),
                 tileExtentInView: (tile): TileInView => ({
@@ -725,11 +758,34 @@ export class OlOgcApiMapTileLayerComponent
     }
 
     /**
-     * The tile matrix set of the requested tile matrix set id, as a URL that the `OGCMapTile`
-     * source can read on its own. OpenLayers reads it without authentication headers, so it has
-     * to be served as an object URL. The same applies to the tiling scheme it links to.
+     * The tileset of the requested tile matrix set id, as a URL that the `OGCMapTile` source can read on its own.
+     * OpenLayers reads it without authentication headers, so it has to be served as an object URL. The same applies to
+     * the tiling scheme it links to.
+     *
+     * The backend does not offer `Custom:{srs}` or `CustomWebMercator` for a layer that it cannot reproject into that
+     * projection, e.g., a layer in or a map in SR-ORG:81. Then the tiles are those of `Custom`, which OpenLayers
+     * reprojects.
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
+        if (!isReprojectedByBackend(tms)) {
+            return this.requireDocument(await this.tilesetUrl(loader, abortSignal, tms), `tileset ${tms}`);
+        }
+        const tileMatrixSetOfLayer: TileMatrixSetOfLayer = {
+            dataConnectorId: this.dataConnectorId(),
+            layerId: this.layerId(),
+            processingGraph: this.processingGraph(),
+            tms,
+        };
+        if (!isSameTileMatrixSetOfLayer(this.notOfferedTileMatrixSet, tileMatrixSetOfLayer)) {
+            const url = await this.tilesetUrl(loader, abortSignal, tms);
+            if (url !== undefined) return url;
+            this.notOfferedTileMatrixSet = tileMatrixSetOfLayer;
+        }
+        return this.requireDocument(await this.tilesetUrl(loader, abortSignal, 'Custom'), 'tileset Custom');
+    }
+
+    /** The tileset of `tms` as an object URL, see {@link tmsUrl}, or `undefined` if the backend does not offer it. */
+    private async tilesetUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string | undefined> {
         const dataConnectorId = this.dataConnectorId();
         const layerId = this.layerId();
         const version = this.layerVersion();
@@ -740,12 +796,25 @@ export class OlOgcApiMapTileLayerComponent
             const links = (metadata as {links?: Array<{rel: string; href: string}>}).links ?? [];
             for (const link of links) {
                 if (link.rel === TILING_SCHEME_REL) {
-                    link.href = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) => this.useRegisteredCrs(tileMatrixSet));
+                    const tilingSchemeUrl = await loader.jsonUrl(link.href, abortSignal, async (tileMatrixSet) =>
+                        this.useRegisteredCrs(tileMatrixSet),
+                    );
+                    link.href = this.requireDocument(tilingSchemeUrl, `tiling scheme ${link.href}`);
                 } else if (version && link.href.includes('{datetime}')) {
                     link.href += `&v=${version}`;
                 }
             }
         });
+    }
+
+    /** `url`, or an error notification and an exception if the backend does not have the `document`. */
+    private requireDocument(url: string | undefined, document: string): string {
+        if (url === undefined) {
+            const message = `The ${document} of the layer does not exist.`;
+            this.notificationService.error(message);
+            throw new Error(message);
+        }
+        return url;
     }
 
     /**

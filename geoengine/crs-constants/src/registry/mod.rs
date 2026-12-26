@@ -95,40 +95,39 @@ pub mod esri {
 mod tests {
     use super::*;
 
-    /// One degree along the equator is about 111 km on every earth ellipsoid. Ellipsoids that
-    /// proj.db defines in feet gave 3.28 times that before their unit was taken into account.
+    /// One degree along the equator is about 111 km on every earth ellipsoid, one grad 0.9 of that.
+    /// Ellipsoids that proj.db defines in feet gave 3.28 times that before their unit was taken into
+    /// account, and grad gave the value of a degree before the unit of the axes was.
+    fn assert_earth_meters_per_unit(bounds: &CrsBounds) {
+        let range = match bounds.unit {
+            "grad" => 99_000.0..101_000.0,
+            _ => 110_000.0..112_000.0,
+        };
+        assert!(range.contains(&bounds.meters_per_unit), "{bounds:?}");
+    }
+
     /// ESRI also has geographic CRSs of other celestial bodies, e.g., ESRI:104903 of the moon.
     #[test]
-    fn it_has_the_meters_per_degree_of_an_earth_ellipsoid() {
-        let mut checked = 0;
-        for code in 0..=u32::from(u16::MAX) {
-            let Some(bounds) = CrsBounds::lookup(Authority::Epsg, code) else {
-                continue;
-            };
-            if bounds.crs_type != CrsType::Geographic2d {
-                continue;
-            }
-            assert!(
-                (110_000.0..112_000.0).contains(&bounds.meters_per_unit),
-                "EPSG:{code}: {}",
-                bounds.meters_per_unit
-            );
-            checked += 1;
-        }
-        assert!(checked > 0);
-
+    fn it_has_the_meters_per_unit_of_an_earth_ellipsoid() {
+        let epsg = (0..=u32::from(u16::MAX))
+            .filter_map(|code| CrsBounds::lookup(Authority::Epsg, code))
+            .filter(|bounds| bounds.crs_type == CrsType::Geographic2d)
+            .collect::<Vec<_>>();
         // the geographic CRSs of other celestial bodies start at ESRI:104800, e.g., Phobos_2015
         let esri_earth = (0..104_800)
             .filter_map(|code| CrsBounds::lookup(Authority::Esri, code))
             .filter(|bounds| bounds.crs_type == CrsType::Geographic2d)
             .collect::<Vec<_>>();
-        assert!(!esri_earth.is_empty());
-        for bounds in esri_earth {
-            assert!(
-                (110_000.0..112_000.0).contains(&bounds.meters_per_unit),
-                "{bounds:?}"
-            );
+        assert!(!epsg.is_empty() && !esri_earth.is_empty());
+        for bounds in epsg.iter().chain(&esri_earth) {
+            assert_earth_meters_per_unit(bounds);
         }
+        assert!(
+            epsg.iter()
+                .chain(&esri_earth)
+                .any(|bounds| bounds.unit == "grad"),
+            "e.g., EPSG:4807 is in grad"
+        );
     }
 
     #[test]

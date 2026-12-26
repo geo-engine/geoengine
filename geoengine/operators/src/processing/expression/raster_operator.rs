@@ -303,6 +303,7 @@ macro_rules! generate_match_cases {
     };
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedExpression {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let output_type = self.result_descriptor().data_type;
@@ -345,7 +346,7 @@ impl InitializedRasterOperator for InitializedExpression {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -359,7 +360,7 @@ impl InitializedRasterOperator for InitializedExpression {
                 map_no_data: self.map_no_data,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(resolution)?,
+                raster: self.source.optimize(resolution).await?,
             },
         }
         .typed())
@@ -1436,8 +1437,8 @@ mod tests {
     async fn it_reports_unknown_band_names() {
         let error = compute_on_two_bands(["red", "nir"], "nri - red")
             .await
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        let error = geoengine_error::ErrorReport::new(&error).to_string();
 
         assert!(
             error.contains("The variable `nri` was not defined. Available variables: `nir`, `red`"),

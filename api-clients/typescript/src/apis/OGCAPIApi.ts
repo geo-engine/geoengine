@@ -72,6 +72,10 @@ export interface CollectionRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 
 export interface CollectionCoverageTilesetRequest {
@@ -84,7 +88,11 @@ export interface CollectionCoverageTilesetRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
+    /**
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -98,6 +106,10 @@ export interface CollectionCoverageTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 
 export interface CollectionTilesetRequest {
@@ -110,7 +122,11 @@ export interface CollectionTilesetRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
+    /**
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -124,6 +140,10 @@ export interface CollectionTilesetsRequest {
      * ID of the layer, which is used as collection ID
      */
     layerId: string;
+    /**
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
 }
 
 export interface CollectionsRequest {
@@ -174,7 +194,11 @@ export interface CoverageTileRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
+    /**
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
@@ -224,7 +248,11 @@ export interface TileRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * ID of the collection, which must be the ID of the layer
+     */
+    collectionId: string;
+    /**
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
     /**
@@ -255,7 +283,7 @@ export interface TileMatrixSetRequest {
      */
     layerId: string;
     /**
-     * Tile matrix set identifier
+     * Tile matrix set identifier. Besides the listed ones, `Custom:{srs}` is the grid of `Custom` in a spatial reference, e.g., `Custom:EPSG:3035`.
      */
     tileMatrixSetId: TileMatrixSetId;
 }
@@ -294,6 +322,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling collection().'
+            );
+        }
+
         const queryParameters: any = {};
 
         const headerParameters: runtime.HTTPHeaders = {};
@@ -307,9 +342,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
 
         return {
             path: urlPath,
@@ -357,6 +393,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling collectionCoverageTileset().'
+            );
+        }
+
         if (requestParameters['tileMatrixSetId'] == null) {
             throw new runtime.RequiredError(
                 'tileMatrixSetId',
@@ -377,9 +420,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
         urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
 
         return {
@@ -428,6 +472,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling collectionCoverageTilesets().'
+            );
+        }
+
         const queryParameters: any = {};
 
         const headerParameters: runtime.HTTPHeaders = {};
@@ -441,9 +492,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
 
         return {
             path: urlPath,
@@ -491,6 +543,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling collectionTileset().'
+            );
+        }
+
         if (requestParameters['tileMatrixSetId'] == null) {
             throw new runtime.RequiredError(
                 'tileMatrixSetId',
@@ -511,9 +570,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
         urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
 
         return {
@@ -562,6 +622,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling collectionTilesets().'
+            );
+        }
+
         const queryParameters: any = {};
 
         const headerParameters: runtime.HTTPHeaders = {};
@@ -575,9 +642,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
 
         return {
             path: urlPath,
@@ -767,6 +835,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling coverageTile().'
+            );
+        }
+
         if (requestParameters['tileMatrixSetId'] == null) {
             throw new runtime.RequiredError(
                 'tileMatrixSetId',
@@ -820,9 +895,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/coverage/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
         urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
         urlPath = urlPath.replace('{tileMatrix}', encodeURIComponent(String(requestParameters['tileMatrix'])));
         urlPath = urlPath.replace('{tileRow}', encodeURIComponent(String(requestParameters['tileRow'])));
@@ -851,9 +927,16 @@ export class OGCAPIApi extends runtime.BaseAPI {
      * Returns the raw values of the tile as `GeoTIFF`, with one band per selected field. The tile covers the exact spatial extent of the tile and has the tile size in pixels as its number of cells.  Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/20-057/20-057.html) and [OGC API - Coverages - Part 1: Core](https://docs.ogc.org/DRAFTS/19-087.html) (field selection and tiled coverage data).
      * OGC API Coverage Tile
      */
-    async coverageTile(requestParameters: CoverageTileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile> {
+    async coverageTile(requestParameters: CoverageTileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile | null | undefined > {
         const response = await this.coverageTileRaw(requestParameters, initOverrides);
-        return await response.value();
+        switch (response.raw.status) {
+            case 200:
+                return await response.value();
+            case 204:
+                return null;
+            default:
+                return await response.value();
+        }
     }
 
     /**
@@ -937,6 +1020,13 @@ export class OGCAPIApi extends runtime.BaseAPI {
             );
         }
 
+        if (requestParameters['collectionId'] == null) {
+            throw new runtime.RequiredError(
+                'collectionId',
+                'Required parameter "collectionId" was null or undefined when calling tile().'
+            );
+        }
+
         if (requestParameters['tileMatrixSetId'] == null) {
             throw new runtime.RequiredError(
                 'tileMatrixSetId',
@@ -982,9 +1072,10 @@ export class OGCAPIApi extends runtime.BaseAPI {
             }
         }
 
-        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{layerId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
+        let urlPath = `/ogc/{dataConnectorId}/{layerId}/collections/{collectionId}/map/tiles/{tileMatrixSetId}/{tileMatrix}/{tileRow}/{tileCol}`;
         urlPath = urlPath.replace('{dataConnectorId}', encodeURIComponent(String(requestParameters['dataConnectorId'])));
         urlPath = urlPath.replace('{layerId}', encodeURIComponent(String(requestParameters['layerId'])));
+        urlPath = urlPath.replace('{collectionId}', encodeURIComponent(String(requestParameters['collectionId'])));
         urlPath = urlPath.replace('{tileMatrixSetId}', encodeURIComponent(String(requestParameters['tileMatrixSetId'])));
         urlPath = urlPath.replace('{tileMatrix}', encodeURIComponent(String(requestParameters['tileMatrix'])));
         urlPath = urlPath.replace('{tileRow}', encodeURIComponent(String(requestParameters['tileRow'])));
@@ -1013,9 +1104,16 @@ export class OGCAPIApi extends runtime.BaseAPI {
      * Cf. [OGC API - Tiles - Part 1: Core](https://docs.ogc.org/is/19-072/19-072.html).  ## Sketch  ```text pointOfOrigin (cornerOfOrigin=topLeft)  tileMatrixMinX, tileMatrixMaxY                                               tileMatrixMaxX        |                                                                            |        v                                                                            v        +---------------------------+---------------------------+-----+---------------------------+ ---> tileCol axis        | 0,0                       | 1,0                       | ... | matrixWidth-1,0           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,1                       | 1,1                       | ... | matrixWidth-1,1           |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | ...                       | ...                       | ... | ...                       |        |                           |                           |     |                           |        +---------------------------+---------------------------+-----+---------------------------+        | 0,                        | 1,                        | ... | matrixWidth-1,            |  v     |   matrixHeight-1          |   matrixHeight-1          |     |   matrixHeight-1          | --+ tileHeight tileMatrixMinY                     |                           |     |                           |   | (in pixels)        +---------------------------+---------------------------+-----+---------------------------+ --+  |                                                                   |<-       tileWidth       ->|  v                                                                   |        (in pixels)        | tileRow axis ```  
      * OGC API Tile
      */
-    async tile(requestParameters: TileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile> {
+    async tile(requestParameters: TileRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.HttpFile | null | undefined > {
         const response = await this.tileRaw(requestParameters, initOverrides);
-        return await response.value();
+        switch (response.raw.status) {
+            case 200:
+                return await response.value();
+            case 204:
+                return null;
+            default:
+                return await response.value();
+        }
     }
 
     /**

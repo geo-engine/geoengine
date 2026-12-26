@@ -17,11 +17,11 @@ import {
     LayersService,
     FxLayoutDirective,
     FxFlexDirective,
-    GeoEngineError,
     CodeEditorComponent,
     LayerCollectionNavigationComponent,
     onDialogDismiss,
 } from '@geoengine/common';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 import {ItemId, ItemType} from '../layers.component';
 
 export interface AddLayerItemForm {
@@ -65,6 +65,7 @@ enum ChildType {
     ],
 })
 export class AddLayerItemComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly layersService = inject(LayersService);
     private readonly snackBar = inject(MatSnackBar);
     private readonly dialogRef = inject<MatDialogRef<AddLayerItemComponent, ItemId>>(MatDialogRef);
@@ -149,8 +150,7 @@ export class AddLayerItemComponent {
                 const res: ItemId = {type: ItemType.Collection, collection: collection};
                 this.dialogRef.close(res);
             } catch (error) {
-                const errorMessage = await GeoEngineError.toText(error, 'Creating collection failed.');
-                this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+                await this.errorSnackBar.open(error, 'Creating collection failed.');
             }
         } else if (this.form.controls.itemType.value === ItemType.Layer) {
             try {
@@ -163,8 +163,7 @@ export class AddLayerItemComponent {
                 const res: ItemId = {type: ItemType.Layer, layer: layer};
                 this.dialogRef.close(res);
             } catch (error) {
-                const errorMessage = await GeoEngineError.toText(error, 'Creating layer failed.');
-                this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+                await this.errorSnackBar.open(error, 'Creating layer failed.');
             }
         }
     }
@@ -175,8 +174,7 @@ export class AddLayerItemComponent {
             const res: ItemId = {type: ItemType.Layer, layer: layer.id.layerId};
             this.dialogRef.close(res);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Adding layer failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Adding layer failed.');
         }
     }
 
@@ -186,8 +184,7 @@ export class AddLayerItemComponent {
             const res: ItemId = {type: ItemType.Collection, collection: collection.id.collectionId};
             this.dialogRef.close(res);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Adding collection failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Adding collection failed.');
         }
     }
 }

@@ -621,7 +621,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -659,7 +659,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -697,7 +697,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -728,7 +728,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .multi_band_gdal_meta_data(data_id)
                     .await

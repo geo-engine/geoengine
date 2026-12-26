@@ -4,7 +4,7 @@ use crate::engine::{BoxRasterQueryProcessor, QueryContext, QueryProcessorExt};
 use crate::util::{Result, spawn_query_task};
 use futures::TryStreamExt;
 use futures::{StreamExt, future::BoxFuture};
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::operations::image::{ColorMapper, RasterColorizer, RgbParams};
 use geoengine_datatypes::primitives::Measurement;
 use geoengine_datatypes::raster::{
@@ -15,8 +15,9 @@ use geoengine_datatypes::{
     primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{ChangeGridBounds, GridBlit, GridBoundingBox2D, GridOrEmpty, Pixel},
 };
+use geoengine_error::ErrorSource;
+use geoengine_error::classified_error;
 use num_traits::AsPrimitive;
-use snafu::Snafu;
 use std::convert::TryInto;
 use tracing::{Instrument, Level, span};
 use typed_floats::tf64::NonNaN;
@@ -419,21 +420,26 @@ pub fn compute_rgb_tile<P: Pixel>(
     )
 }
 
-#[derive(Debug, Snafu)]
-#[snafu(context(suffix(false)), visibility(pub(crate)), module(error))]
+#[classified_error(module = error)]
 pub enum PngCreationError {
-    #[snafu(display(
+    #[error(
+        invalid_input,
         "Colorizer bands must be present in query: {required_bands:?} not in {bands_present:?}"
-    ))]
+    )]
     ColorizerBandsMustBePresentInQuery {
         bands_present: Vec<u32>,
         required_bands: Vec<u32>,
     },
-    #[snafu(display("Query did not produce next chunk: {source}"))]
+    #[error(
+        wrapping,
+        recover(crate::error::Error),
+        fallback(internal),
+        "Query did not produce next chunk: {source}"
+    )]
     QueryDidNotProduceNextChunk { source: Box<dyn ErrorSource> },
-    #[snafu(display("RGB chunk is not enough bands"))]
+    #[error(internal, "RGB chunk is not enough bands")]
     RgbChunkIsNotEnoughBands,
-    #[snafu(display("Unexpected computational error"))]
+    #[error(internal, "Unexpected computational error")]
     UnexpectedComputationalError { source: Box<dyn ErrorSource> },
 }
 

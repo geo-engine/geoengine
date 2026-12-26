@@ -340,13 +340,14 @@ pub struct CollectionQueryParams {
 #[utoipa::path(
     tag = "OGC API",
     get,
-    path = "/{dataConnectorId}/{layerId}/collections/{layerId}",
+    path = "/{dataConnectorId}/{layerId}/collections/{collectionId}",
     responses(
         (status = 200, description = "OK", body = Collection)
     ),
     params(
         ("dataConnectorId" = DataProviderId, description = "ID of the data connector"),
         ("layerId" = LayerId, description = "ID of the layer, which is used as collection ID"),
+        ("collectionId" = LayerId, description = "ID of the collection, which must be the ID of the layer"),
     ),
     security(
         ("session_token" = [])
@@ -423,10 +424,10 @@ async fn time_stream<'a, C: SessionContext>(
     let time_stream = call_on_generic_raster_processor!(
         processor, p => p.time_query(query_interval, query_context).await
     )
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     })?
-    .map_err(|source| OgcApiError::Internal {
+    .map_err(|source| OgcApiError::Service {
         source: source.into(),
     });
 
