@@ -254,8 +254,6 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
                     },
                     GdalGeoTiffOptions {
                         compression_num_threads: get_config_element::<config::Gdal>()?.compression_num_threads,
-                        as_cog: false,
-                        force_big_tiff: false,
                     },
                     Some(get_config_element::<config::Wcs>()?.tile_limit),
                     not_canceled,

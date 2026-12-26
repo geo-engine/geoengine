@@ -1145,9 +1145,7 @@ async fn it_rasterizes_germany() {
             spatial_reference: SpatialReference::epsg_4326(),
         },
         GdalGeoTiffOptions {
-            as_cog: false,
             compression_num_threads: GdalCompressionNumThreads::NumThreads(2),
-            force_big_tiff: false,
         },
         None,
         Box::pin(futures::future::pending()),

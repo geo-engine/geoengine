@@ -267,16 +267,11 @@ where
     let uncompressed_byte_size =
         query_rect.spatial_bounds().number_of_elements() * std::mem::size_of::<T>();
 
-    let use_big_tiff =
-        gdal_tiff_options.force_big_tiff || uncompressed_byte_size >= BIG_TIFF_BYTE_THRESHOLD;
+    let use_big_tiff = uncompressed_byte_size >= BIG_TIFF_BYTE_THRESHOLD;
 
     let gdal_compression_num_threads = gdal_tiff_options.compression_num_threads.to_string();
 
-    let options = create_gdal_tiff_options(
-        &gdal_compression_num_threads,
-        gdal_tiff_options.as_cog,
-        use_big_tiff,
-    )?;
+    let options = create_gdal_tiff_options(&gdal_compression_num_threads, use_big_tiff)?;
 
     let driver = DriverManager::get_driver_by_name("GTiff")?;
 
@@ -425,7 +420,6 @@ impl ToGeoTiffProgressConsumer for () {
     }
 }
 
-const COG_BLOCK_SIZE: &str = "512";
 const COMPRESSION_FORMAT: &str = "LZW";
 const COMPRESSION_LEVEL: &str = "9"; // maximum compression
 const BIG_TIFF_BYTE_THRESHOLD: usize = 2_000_000_000; // ~ 2GB + 2GB for overviews + buffer for headers
@@ -536,7 +530,6 @@ impl<P: Pixel + GdalType> GdalDatasetWriter<P> {
 
 fn create_gdal_tiff_options(
     compression_num_threads: &str,
-    as_cog: bool,
     as_big_tiff: bool,
 ) -> Result<RasterCreationOptions> {
     let mut options = RasterCreationOptions::new();
@@ -544,14 +537,7 @@ fn create_gdal_tiff_options(
     options.add_name_value("ZLEVEL", COMPRESSION_LEVEL)?;
     options.add_name_value("NUM_THREADS", compression_num_threads)?;
     options.add_name_value("INTERLEAVE", "BAND")?;
-
-    if as_cog {
-        // COGs require a block size of 512x512, so we enforce it now so that we do the work only once.
-        options.add_name_value("BLOCKXSIZE", COG_BLOCK_SIZE)?;
-        options.add_name_value("BLOCKYSIZE", COG_BLOCK_SIZE)?;
-    } else {
-        options.add_name_value("TILED", "YES")?;
-    }
+    options.add_name_value("TILED", "YES")?;
 
     if as_big_tiff {
         options.add_name_value("BIGTIFF", "YES")?;
@@ -563,8 +549,6 @@ fn create_gdal_tiff_options(
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct GdalGeoTiffOptions {
     pub compression_num_threads: GdalCompressionNumThreads,
-    pub as_cog: bool,
-    pub force_big_tiff: bool,
 }
 
 /// Number of threads for GDAL to use when compressing files.
@@ -652,9 +636,7 @@ mod tests {
                 spatial_reference: SpatialReference::epsg_4326(),
             },
             GdalGeoTiffOptions {
-                as_cog: false,
                 compression_num_threads: GdalCompressionNumThreads::AllCpus,
-                force_big_tiff: false,
             },
             None,
             Box::pin(futures::future::pending()),
@@ -704,9 +686,7 @@ mod tests {
                 spatial_reference: SpatialReference::epsg_4326(),
             },
             GdalGeoTiffOptions {
-                as_cog: false,
                 compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
-                force_big_tiff: false,
             },
             Some(1),
             Box::pin(futures::future::pending()),
@@ -782,9 +762,7 @@ mod tests {
                 spatial_reference: SpatialReference::epsg_4326(),
             },
             GdalGeoTiffOptions {
-                as_cog: false,
                 compression_num_threads: GdalCompressionNumThreads::NumThreads(1),
-                force_big_tiff: false,
             },
             None,
             Box::pin(futures::future::pending()),
