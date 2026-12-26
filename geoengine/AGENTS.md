@@ -12,7 +12,7 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
 
 - Build: `just backend build`.
   Run the server: `just backend run`.
-  This also builds the `gdalsource-process` binary the server needs.
+  This also builds the `gdalsource-process` and `gdalwriter-process` binaries the server needs.
 - Lint: `just backend lint` (rustfmt check + Cargo.toml format check + clippy + sqlfluff + cargo-deny).
   CI-strict clippy: `just backend lint-clippy --deny-warnings`.
   - Format: `just backend lint-rustfmt --write`.
@@ -27,9 +27,9 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
-  - GDAL reads in tests run in the `gdalsource-process` binary.
-    `cargo test` on the whole workspace builds it, because cargo builds a package's binaries for its integration tests; `operators/tests/integration/gdalsource_process.rs` fails if that stops.
-    `test-operators` and `test-services` build it first; with `--lib` or only `-p geoengine-services`, run `cargo build --bin gdalsource-process` first, since a stale binary makes GDAL tests fail in misleading ways.
+  - GDAL reads in tests run in the `gdalsource-process` binary, dataset writes in `gdalwriter-process`.
+    `cargo test` on the whole workspace builds them, because cargo builds a package's binaries for its integration tests; `operators/tests/integration/gdalsource_process.rs` fails if that stops.
+    `test-operators` and `test-services` build them first; with `--lib` or only `-p geoengine-services`, run `cargo build --bin gdalsource-process --bin gdalwriter-process` first, since a stale binary makes GDAL tests fail in misleading ways.
   - New integration tests go into `tests/integration/` as a module of its `main.rs`, not as a new file directly in `tests/`: each file there becomes its own test binary that links the whole library again.
     Only a test that needs a process of its own (process-wide env vars, global GDAL state that other tests in the binary use in-process) gets its own file.
 - Expression deps sync check: `cargo test --package geoengine-expression --test check-expression-deps`
@@ -72,6 +72,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   There is also `cache/` and `machine_learning/` (the `Onnx` operator, which sends its tiles to the inference worker).
   The server does not link ONNX Runtime.
   GDAL reads must run out-of-process through the `gdalsource-process` binary (`src/bin/`), managed by a process pool (`[gdal_process_pool]` settings).
+  Writing a processing graph's result as a dataset also runs outside the server, in one `gdalwriter-process` per write.
 - **`expression`**: user expressions are compiled to Rust **at runtime** and dynamically linked.
   `expression/deps-workspace` pins the dependencies for that compilation and must stay in sync with the workspace (`geo`, `geo-types`, …).
   Update it with `.scripts/update-expression-deps.rs`.
@@ -122,7 +123,7 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   Results must therefore be deterministic for a given query, and operators must propagate the `cache_hint` of their input tiles and chunks.
 - **Threads**: run CPU-heavy work on the shared thread pool from `ctx.thread_pool()`.
   Never block the async runtime, and do not create your own thread pools.
-- **GDAL**: GDAL runs in separate `gdalsource-process` worker processes, so GDAL state such as config options does not carry over from the server process.
+- **GDAL**: GDAL reads run in separate `gdalsource-process` worker processes and dataset writes in a `gdalwriter-process`, so GDAL state such as config options does not carry over from the server process.
   Pass it with the dataset parameters (`gdal_config_options`).
 
 ## Database migrations
