@@ -1492,7 +1492,7 @@ CREATE TYPE "TileEntry" AS (
 );
 
 -- one row per MD array file of an MultiDimensionalGdalSource dataset;
--- see migration_0047_md_dataset_tiles
+-- see migration_0048_md_dataset_tiles
 CREATE TABLE dataset_md_tiles (
     id uuid NOT NULL PRIMARY KEY,
     -- rows go with their dataset
