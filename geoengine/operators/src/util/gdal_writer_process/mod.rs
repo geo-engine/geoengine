@@ -31,7 +31,7 @@ use geoengine_datatypes::raster::{
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::gdal::ResamplingMethod;
 use serde::{Deserialize, Serialize};
-use snafu::ResultExt;
+use snafu::{ResultExt, ensure};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -121,6 +121,19 @@ fn file_name(time: TimeInterval, band: u32) -> Result<String> {
     Ok(format!("raster_{time_string}_b{band}.tif"))
 }
 
+/// GDAL addresses the pixels of an axis with an `i32`.
+fn ensure_writable_size(bounds: &GridBoundingBox2D) -> Result<()> {
+    let (min, max) = (bounds.min_index(), bounds.max_index());
+    // bounds of any size reach this, so their size must not overflow
+    let width = max.x().abs_diff(min.x()).saturating_add(1);
+    let height = max.y().abs_diff(min.y()).saturating_add(1);
+    ensure!(
+        i32::try_from(width).is_ok() && i32::try_from(height).is_ok(),
+        error::RasterTooLargeToWrite { width, height }
+    );
+    Ok(())
+}
+
 /// Converts a tile into a writer request, or `None` for an empty tile (left sparse and invalid in the file).
 fn tile_request<P: Pixel + NoUninit>(
     tile: RasterTile2D<P>,
@@ -201,6 +214,7 @@ where
                 tile_size.axis_size_x() as isize - 1,
             ],
     );
+    ensure_writable_size(&file_bounds)?;
     let geo_transform: GdalDatasetGeoTransform = tiling_strategy
         .geo_transform
         .shift_by_pixel_offset(file_bounds.min_index())
@@ -602,6 +616,31 @@ mod tests {
         let (north, south) = values.split_at(SIZE * SIZE);
         assert!(north.iter().all(|v| *v == 3), "tile y = -1 is on top");
         assert!(south.iter().all(|v| *v == 4));
+    }
+
+    #[test]
+    fn it_rejects_rasters_too_large_for_gdal() {
+        const MAX: isize = i32::MAX as isize;
+        let check = |max_y, max_x| {
+            ensure_writable_size(&GridBoundingBox2D::new([0, 0], [max_y, max_x]).unwrap())
+        };
+
+        assert!(check(MAX - 1, MAX - 1).is_ok());
+        assert!(matches!(
+            check(9, MAX),
+            Err(Error::RasterTooLargeToWrite { width, height: 10 }) if width == MAX as usize + 1
+        ));
+        assert!(matches!(
+            check(MAX, 9),
+            Err(Error::RasterTooLargeToWrite { width: 10, height }) if height == MAX as usize + 1
+        ));
+        assert!(
+            ensure_writable_size(&GridBoundingBox2D::new_unchecked(
+                [isize::MIN, 0],
+                [isize::MAX, 0]
+            ))
+            .is_err()
+        );
     }
 
     #[tokio::test]

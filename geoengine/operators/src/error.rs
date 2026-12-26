@@ -276,6 +276,13 @@ pub enum Error {
         source: crate::source::gdal_worker_process::process_common::IpcProcessError,
     },
 
+    #[error(
+        invalid_input,
+        "The requested raster of {width} x {height} pixels is too large to be written, the limit is {} pixels per axis",
+        i32::MAX
+    )]
+    RasterTooLargeToWrite { width: usize, height: usize },
+
     #[error(invalid_input)]
     OgrSourceColumnsSpecMissing,
 
