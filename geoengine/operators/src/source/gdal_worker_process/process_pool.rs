@@ -882,7 +882,7 @@ impl GdalProcessPool {
     ) {
         let mut backoff = RESPAWN_INITIAL_BACKOFF;
         while !broker_tx.is_closed() {
-            let created = tokio::task::spawn_blocking(create.clone())
+            let created = crate::util::spawn_blocking(create.clone())
                 .await
                 .unwrap_or(Err(GdalProcessPoolError::WorkerPanic));
             match created {
