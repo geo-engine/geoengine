@@ -1010,7 +1010,7 @@
         "tags": [
           "Processing Graphs"
         ],
-        "summary": "Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.\nReturns the id of the created task",
+        "summary": "Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.\nThe dataset consists of whole tiles, so it can cover more than the requested spatial bounds.\nReturns the id of the created task",
         "operationId": "dataset_from_processing_graph_handler",
         "parameters": [
           {

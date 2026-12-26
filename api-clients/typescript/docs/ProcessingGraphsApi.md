@@ -4,7 +4,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 | Method | HTTP request | Description |
 |------------- | ------------- | -------------|
-| [**datasetFromProcessingGraphHandler**](ProcessingGraphsApi.md#datasetfromprocessinggraphhandler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task |
+| [**datasetFromProcessingGraphHandler**](ProcessingGraphsApi.md#datasetfromprocessinggraphhandler) | **POST** /datasetFromProcessingGraph/{id} | Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task |
 | [**getProcessingGraphAllMetadataZipHandler**](ProcessingGraphsApi.md#getprocessinggraphallmetadataziphandler) | **GET** /processingGraphs/{id}/allMetadata/zip | Gets a ZIP archive of the processing graph, its provenance and the output metadata. |
 | [**getProcessingGraphFootprintsHandler**](ProcessingGraphsApi.md#getprocessinggraphfootprintshandler) | **GET** /processingGraphs/{id}/footprints | Gets when and where the data of a raster processing graph may exist. |
 | [**getProcessingGraphMetadataHandler**](ProcessingGraphsApi.md#getprocessinggraphmetadatahandler) | **GET** /processingGraphs/{id}/metadata | Gets the result metadata of a processing graph |
@@ -20,7 +20,7 @@ All URIs are relative to *https://geoengine.io/api*
 
 > TaskResponse datasetFromProcessingGraphHandler(id, rasterDatasetFromProcessingGraph)
 
-Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. Returns the id of the created task
+Create a task for creating a new dataset from the result of the processing graph given by its &#x60;id&#x60; and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
 
 ### Example
 
