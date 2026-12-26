@@ -316,7 +316,7 @@ pub enum AddDatasetMdTilesError {
     MdTileMissingTimeSteps { file_path: String },
     #[error(
         invalid_input,
-        "MD tile '{file_path}' declares time steps with a gap or an inverted step; a file's \
+        "MD tile '{file_path}' declares time steps with a gap, or an inverted or empty step; a file's \
          slices must be consecutive, since the reader maps a requested time step to a slice by \
          offset"
     )]

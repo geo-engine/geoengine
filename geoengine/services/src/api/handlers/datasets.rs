@@ -817,9 +817,13 @@ fn validate_md_tile(
     // a file's slices must be consecutive and not inverted, which orders them: the reader maps a global z
     // index onto a slice by offset (`gz - z_start + local_offset`), so a hole in the file's own
     // steps would shift every slice after it and silently read the wrong data. The dataset axis
-    // fills the hole with an empty step, which no file's offset accounts for.
+    // fills the hole with an empty step, which no file's offset accounts for. Only a single step
+    // may be an instant: of consecutive ones, two would be the same step.
+    let single_step = tile.time_steps.len() == 1;
     ensure!(
-        tile.time_steps.iter().all(|step| step.start <= step.end)
+        tile.time_steps
+            .iter()
+            .all(|step| step.start < step.end || (single_step && step.start == step.end))
             && tile
                 .time_steps
                 .windows(2)
@@ -7807,6 +7811,18 @@ mod tests {
             validate_external_md_tile(&tile, md.wrap, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
+
+        // the same instant twice: the second slice could never be read, a single one can
+        let mut tile = external_md_tile(&tiles[0]);
+        tile.time_steps.truncate(2);
+        tile.time_steps[0].end = tile.time_steps[0].start;
+        tile.time_steps[1] = tile.time_steps[0];
+        assert!(matches!(
+            validate_external_md_tile(&tile, md.wrap, &md),
+            Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
+        ));
+        tile.time_steps.truncate(1);
+        assert!(validate_external_md_tile(&tile, md.wrap, &md).is_ok());
 
         // ordered, but with a hole: the reader maps a global z index onto a slice by offset,
         // so the slice after the hole would be read as the hole's step
