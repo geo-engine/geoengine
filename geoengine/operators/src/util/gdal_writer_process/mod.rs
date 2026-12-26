@@ -361,6 +361,7 @@ mod tests {
         BoundedGrid, GeoTransform, Grid2D, GridShape2D, MaskedGrid2D, TileIdx, TileInformation,
         TileSize, TilingSpecification,
     };
+    use geoengine_error::ErrorReport;
 
     const SIZE: usize = 16; // the smallest block size GTiff accepts
 
@@ -637,8 +638,10 @@ mod tests {
         let error = result.unwrap_err();
         assert!(
             matches!(error, Error::GdalWriterProcess { .. })
-                && error.to_string().contains(missing.to_str().unwrap()),
-            "{error}"
+                && ErrorReport::new(&error)
+                    .to_string()
+                    .contains(missing.to_str().unwrap()),
+            "{error:?}"
         );
     }
 
