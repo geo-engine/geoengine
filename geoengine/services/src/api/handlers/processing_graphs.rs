@@ -461,6 +461,7 @@ async fn resolve_provenance<C: SessionContext>(
 }
 
 /// Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body.
+/// The dataset consists of whole tiles, so it can cover more than the requested spatial bounds.
 /// Returns the id of the created task
 #[utoipa::path(
     tag = "Processing Graphs",
