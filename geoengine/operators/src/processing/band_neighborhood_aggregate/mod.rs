@@ -298,6 +298,10 @@ impl QueryProcessor for BandNeighborhoodAggregateProcessor {
 impl RasterQueryProcessor for BandNeighborhoodAggregateProcessor {
     type RasterType = f64;
 
+    fn computes_bands_together(&self) -> bool {
+        true
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,

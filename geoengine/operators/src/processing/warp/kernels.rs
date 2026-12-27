@@ -1011,14 +1011,15 @@ where
 
         let time_stream = self.time_query(query.time_interval(), ctx).await?;
 
-        Ok(Box::pin(RasterSubQueryAdapter::<'a, P, _, _, _>::new(
+        Ok(RasterSubQueryAdapter::<'a, P>::new(
             &self.source,
             query,
             tiling_strategy,
             ctx,
             sub_query,
             time_stream,
-        )))
+        )
+        .box_pin())
     }
 
     fn result_descriptor(&self) -> &RasterResultDescriptor {
@@ -1441,6 +1442,14 @@ where
     POut: Pixel,
 {
     type RasterType = POut;
+
+    fn reads_ahead(&self) -> bool {
+        self.source.reads_ahead()
+    }
+
+    fn computes_bands_together(&self) -> bool {
+        self.source.computes_bands_together()
+    }
 
     async fn _time_query<'a>(
         &'a self,

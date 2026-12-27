@@ -58,7 +58,7 @@ pub enum CacheError {
     SourceProducedNoTile,
     #[error(
         internal,
-        "Could not resolve the time query needed to look up the cache: {message}"
+        "The wrapped operator returned tile {found} where the stream order requires {expected}"
     )]
-    TimeQueryFailed { message: String },
+    UnexpectedTileFromSource { expected: String, found: String },
 }

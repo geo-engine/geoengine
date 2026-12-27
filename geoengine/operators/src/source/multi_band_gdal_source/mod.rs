@@ -352,6 +352,11 @@ where
 {
     type RasterType = P;
 
+    /// it keeps `gdal_read_ahead` reads in flight
+    fn reads_ahead(&self) -> bool {
+        true
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: TimeInterval,

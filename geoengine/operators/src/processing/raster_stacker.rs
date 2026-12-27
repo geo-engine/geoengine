@@ -408,6 +408,16 @@ where
 {
     type RasterType = T;
 
+    fn reads_ahead(&self) -> bool {
+        self.sources.iter().all(RasterQueryProcessor::reads_ahead)
+    }
+
+    fn computes_bands_together(&self) -> bool {
+        self.sources
+            .iter()
+            .any(RasterQueryProcessor::computes_bands_together)
+    }
+
     async fn _time_query<'a>(
         &'a self,
         query: geoengine_datatypes::primitives::TimeInterval,

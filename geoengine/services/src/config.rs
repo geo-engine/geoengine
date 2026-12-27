@@ -8,7 +8,7 @@ use geoengine_datatypes::raster::TileSize;
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
-    BlockReadMode, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
+    BlockReadMode, ChildQueryPlanning, DEFAULT_MIN_BLOCK_TTL_SECONDS, NewRasterCacheEnum,
 };
 use geoengine_operators::machine_learning::inference::InferenceConfig;
 use geoengine_operators::processing::ExpressionCacheConfig;
@@ -277,6 +277,8 @@ pub struct QueryContext {
     pub gdal_source_read_ahead: NonZeroUsize,
     /// GDAL tile reads a `MultiBandGdalSource` query keeps in flight
     pub multi_band_gdal_source_read_ahead: NonZeroUsize,
+    /// Sub-queries of one query that may run at once, see `QueryParallelism`
+    pub available_parallelism_per_query: NonZeroUsize,
     /// The most boxes a footprint keeps for one time step. Footprints with more boxes are merged.
     pub footprint_boxes_per_step_limit: usize,
     /// The most output tiles whose source an operator visits for a footprint query, see `Settings-default.toml`.
@@ -945,6 +947,15 @@ pub struct Cache {
     pub block_reads: BlockReadMode,
     /// With block reads, the least time file blocks and headers stay cached
     pub min_block_ttl_seconds: u32,
+    /// With the new raster cache, the child query streams a cached operator keeps open at once
+    pub max_open_child_queries: NonZeroUsize,
+    /// With the new raster cache, the tiles a query looks up and plans together, in whole time steps
+    pub plan_window_tiles: NonZeroUsize,
+    /// With the new raster cache, cached tiles a query decompresses ahead and new tiles it
+    /// compresses beside the stream
+    pub tile_read_ahead: NonZeroUsize,
+    /// With the new raster cache, the child queries the cache operators of one query compute at once
+    pub parallel_child_queries: NonZeroUsize,
 }
 
 impl Cache {
@@ -969,7 +980,13 @@ impl Cache {
             Arc::new(
                 NewRasterCacheEnum::new_lru(self.new_raster_cache_size_in_bytes())
                     .with_min_block_ttl(CacheTtlSeconds::new(self.min_block_ttl_seconds))
-                    .with_block_read_mode(self.block_reads),
+                    .with_block_read_mode(self.block_reads)
+                    .with_child_query_planning(ChildQueryPlanning {
+                        max_open_child_queries: self.max_open_child_queries,
+                        plan_window_tiles: self.plan_window_tiles,
+                        tile_read_ahead: self.tile_read_ahead,
+                        parallel_child_queries: self.parallel_child_queries,
+                    }),
             )
         })
     }
@@ -1025,6 +1042,26 @@ impl Cache {
         }
         Ok(())
     }
+
+    /// Fails for more than one sub-query at a time with the old cache for rasters. A sub-query that
+    /// waits for the lock of the old cache gets it even if it is not polled again, and then blocks
+    /// the cache for all queries, also for the other inputs of its own query.
+    pub fn validate_query_parallelism(
+        &self,
+        available_parallelism_per_query: NonZeroUsize,
+    ) -> Result<()> {
+        if self.enabled
+            && !self.enable_new_raster_cache
+            && available_parallelism_per_query.get() > 1
+        {
+            return Err(crate::error::Error::InvalidConfig {
+                reason: format!(
+                    "[query_context] available_parallelism_per_query = {available_parallelism_per_query} needs [cache] enable_new_raster_cache = true or the cache disabled: with the old raster cache, parallel sub-queries can block the cache"
+                ),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl TestDefault for Cache {
@@ -1039,6 +1076,10 @@ impl TestDefault for Cache {
             default_ttl_seconds: 0,
             block_reads: BlockReadMode::Auto,
             min_block_ttl_seconds: DEFAULT_MIN_BLOCK_TTL_SECONDS,
+            max_open_child_queries: ChildQueryPlanning::default().max_open_child_queries,
+            plan_window_tiles: ChildQueryPlanning::default().plan_window_tiles,
+            tile_read_ahead: ChildQueryPlanning::default().tile_read_ahead,
+            parallel_child_queries: ChildQueryPlanning::default().parallel_child_queries,
         }
     }
 }
@@ -1495,12 +1536,12 @@ mod tests {
     }
 
     #[test]
-    fn it_gdal_read_ahead_defaults_are_the_previous_values() {
+    fn it_gdal_read_ahead_defaults_are_the_operator_defaults() {
         let config: QueryContext = default_element();
         assert_eq!(
             config.gdal_read_ahead(),
             geoengine_operators::engine::GdalReadAhead {
-                gdal_source: 8,
+                gdal_source: 4,
                 multi_band_gdal_source: 16,
             }
         );
@@ -1562,6 +1603,24 @@ mod tests {
         assert!(cache(&["Expression"]).caches_raster_operator("Expression"));
         assert!(!cache(&["Expression"]).caches_raster_operator("Reprojection"));
         assert!(!cache(&[]).caches_raster_operator("Expression"));
+    }
+
+    #[test]
+    fn it_rejects_parallel_sub_queries_with_the_old_raster_cache() {
+        let cache = |enabled, enable_new_raster_cache| Cache {
+            enabled,
+            enable_new_raster_cache,
+            ..Cache::test_default()
+        };
+        let two = NonZeroUsize::new(2).unwrap();
+        assert!(
+            cache(true, false)
+                .validate_query_parallelism(NonZeroUsize::MIN)
+                .is_ok()
+        );
+        assert!(cache(true, false).validate_query_parallelism(two).is_err());
+        assert!(cache(true, true).validate_query_parallelism(two).is_ok());
+        assert!(cache(false, false).validate_query_parallelism(two).is_ok());
     }
 
     #[test]

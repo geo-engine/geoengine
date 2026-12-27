@@ -1,11 +1,15 @@
 use std::{
+    num::NonZeroUsize,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     task::{Context, Poll},
 };
 
 use crate::{
-    cache::shared_cache::SharedCache,
+    cache::{new_raster_cache::ChildQueryPlanning, shared_cache::SharedCache},
     error,
     meta::quota::QuotaChecker,
     source::gdal_worker_process::{GdalProcessPool, GdalProcessPoolAccess},
@@ -35,9 +39,76 @@ pub struct GdalReadAhead {
 impl Default for GdalReadAhead {
     fn default() -> Self {
         Self {
-            gdal_source: 8,
+            gdal_source: 4,
             multi_band_gdal_source: 16,
         }
+    }
+}
+
+/// The parallelism available to a query, shared by all of its operators, so a chain of nested
+/// operators adds up instead of multiplying its fanout.
+///
+/// Work beyond what an operator needs to make progress takes a [`ParallelismPermit`], which never
+/// waits. The needed work runs even at 0 permits, e.g. one sub-query of each raster sub-query
+/// adapter; otherwise an inner adapter could wait forever for the permits of an outer one.
+///
+/// So this is not a strict limit: the permits plus the needed work of every running operator run
+/// at once. Below an operator with several inputs, e.g. a `RasterStacker` of reprojections, each
+/// input does its needed work for each parallel sub-query above it.
+pub struct QueryParallelism {
+    available: Arc<AtomicUsize>,
+}
+
+/// One unit of optional work; goes back to the counter when dropped.
+pub struct ParallelismPermit(Arc<AtomicUsize>);
+
+impl Drop for ParallelismPermit {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl QueryParallelism {
+    /// `available_per_query` units of work of the query run at once in a chain of operators,
+    /// counting its needed one.
+    pub fn new(available_per_query: NonZeroUsize) -> Self {
+        Self {
+            // the needed work takes no permit, so the counter holds the rest
+            available: Arc::new(AtomicUsize::new(available_per_query.get() - 1)),
+        }
+    }
+
+    /// A permit, or `None` when the query's parallelism is in use.
+    pub fn try_acquire(&self) -> Option<ParallelismPermit> {
+        // Relaxed: the counter guards no other data, it only bounds the amount of work
+        self.available
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .ok()?;
+        Some(ParallelismPermit(self.available.clone()))
+    }
+}
+
+/// Sequential, like the default of `[query_context] available_parallelism_per_query`.
+impl Default for QueryParallelism {
+    fn default() -> Self {
+        Self::new(NonZeroUsize::MIN)
+    }
+}
+
+/// The parallelism of `GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY`, or 1 if unset,
+/// so that CI runs the tests again with parallel sub-queries.
+impl TestDefault for QueryParallelism {
+    fn test_default() -> Self {
+        let available_per_query =
+            std::env::var("GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY").map_or(
+                NonZeroUsize::MIN,
+                |value| {
+                    value.parse().expect(
+                        "GEOENGINE__QUERY_CONTEXT__AVAILABLE_PARALLELISM_PER_QUERY must be a number above 0",
+                    )
+                },
+            );
+        Self::new(available_per_query)
     }
 }
 
@@ -83,6 +154,12 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
     fn tiling_specification(&self) -> TilingSpecification;
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn default_cache_ttl(&self) -> CacheTtlSeconds;
+    fn parallelism(&self) -> &QueryParallelism;
+    /// The child queries that the raster cache operators of this query compute at once. A budget
+    /// of its own beside [`Self::parallelism`], so the cache can compute its misses in parallel
+    /// while the other operators stay sequential. One per query, so nested caches add up instead
+    /// of multiplying.
+    fn raster_cache_parallelism(&self) -> &QueryParallelism;
 
     fn gdal_read_ahead(&self) -> GdalReadAhead {
         GdalReadAhead::default()
@@ -221,6 +298,9 @@ pub struct MockQueryContext {
     pub footprint_tiles_limit: usize,
     pub tiling_specification: TilingSpecification,
     pub thread_pool: Arc<ThreadPool>,
+    pub parallelism: QueryParallelism,
+    /// see [`QueryContext::raster_cache_parallelism`]
+    pub raster_cache_parallelism: QueryParallelism,
 
     pub cache: Option<Arc<SharedCache>>,
     pub quota_tracking: Option<QuotaTracking>,
@@ -254,6 +334,10 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool,
+            parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::new(
+                ChildQueryPlanning::default().parallel_child_queries,
+            ),
             cache: None,
             quota_checker: None,
             quota_tracking: None,
@@ -285,6 +369,10 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(0),
+            parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::new(
+                ChildQueryPlanning::default().parallel_child_queries,
+            ),
             cache,
             quota_checker,
             quota_tracking,
@@ -314,6 +402,10 @@ impl MockQueryContext {
             tiling_specification,
             default_cache_ttl,
             thread_pool: create_rayon_thread_pool(num_threads),
+            parallelism: QueryParallelism::test_default(),
+            raster_cache_parallelism: QueryParallelism::new(
+                ChildQueryPlanning::default().parallel_child_queries,
+            ),
             gdal_process_pool,
             cache: None,
             quota_checker: None,
@@ -356,6 +448,14 @@ impl QueryContext for MockQueryContext {
 
     fn gdal_read_ahead(&self) -> GdalReadAhead {
         self.gdal_read_ahead
+    }
+
+    fn parallelism(&self) -> &QueryParallelism {
+        &self.parallelism
+    }
+
+    fn raster_cache_parallelism(&self) -> &QueryParallelism {
+        &self.raster_cache_parallelism
     }
 
     fn abort_registration(&self) -> &QueryAbortRegistration {
@@ -463,5 +563,23 @@ mod tests {
             Some(Err(error::Error::QueryCanceled))
         ));
         assert!(stream.next().await.is_none());
+    }
+
+    #[test]
+    fn it_hands_out_up_to_the_available_parallelism() {
+        assert!(
+            QueryParallelism::new(NonZeroUsize::MIN)
+                .try_acquire()
+                .is_none()
+        );
+
+        let parallelism = QueryParallelism::new(NonZeroUsize::new(3).unwrap());
+        // the guaranteed one plus 2 permits = 3
+        let held = [parallelism.try_acquire(), parallelism.try_acquire()];
+        assert!(held.iter().all(Option::is_some));
+        assert!(parallelism.try_acquire().is_none());
+
+        drop(held);
+        assert!(parallelism.try_acquire().is_some());
     }
 }
