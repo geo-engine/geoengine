@@ -893,8 +893,8 @@ mod tests {
         ctx.new_raster_cache = Some(Arc::new(
             NewRasterCacheEnum::test_default().with_child_query_planning(planning),
         ));
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(1);
-        ctx.parallelism = crate::engine::QueryParallelism::new(1);
+        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(NonZeroUsize::MIN);
+        ctx.parallelism = crate::engine::QueryParallelism::new(NonZeroUsize::MIN);
         (processor, ctx, log)
     }
 
@@ -921,7 +921,8 @@ mod tests {
                 .await
                 .unwrap();
         }
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(parallelism);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(parallelism).unwrap());
 
         let tiles = processor
             .query(full_query(bands), &ctx)
@@ -1137,7 +1138,8 @@ mod tests {
     async fn it_does_not_stripe_over_a_child_that_reads_ahead() {
         let (processor, mut ctx, log) =
             setup(planning(16, STEP), std::time::Duration::ZERO, true).await;
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(4).unwrap());
 
         let tiles = collect(&processor, full_query(&[0, 1]), &ctx).await;
 
@@ -1164,7 +1166,8 @@ mod tests {
         ctx.new_raster_cache = Some(Arc::new(
             NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, STEP)),
         ));
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(4).unwrap());
 
         let tiles = collect(&processor, full_query(&[0, 1]), &ctx).await;
 
@@ -1209,7 +1212,8 @@ mod tests {
     ) {
         let delay = std::time::Duration::from_millis(2);
         let (processor, mut ctx, log) = setup(planning(16, window_tiles), delay, false).await;
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(permits);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(permits).unwrap());
         (processor, ctx, log)
     }
 
@@ -1280,7 +1284,8 @@ mod tests {
             NewRasterCacheEnum::test_default()
                 .with_child_query_planning(planning(16, bands as usize)),
         ));
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(permits);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(permits).unwrap());
         let query = RasterQueryRectangle::new(
             GridBoundingBox2D::new([0, 0], [TILE as isize - 1, TILE as isize - 1]).unwrap(),
             full_query(&[0]).time_interval(),
@@ -1455,7 +1460,8 @@ mod tests {
             NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, ROWS * 2)),
         ));
         // one permit for the stripe of column 1, two for pieces of column 0
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(3);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(3).unwrap());
         let query = columns_query(0..2, &[0]);
 
         let tiles = tokio::time::timeout(
@@ -1492,7 +1498,8 @@ mod tests {
         ctx.new_raster_cache = Some(Arc::new(
             NewRasterCacheEnum::test_default().with_child_query_planning(planning(16, ROWS * 2)),
         ));
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(4).unwrap());
 
         let results: Vec<Result<RasterTile2D<u8>>> = processor
             .query(columns_query(0..1, &[0, 1]), &ctx)
@@ -1774,7 +1781,8 @@ mod tests {
             false,
         )
         .await;
-        ctx.raster_cache_parallelism = crate::engine::QueryParallelism::new(4);
+        ctx.raster_cache_parallelism =
+            crate::engine::QueryParallelism::new(NonZeroUsize::new(4).unwrap());
 
         let mut stream = processor.query(full_query(&[0, 1]), &ctx).await.unwrap();
         stream.next().await.unwrap().unwrap();

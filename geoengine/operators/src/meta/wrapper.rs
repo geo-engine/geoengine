@@ -30,6 +30,7 @@ impl<S> InitializedOperatorWrapper<S> {
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedOperatorWrapper<Box<dyn InitializedRasterOperator>> {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         tracing::trace!(
@@ -161,14 +162,15 @@ impl InitializedRasterOperator for InitializedOperatorWrapper<Box<dyn Initialize
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 
+#[async_trait::async_trait]
 impl InitializedVectorOperator for InitializedOperatorWrapper<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &VectorResultDescriptor {
         tracing::debug!(event = "vector result descriptor");
@@ -207,11 +209,11 @@ impl InitializedVectorOperator for InitializedOperatorWrapper<Box<dyn Initialize
         self.source.path()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         resolution: SpatialResolution,
     ) -> Result<TypedVectorOperator, OptimizationError> {
-        self.source.optimize(resolution)
+        self.source.optimize(resolution).await
     }
 }
 

@@ -82,7 +82,9 @@ use geoengine_operators::{
 };
 use rayon::ThreadPool;
 use serde::de::DeserializeOwned;
-use std::{collections::HashMap, fmt::Debug, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap, fmt::Debug, num::NonZeroUsize, path::Path, sync::Arc, time::Duration,
+};
 use uuid::Uuid;
 
 /// The raster expression `expression` on one raster, with `f32` output.
@@ -266,14 +268,14 @@ pub struct Env {
     /// the read-ahead of the settings, for further query contexts
     read_ahead: GdalReadAhead,
     /// `available_parallelism_per_query` of the settings, for further query contexts
-    parallelism: usize,
+    parallelism: NonZeroUsize,
     /// `[cache] parallel_child_queries` of the settings, for further query contexts
-    raster_cache_parallelism: usize,
+    raster_cache_parallelism: NonZeroUsize,
 }
 
 impl Env {
     /// 512 px tiles, like the OGC API tiles, and the pools of the server settings.
-    #[allow(clippy::too_many_lines)] // one setup that reads every setting
+    #[allow(clippy::too_many_lines)]
     pub fn new() -> Self {
         if metrics_enabled() {
             metrics::install();
@@ -356,13 +358,12 @@ impl Env {
                 16,
             ),
         };
-        // the server default, not the parallel test default of the mock query context
         let parallelism = setting(
             &settings,
             "query_context.available_parallelism_per_query",
-            1,
+            NonZeroUsize::MIN,
         );
-        let raster_cache_parallelism = child_query_planning(&settings).parallel_child_queries.get();
+        let raster_cache_parallelism = child_query_planning(&settings).parallel_child_queries;
         let query_ctx = Arc::new(query_ctx(
             &runtime,
             &exe_ctx,
@@ -807,8 +808,8 @@ fn query_ctx(
     exe_ctx: &MockExecutionContext,
     thread_pool: Arc<ThreadPool>,
     read_ahead: GdalReadAhead,
-    parallelism: usize,
-    raster_cache_parallelism: usize,
+    parallelism: NonZeroUsize,
+    raster_cache_parallelism: NonZeroUsize,
 ) -> MockQueryContext {
     // the query context takes the processing runtime from the current one
     let mut query_ctx = {

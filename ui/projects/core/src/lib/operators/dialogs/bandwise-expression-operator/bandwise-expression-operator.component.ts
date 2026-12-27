@@ -9,6 +9,7 @@ import {MatSelect} from '@angular/material/select';
 import {RasterDataType as ApiRasterDataType} from '@geoengine/api-client';
 import {
     CodeEditorComponent,
+    ErrorMessageComponent,
     GeoEngineError,
     RasterDataType,
     RasterLayer,
@@ -42,6 +43,7 @@ interface BandwiseExpressionModel {
     styleUrls: ['./bandwise-expression-operator.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
@@ -86,7 +88,7 @@ export class BandwiseExpressionOperatorComponent {
         {submission: {action: async (): Promise<void> => this.add()}},
     );
 
-    readonly lastError = signal<string | undefined>(undefined);
+    readonly lastError = signal<GeoEngineError | undefined>(undefined);
     readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
     readonly symbologyCreator = viewChild.required(SymbologyCreatorComponent);
@@ -145,7 +147,7 @@ export class BandwiseExpressionOperatorComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.from(error));
         }
     }
 

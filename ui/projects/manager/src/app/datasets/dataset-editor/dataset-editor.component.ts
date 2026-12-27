@@ -40,7 +40,6 @@ import {
     createVectorSymbology as createDefaultVectorSymbology,
     geoengineValidators,
     CodeEditorComponent,
-    GeoEngineError,
 } from '@geoengine/common';
 import {AppConfig} from '../../app-config.service';
 import {PermissionsComponent} from '../../permissions/permissions.component';
@@ -48,6 +47,7 @@ import {ProvenanceComponent} from '../../provenance/provenance.component';
 import {RasterResultDescriptorComponent} from '../../result-descriptors/raster-result-descriptor/raster-result-descriptor.component';
 import {VectorResultDescriptorComponent} from '../../result-descriptors/vector-result-descriptor/vector-result-descriptor.component';
 import {SymbologyEditorComponent} from '../../symbology/symbology-editor/symbology-editor.component';
+import {ErrorSnackBarService} from '../../util/error-snack-bar.service';
 import {GdalMetadataListComponent} from '../loading-info/gdal-metadata-list/gdal-metadata-list.component';
 
 export interface DatasetForm {
@@ -93,6 +93,7 @@ export interface DatasetForm {
     ],
 })
 export class DatasetEditorComponent {
+    private readonly errorSnackBar = inject(ErrorSnackBarService);
     private readonly datasetsService = inject(DatasetsService);
     private readonly processingGraphsService = inject(ProcessingGraphsService);
     private readonly snackBar = inject(MatSnackBar);
@@ -178,8 +179,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.form.markAsPristine();
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset failed.');
         }
     }
 
@@ -221,8 +221,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset provenance successfully updated.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             provenanceComponent.form().reset();
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset provenance failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset provenance failed.');
         }
     }
 
@@ -255,8 +254,7 @@ export class DatasetEditorComponent {
             this.snackBar.open('Dataset successfully deleted.', 'Close', {duration: this.config.DEFAULTS.SNACKBAR_DURATION});
             this.datasetDeleted.emit(undefined);
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Deleting dataset failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Deleting dataset failed.');
         }
     }
 
@@ -308,8 +306,7 @@ export class DatasetEditorComponent {
                 gdalMetadataListComponent.form.markAsPristine();
             }
         } catch (error) {
-            const errorMessage = await GeoEngineError.toText(error, 'Updating dataset loading information failed.');
-            this.snackBar.open(errorMessage, 'Close', {panelClass: ['error-snackbar']});
+            await this.errorSnackBar.open(error, 'Updating dataset loading information failed.');
         }
     }
 

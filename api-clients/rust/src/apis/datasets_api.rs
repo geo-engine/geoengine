@@ -25,10 +25,11 @@ pub enum AddDatasetTilesHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AutoCreateDatasetHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
-    Status413(models::ErrorResponse),
-    Status415(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
+    Status404(models::ProblemDetails),
+    Status413(models::ProblemDetails),
+    Status415(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -43,8 +44,9 @@ pub enum CreateDatasetHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DeleteDatasetHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status401(models::ProblemDetails),
+    Status403(models::ProblemDetails),
+    Status404(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -52,8 +54,8 @@ pub enum DeleteDatasetHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GetDatasetHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status401(models::ProblemDetails),
+    Status404(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -68,8 +70,8 @@ pub enum GetLoadingInfoHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ListDatasetsHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -84,7 +86,7 @@ pub enum ListVolumeFileLayersHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ListVolumesHandlerError {
-    Status401(models::ErrorResponse),
+    Status401(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -92,8 +94,9 @@ pub enum ListVolumesHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SuggestMetaDataHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
+    Status404(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -101,8 +104,8 @@ pub enum SuggestMetaDataHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UpdateDatasetHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status401(models::ProblemDetails),
+    Status404(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -110,8 +113,8 @@ pub enum UpdateDatasetHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UpdateDatasetProvenanceHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -119,8 +122,8 @@ pub enum UpdateDatasetProvenanceHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UpdateDatasetSymbologyHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 
@@ -128,8 +131,8 @@ pub enum UpdateDatasetSymbologyHandlerError {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UpdateLoadingInfoHandlerError {
-    Status400(models::ErrorResponse),
-    Status401(models::ErrorResponse),
+    Status400(models::ProblemDetails),
+    Status401(models::ProblemDetails),
     UnknownValue(serde_json::Value),
 }
 

@@ -4,13 +4,13 @@ import {MatButton} from '@angular/material/button';
 import {MatFormField, MatInput} from '@angular/material/input';
 import {MatProgressSpinner} from '@angular/material/progress-spinner';
 import {
-    errorMessage,
     geoengineValidators,
     NotificationService,
     User,
     UserService,
     FxLayoutDirective,
     FxFlexDirective,
+    ErrorMessageComponent,
     GeoEngineError,
 } from '@geoengine/common';
 import {CoreConfig} from '../../config.service';
@@ -27,7 +27,17 @@ enum FormStatus {
     templateUrl: './login.component.html',
     styleUrls: ['./login.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [FormField, FxFlexDirective, FxLayoutDirective, MatButton, MatFormField, MatInput, MatProgressSpinner, PanelHeaderComponent],
+    imports: [
+        ErrorMessageComponent,
+        FormField,
+        FxFlexDirective,
+        FxLayoutDirective,
+        MatButton,
+        MatFormField,
+        MatInput,
+        MatProgressSpinner,
+        PanelHeaderComponent,
+    ],
 })
 export class LoginComponent implements OnInit {
     private readonly config = inject(CoreConfig);
@@ -50,7 +60,8 @@ export class LoginComponent implements OnInit {
     });
 
     readonly user = signal<User | undefined>(undefined);
-    readonly invalidCredentials = signal<boolean>(false);
+    /** The error of the last failed login, e.g., wrong credentials */
+    readonly loginError = signal<GeoEngineError | undefined>(undefined);
 
     ngOnInit(): void {
         void this.onInit();
@@ -77,11 +88,10 @@ export class LoginComponent implements OnInit {
             });
 
             this.user.set(session.user);
-            this.invalidCredentials.set(false);
+            this.loginError.set(undefined);
             this.formStatus.set(FormStatus.LoggedIn);
-        } catch {
-            // on error
-            this.invalidCredentials.set(true);
+        } catch (error) {
+            this.loginError.set(await GeoEngineError.from(error));
             this.loginForm.password().value.set('');
             this.formStatus.set(FormStatus.LoggedOut);
         }
@@ -96,8 +106,13 @@ export class LoginComponent implements OnInit {
             await this.userService.guestLogin();
             this.loginForm.password().value.set('');
         } catch (error) {
-            if ((await GeoEngineError.from(error)).code !== 'AnonymousAccessDisabled') {
-                this.notificationService.error(`The backend is currently unavailable (${errorMessage(error)})`);
+            const geoEngineError = await GeoEngineError.from(error);
+            // the backend refuses a guest login as `unauthorized` if anonymous access is disabled
+            if (geoEngineError.code !== 'unauthorized') {
+                this.notificationService.error(
+                    `The backend is currently unavailable: ${geoEngineError.toText('Unknown error')}`,
+                    geoEngineError,
+                );
             }
         }
     }

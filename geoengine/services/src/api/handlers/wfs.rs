@@ -1,5 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -39,12 +40,12 @@ use utoipa::{
 };
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wfs_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_wfs_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(OpenApiRouter::new(), wfs_handler,)
+    routes!(OpenApiRouter::new(), filter, wfs_handler,)
 }
 
 #[derive(Debug, Deserialize)]
@@ -590,7 +591,7 @@ mod tests {
                 MockPointSource, MockPointSourceParameters, SpatialBoundsDerive, TypedOperator,
                 VectorOperator,
             },
-            responses::ErrorResponse,
+            responses::ProblemDetails,
         },
         contexts::{PostgresContext, Session},
         datasets::DatasetIdAndName,
@@ -887,11 +888,12 @@ x;y
         ).append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }
@@ -1040,11 +1042,12 @@ x;y
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
         let res = send_test_request(req, app_ctx).await;
 
-        ErrorResponse::assert(
+        ProblemDetails::assert_with_causes(
             res,
             400,
-            "UnableToParseQueryString",
-            "Unable to parse query string: missing field `typeNames`",
+            "invalid-query",
+            "The query string is invalid",
+            &["missing field `typeNames`"],
         )
         .await;
     }

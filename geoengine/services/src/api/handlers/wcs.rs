@@ -1,5 +1,6 @@
 use crate::api::model::processing_graphs::ProcessingGraphId;
 use crate::util::extractors::Path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -40,12 +41,12 @@ use utoipa::{
 };
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_wcs_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_wcs_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    routes!(OpenApiRouter::new(), wcs_handler,)
+    routes!(OpenApiRouter::new(), filter, wcs_handler,)
 }
 
 #[derive(Debug, Deserialize)]

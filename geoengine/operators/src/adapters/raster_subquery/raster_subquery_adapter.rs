@@ -1,21 +1,22 @@
 use super::ApproxProjection;
 use super::raster_subquery_reprojection::with_projector;
-use crate::engine::{Footprint, FootprintBounds, FootprintDetail, RasterResultDescriptor};
-use crate::engine::{ParallelismPermit, QueryContext, QueryParallelism, RasterQueryProcessor};
+use crate::engine::{
+    Footprint, FootprintBounds, FootprintDetail, ParallelismPermit, QueryContext, QueryParallelism,
+    RasterQueryProcessor, RasterResultDescriptor,
+};
 use crate::error;
 use crate::util::Result;
 use async_trait::async_trait;
 use futures::future::{BoxFuture, TryFutureExt};
 use futures::stream::{BoxStream, FuturesOrdered, TryStreamExt};
 use futures::{Future, FutureExt, Stream, StreamExt};
-use geoengine_datatypes::primitives::{AxisAlignedRectangle, Coordinate2D, SpatialPartition2D};
 use geoengine_datatypes::primitives::{
-    BandSelectionIter, CacheHint, RasterQueryRectangle, TimeInterval,
+    AxisAlignedRectangle, BandSelectionIter, CacheHint, Coordinate2D, RasterQueryRectangle,
+    SpatialPartition2D, TimeInterval,
 };
-use geoengine_datatypes::raster::GeoTransform;
 use geoengine_datatypes::raster::{
-    GridBoundingBox2D, GridIntersection, GridOrEmpty, Pixel, RasterTile2D, TileInformation,
-    TileInformationBandCrossProductIter, TilingSpecification, TilingStrategy,
+    GeoTransform, GridBoundingBox2D, GridIntersection, GridOrEmpty, Pixel, RasterTile2D,
+    TileInformation, TileInformationBandCrossProductIter, TilingSpecification, TilingStrategy,
 };
 use geoengine_datatypes::spatial_reference::{
     CoordinateProjection, DefaultCoordinateProjector, SpatialReference,
@@ -39,10 +40,22 @@ pub trait FoldTileAccuMut: FoldTileAccu {
     fn set_cache_hint(&mut self, new_cache_hint: CacheHint);
 }
 
-/// Generates tiles by running ordered sub-queries, concurrently while the query's
-/// [`QueryParallelism`] has permits left.
-pub struct RasterSubQueryAdapter<'a, PixelType: Pixel> {
-    stream: BoxStream<'a, Result<RasterTile2D<PixelType>>>,
+/// Runs sub-queries in order: the guaranteed one always, so every adapter makes progress,
+/// further ones while the query's [`QueryParallelism`] has permits. The outermost adapter
+/// asks first and gets most of them. Adapters side by side, e.g. the inputs of a
+/// `RasterStacker`, each run their guaranteed one.
+///
+/// A permit is returned when its tile is yielded, not when the sub-query finishes, so
+/// finished tiles waiting behind a slow one still count against the available parallelism.
+pub struct RasterSubQueryAdapter<'a, P: Pixel> {
+    sub_queries: BoxStream<'a, Result<BoxFuture<'a, Result<RasterTile2D<P>>>>>,
+    in_flight: FuturesOrdered<BoxFuture<'a, Result<TileWithPermit<P>>>>,
+    parallelism: &'a QueryParallelism,
+    /// The next sub-query needs no permit. The slot is free again as soon as its tile is
+    /// yielded, not only once all parallel sub-queries are done; otherwise N parallelism would
+    /// run at N - 1.
+    guaranteed_slot_available: bool,
+    done: bool,
 }
 
 impl<'a, PixelType: Pixel> RasterSubQueryAdapter<'a, PixelType> {
@@ -60,73 +73,46 @@ impl<'a, PixelType: Pixel> RasterSubQueryAdapter<'a, PixelType> {
         SubQuery: SubQueryTileAggregator<'a, PixelType> + Sync + 'a,
         TimeStream: Stream<Item = Result<TimeInterval>> + Send + 'a,
     {
-        let descriptor_query = query_rect_to_answer.clone();
-        let descriptor_bands = query_rect_to_answer.attributes().clone();
+        let query_bounds = query_rect_to_answer.spatial_bounds();
+        let bands = query_rect_to_answer.attributes().clone();
         let sub_query = Arc::new(sub_query);
         let source_data_bounds = source_data_bounds(source_processor, tiling_strategy);
-        let descriptors = futures::stream::try_unfold(
-            (
-                time_stream.boxed(),
-                None::<(TimeInterval, TileInformationBandCrossProductIter)>,
-            ),
-            move |(mut time_stream, mut current)| {
-                let descriptor_query = descriptor_query.clone();
-                let descriptor_bands = descriptor_bands.clone();
-                async move {
-                    loop {
-                        if let Some((time, tile_band_iter)) = current.as_mut()
-                            && let Some((tile, band)) = tile_band_iter.next()
-                        {
-                            let time = *time;
-                            return Ok(Some(((time, tile, band), (time_stream, current))));
-                        }
-
-                        let Some(time) = time_stream.next().await.transpose()? else {
-                            return Ok(None);
-                        };
-                        let tile_iter = tiling_strategy
-                            .tile_information_iterator_from_pixel_bounds(
-                                descriptor_query.spatial_bounds(),
-                            );
-                        // order: time (outer loop), then tile, then band (inner)
-                        current = Some((
-                            time,
-                            TileInformationBandCrossProductIter::new(
-                                tile_iter,
-                                BandSelectionIter::new(descriptor_bands.clone()),
-                            ),
-                        ));
-                    }
-                }
-            },
-        )
-        .map_ok(move |descriptor| {
-            process_tile(
-                source_processor,
-                query_ctx,
-                sub_query.clone(),
-                query_rect_to_answer.clone(),
-                source_data_bounds,
-                descriptor,
-            )
-            .boxed()
-        })
-        .boxed();
+        // order: time, then tile, then band
+        let sub_queries = time_stream
+            .map_ok(move |time| {
+                let tiles_and_bands = TileInformationBandCrossProductIter::new(
+                    tiling_strategy.tile_information_iterator_from_pixel_bounds(query_bounds),
+                    BandSelectionIter::new(bands.clone()),
+                );
+                futures::stream::iter(
+                    tiles_and_bands.map(move |(tile, band)| Ok((time, tile, band))),
+                )
+            })
+            .try_flatten()
+            .map_ok(move |descriptor| {
+                process_tile(
+                    source_processor,
+                    query_ctx,
+                    sub_query.clone(),
+                    query_rect_to_answer.clone(),
+                    source_data_bounds,
+                    descriptor,
+                )
+                .boxed()
+            })
+            .boxed();
 
         Self {
-            stream: ParallelSubQueries {
-                descriptors,
-                in_flight: FuturesOrdered::new(),
-                parallelism: query_ctx.parallelism(),
-                guaranteed_slot_available: true,
-                done: false,
-            }
-            .boxed(),
+            sub_queries,
+            in_flight: FuturesOrdered::new(),
+            parallelism: query_ctx.parallelism(),
+            guaranteed_slot_available: true,
+            done: false,
         }
     }
 
     pub fn box_pin(self) -> BoxStream<'a, Result<RasterTile2D<PixelType>>> {
-        self.stream
+        self.boxed()
     }
 }
 
@@ -426,35 +412,10 @@ pub fn source_box_mapping(
     }
 }
 
-impl<PixelType: Pixel> Stream for RasterSubQueryAdapter<'_, PixelType> {
-    type Item = Result<RasterTile2D<PixelType>>;
-
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.get_mut().stream.poll_next_unpin(cx)
-    }
-}
-
 /// `None`: the adapter's guaranteed sub-query.
 type TileWithPermit<P> = (RasterTile2D<P>, Option<ParallelismPermit>);
 
-/// Runs sub-queries in order: the guaranteed one always, so every adapter makes progress,
-/// further ones while the query's [`QueryParallelism`] has permits. The outermost adapter
-/// asks first and gets most of them.
-///
-/// A permit is returned when its tile is yielded, not when the sub-query finishes, so
-/// finished tiles waiting behind a slow one still count against the available parallelism.
-struct ParallelSubQueries<'a, P: Pixel> {
-    descriptors: BoxStream<'a, Result<BoxFuture<'a, Result<RasterTile2D<P>>>>>,
-    in_flight: FuturesOrdered<BoxFuture<'a, Result<TileWithPermit<P>>>>,
-    parallelism: &'a QueryParallelism,
-    /// The next sub-query needs no permit. The slot is free again as soon as its tile is
-    /// yielded, not only once all parallel sub-queries are done; otherwise N parallelism would
-    /// run at N - 1.
-    guaranteed_slot_available: bool,
-    done: bool,
-}
-
-impl<P: Pixel> Stream for ParallelSubQueries<'_, P> {
+impl<P: Pixel> Stream for RasterSubQueryAdapter<'_, P> {
     type Item = Result<RasterTile2D<P>>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
@@ -473,7 +434,7 @@ impl<P: Pixel> Stream for ParallelSubQueries<'_, P> {
                 break;
             };
 
-            match this.descriptors.poll_next_unpin(cx) {
+            match this.sub_queries.poll_next_unpin(cx) {
                 // on an error the permit is returned before its tile is yielded, which is
                 // harmless: the stream ends with that error and starts no more sub-queries
                 Poll::Ready(Some(Ok(sub_query))) => {
@@ -622,6 +583,7 @@ mod tests {
         TileSize, TilingSpecification,
     };
     use geoengine_datatypes::util::test::TestDefault;
+    use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
@@ -894,9 +856,10 @@ mod tests {
             TileSize::new_unchecked(2, 2),
         ));
         let mut query_ctx = exe_ctx.mock_query_context_test_default();
-        query_ctx.parallelism = QueryParallelism::new(parallelism);
+        query_ctx.parallelism =
+            QueryParallelism::new(NonZeroUsize::new(parallelism).expect("a parallelism above 0"));
         // the parallel tests fail if the adapter takes its permits from the cache's budget
-        query_ctx.raster_cache_parallelism = QueryParallelism::new(1);
+        query_ctx.raster_cache_parallelism = QueryParallelism::new(NonZeroUsize::MIN);
         query_ctx
     }
 
@@ -981,6 +944,98 @@ mod tests {
         // per-level fanout would run up to 4^3 leaf queries at once
         assert!(max > 1, "expected concurrent sub-queries, got {max}");
         assert!(max <= 4, "fanout multiplied across levels: {max}");
+    }
+
+    /// Queries two inputs at the same time, like a `RasterStacker`.
+    struct Pair {
+        inputs: [BoxRasterQueryProcessor<u8>; 2],
+        descriptor: RasterResultDescriptor,
+    }
+
+    #[async_trait]
+    impl QueryProcessor for Pair {
+        type Output = RasterTile2D<u8>;
+        type ResultDescription = RasterResultDescriptor;
+        type Selection = BandSelection;
+        type SpatialBounds = GridBoundingBox2D;
+
+        async fn _query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<Self::Output>>> {
+            let [a, b] = &self.inputs;
+            let (a, b) = futures::try_join!(
+                a.raster_query(query.clone(), ctx),
+                b.raster_query(query, ctx)
+            )?;
+            Ok(a.zip(b).map(|(a, _)| a).boxed())
+        }
+
+        fn result_descriptor(&self) -> &RasterResultDescriptor {
+            &self.descriptor
+        }
+    }
+
+    #[async_trait]
+    impl RasterQueryProcessor for Pair {
+        type RasterType = u8;
+
+        async fn _time_query<'a>(
+            &'a self,
+            query: TimeInterval,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+            self.inputs[0].time_query(query, ctx).await
+        }
+
+        async fn _footprint_query<'a>(
+            &'a self,
+            query: RasterQueryRectangle,
+            _detail: crate::engine::FootprintDetail,
+            ctx: &'a dyn QueryContext,
+        ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+            let time_steps = self.time_query(query.time_interval(), ctx).await?;
+            Ok(crate::engine::unknown_footprints(time_steps))
+        }
+    }
+
+    #[tokio::test]
+    async fn it_runs_the_guaranteed_sub_query_of_each_input_below_parallel_sub_queries() {
+        let concurrency = Arc::new(Concurrency::default());
+        let input = || {
+            Nested {
+                inner: CountingLeaf {
+                    descriptor: descriptor(4),
+                    concurrency: concurrency.clone(),
+                }
+                .boxed(),
+                descriptor: descriptor(4),
+                slow_head: false,
+            }
+            .boxed()
+        };
+        let processor = Nested {
+            inner: Pair {
+                inputs: [input(), input()],
+                descriptor: descriptor(4),
+            }
+            .boxed(),
+            descriptor: descriptor(4),
+            slow_head: false,
+        };
+        let query_ctx = query_ctx(4);
+        let tiles = processor.raster_query(query(4), &query_ctx).await.unwrap();
+
+        assert_eq!(
+            in_time(tiles.map(Result::unwrap).collect::<Vec<_>>())
+                .await
+                .len(),
+            4
+        );
+        // the outer adapter runs 4 sub-queries and holds all permits; below each of them, both
+        // inputs run their guaranteed sub-query: 4 × 2 instead of the 4 of a chain
+        assert_eq!(concurrency.max.load(Ordering::SeqCst), 8);
     }
 
     #[tokio::test]

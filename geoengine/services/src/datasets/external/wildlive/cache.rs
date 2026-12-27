@@ -259,11 +259,11 @@ where
 /// Gets a connection from the pool
 macro_rules! get_connection {
     ($connection:expr) => {{
-        use geoengine_datatypes::error::BoxedResultExt;
+        use snafu::ResultExt;
         $connection
             .get()
             .await
-            .boxed_context(crate::datasets::external::wildlive::error::UnexpectedExecution)?
+            .context(crate::datasets::external::wildlive::error::DatabaseConnection)?
     }};
 }
 pub(super) use get_connection;

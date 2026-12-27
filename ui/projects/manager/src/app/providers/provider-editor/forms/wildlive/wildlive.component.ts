@@ -20,7 +20,7 @@ import {
     instanceOfWildliveDataConnectorDefinition,
     WildliveDataConnectorDefinitionTypeEnum,
 } from '@geoengine/api-client';
-import {isValidUuid, UUID, GeoEngineError, NotificationService} from '@geoengine/common';
+import {isValidUuid, UUID, NotificationService} from '@geoengine/common';
 import {OidcPopupMessage} from '../../../../oidc-popup/oidc-popup.component';
 import {oidcRedirectPath} from '../../../../util/location';
 import {IdInputComponent} from '../util/id-input/id-input.component';
@@ -187,7 +187,7 @@ export class WildLiveComponent implements ControlValueAccessor {
         try {
             redirectUri = this.getWildliveOidcRedirectUri();
         } catch (error) {
-            this.notificationService.error(await GeoEngineError.toText(error, 'Could not determine the WildLIVE OIDC redirect URI'));
+            await this.notificationService.errorOf(error, 'Could not determine the WildLIVE OIDC redirect URI');
             return;
         }
 

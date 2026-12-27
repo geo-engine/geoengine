@@ -9,7 +9,8 @@ Data sources:
 - `proj.db` (from a PROJ installation): codes, names, CRS type, ellipsoid
   semi-major axis, and the geographic area of use.
 - The axis order is read from the PROJJSON of each CRS, with the same rules as
-  `ProjJson` in `services/src/api/handlers/spatial_references.rs`.
+  `ProjJsonCrs` in `datatypes/src/spatial_reference/projjson.rs`.
+- The unit of a geographic CRS is the one of its first axis, e.g., degree or grad.
 - The projected area of use (native bounds) is computed by reprojecting a
   densified box along the area of use boundary via `pyproj`.
 
@@ -26,7 +27,6 @@ Use the `proj.db` of the PROJ that Geo Engine links, and run `pyproj` with it, e
 
 from __future__ import annotations
 
-import math
 import sqlite3
 import sys
 
@@ -75,10 +75,10 @@ def load_crs(db: sqlite3.Connection, authority: str) -> list[dict]:
             }
         )
 
-    # active geographic 2D CRS; meters per unit = equatorial arc of one degree
+    # active geographic 2D CRS; meters per unit = equatorial arc of one unit of the first axis
     geodetic = db.execute(
         """
-        SELECT g.code, g.name, e.semi_major_axis, u.conv_factor
+        SELECT g.code, g.name, e.semi_major_axis, u.conv_factor, au.conv_factor, au.name
         FROM geodetic_crs g
         JOIN geodetic_datum d
           ON d.auth_name = g.datum_auth_name AND d.code = g.datum_code
@@ -86,24 +86,45 @@ def load_crs(db: sqlite3.Connection, authority: str) -> list[dict]:
           ON e.auth_name = d.ellipsoid_auth_name AND e.code = d.ellipsoid_code
         JOIN unit_of_measure u
           ON u.auth_name = e.uom_auth_name AND u.code = e.uom_code
+        LEFT JOIN axis a
+          ON a.coordinate_system_auth_name = g.coordinate_system_auth_name
+         AND a.coordinate_system_code = g.coordinate_system_code
+         AND a.coordinate_system_order = 1
+        LEFT JOIN unit_of_measure au
+          ON au.auth_name = a.uom_auth_name AND au.code = a.uom_code
         WHERE g.auth_name = ? AND g.type = 'geographic 2D' AND g.deprecated = 0
         """,
         (authority,),
     ).fetchall()
-    # the semi-major axis is in the ellipsoid's unit, e.g. Clarke's foot for Clarke 1880
-    for code, name, semi_major, conv_factor in geodetic:
+    # the semi-major axis is in the ellipsoid's unit, e.g. Clarke's foot for Clarke 1880, and the
+    # angular unit is in radians; a CRS defined by WKT only has no axes here, see `angular_unit`
+    for code, name, semi_major, conv_factor, radians_per_unit, unit_name in geodetic:
         rows.append(
             {
                 "code": int(code),
                 "name": name,
                 "crs_type": "Geographic2d",
-                "meters_per_unit": float(semi_major) * float(conv_factor) * 2.0 * math.pi / 360.0,
-                "unit": "deg",
+                "semi_major_m": float(semi_major) * float(conv_factor),
+                "radians_per_unit": None if radians_per_unit is None else float(radians_per_unit),
+                "meters_per_unit": None,
+                "unit": None if unit_name is None else angular_unit_name(unit_name),
             }
         )
 
     rows.sort(key=lambda r: r["code"])
     return rows
+
+
+def angular_unit_name(name: str) -> str:
+    """The short name of an angular unit: `deg` for any degree, e.g. EPSG's "degree (supplier to
+    define representation)", else its name, e.g. `grad`."""
+    return "deg" if name.lower().startswith("degree") else name
+
+
+def angular_unit(proj: pyproj.CRS) -> tuple[float, str]:
+    """The radians per unit and the short name of the unit of the first axis of a geographic CRS."""
+    axis = proj.axis_info[0]
+    return (float(axis.unit_conversion_factor), angular_unit_name(axis.unit_name))
 
 
 def linear_unit(proj: pyproj.CRS) -> tuple[float, str]:
@@ -166,23 +187,33 @@ def projected_bounds(
     return (float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max()))
 
 
-def axis_order(proj: pyproj.CRS) -> str | None:
-    """`EastNorth` or `NorthEast` if the server's `ProjJson` parses the PROJJSON and finds that order.
+def in_greenwich_degrees(row: dict, proj: pyproj.CRS) -> bool:
+    """Whether the coordinates of a geographic CRS are the WGS 84 degrees of its area of use.
 
-    `None` makes the server ask PROJ itself, e.g. for axes in feet, whose unit is an object, or
-    pointing south, which `ProjJson` does not parse.
+    Not for other units, e.g. grad, and other prime meridians, e.g. Paris: their bounds must be
+    projected.
+    """
+    return row["unit"] == "deg" and proj.prime_meridian.longitude == 0
+
+
+def axis_order(proj: pyproj.CRS) -> str | None:
+    """`EastNorth` or `NorthEast` if the first two axes of the horizontal CRS point that way.
+
+    The same rules as `ProjJsonCrs::axis_order` of the server: the horizontal CRS is the first
+    component of a compound CRS and the source of a bound CRS. `None` for other directions, e.g.
+    south.
     """
     json = proj.to_json_dict()
-    axes = json.get("coordinate_system", {}).get("axis")
-    if not isinstance(json.get("name"), str) or not isinstance(axes, list):
-        return None
-    parsed = all(
-        isinstance(a.get(key), str) for a in axes for key in ("name", "abbreviation", "unit")
-    ) and all(a.get("direction") in ("east", "north") for a in axes)
-    directions = [a["direction"] for a in axes] if parsed else []
-    return {("east", "north"): "EastNorth", ("north", "east"): "NorthEast"}.get(
-        tuple(directions)
-    )
+    while True:
+        if json.get("components"):
+            json = json["components"][0]
+        elif json.get("source_crs"):
+            json = json["source_crs"]
+        else:
+            break
+    axes = json.get("coordinate_system", {}).get("axis") or []
+    directions = tuple(a.get("direction") for a in axes[:2])
+    return {("east", "north"): "EastNorth", ("north", "east"): "NorthEast"}.get(directions)
 
 
 def fmt_bounds(
@@ -194,9 +225,19 @@ def fmt_bounds(
     return "[" + ", ".join(f"{b:.{decimals}f}" for b in bounds) + "]"
 
 
-def render(authority: str, rows: list[dict]) -> str:
+def database_versions(db: sqlite3.Connection, authority: str) -> str:
+    """The versions of PROJ and of the database of `authority` that `proj.db` was built from."""
+    metadata = dict(db.execute("SELECT key, value FROM metadata").fetchall())
+    return (
+        f"PROJ {metadata['PROJ.VERSION']}, {authority} {metadata[f'{authority}.VERSION']} "
+        f"({metadata[f'{authority}.DATE']})"
+    )
+
+
+def render(authority: str, versions: str, rows: list[dict]) -> str:
     lines = [
         f"// Generated by `scripts/generate_registry.py {authority}`, do not edit by hand.",
+        f"// From the `proj.db` of {versions}.",
         "",
         "build_registry! {",
     ]
@@ -215,6 +256,7 @@ def render(authority: str, rows: list[dict]) -> str:
 
 def main() -> None:
     db = sqlite3.connect(PROJ_DB)
+    versions = database_versions(db, AUTHORITY)
     rows = load_crs(db, AUTHORITY)
 
     n_with_aou = 0
@@ -228,13 +270,17 @@ def main() -> None:
             r["axis_order"] = None
             continue
 
-        if r["meters_per_unit"] is None:
+        if r["crs_type"] == "Geographic2d":
+            if r["radians_per_unit"] is None:
+                r["radians_per_unit"], r["unit"] = angular_unit(proj)
+            r["meters_per_unit"] = r["semi_major_m"] * r["radians_per_unit"]
+        elif r["meters_per_unit"] is None:
             r["meters_per_unit"], r["unit"] = linear_unit(proj)
         r["axis_order"] = axis_order(proj)
         r["wgs84"] = area_of_use(proj)
         if r["wgs84"] is not None:
             n_with_aou += 1
-            if r["crs_type"] == "Projected":
+            if r["crs_type"] == "Projected" or not in_greenwich_degrees(r, proj):
                 r["native_bounds"] = projected_bounds(AUTHORITY, r["code"], r["wgs84"])
                 if r["native_bounds"] is not None:
                     n_with_projected += 1
@@ -248,7 +294,7 @@ def main() -> None:
     rows = [r for r in rows if r["wgs84"] is not None]
 
     with open(OUTPUT, "w", encoding="utf-8") as f:
-        f.write(render(AUTHORITY, rows) + "\n")
+        f.write(render(AUTHORITY, versions, rows) + "\n")
 
     print(
         f"wrote {len(rows)} CRS to {OUTPUT} "

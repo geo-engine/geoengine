@@ -1,4 +1,5 @@
 use crate::util::extractors::{Path, Query};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -28,13 +29,14 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
-pub(crate) fn init_plot_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_plot_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         get_plot_handler,
         get_layer_plot_handler,
     )

@@ -15,6 +15,7 @@ import {
     FxLayoutAlignDirective,
     FxLayoutGapDirective,
     FxFlexDirective,
+    ErrorMessageComponent,
     GeoEngineError,
 } from '@geoengine/common';
 import {SymbologyCreatorComponent} from '../../../layers/symbology/symbology-creator/symbology-creator.component';
@@ -48,6 +49,7 @@ interface NeighborhoodAggregateModel {
     styleUrls: ['./neighborhood-aggregate.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
+        ErrorMessageComponent,
         ...OPERATOR_DIALOG_IMPORTS,
         FormRoot,
         FormField,
@@ -108,7 +110,7 @@ export class NeighborhoodAggregateComponent {
         {submission: {action: async (): Promise<void> => this.add()}},
     );
 
-    readonly lastError = signal<string | undefined>(undefined);
+    readonly lastError = signal<GeoEngineError | undefined>(undefined);
 
     readonly projectHasRasterLayers = computed(() => this.projectService.layers().some((layer) => layer.layerType === 'raster'));
 
@@ -183,7 +185,7 @@ export class NeighborhoodAggregateComponent {
             );
             this.lastError.set(undefined);
         } catch (error) {
-            this.lastError.set(await GeoEngineError.toText(error, 'Could not add the layer'));
+            this.lastError.set(await GeoEngineError.from(error));
         }
     }
 

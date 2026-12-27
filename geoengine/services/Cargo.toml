@@ -57,6 +57,7 @@ gdal = { workspace = true }
 geo = { workspace = true }
 geoengine-api-client = { path = "../../api-clients/rust" }
 geoengine-datatypes = { path = "../datatypes" }
+geoengine-error = { path = "../error" }
 geoengine-expression = { path = "../expression" }
 geoengine-macros = { path = "../macros" }
 geoengine-operators = { path = "../operators" }

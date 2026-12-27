@@ -113,6 +113,7 @@ impl<Op> InitializedScatterPlot<Op> {
         }
     }
 }
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedScatterPlot<Box<dyn InitializedVectorOperator>> {
     fn result_descriptor(&self) -> &PlotResultDescriptor {
         &self.result_descriptor
@@ -132,7 +133,7 @@ impl InitializedPlotOperator for InitializedScatterPlot<Box<dyn InitializedVecto
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
@@ -142,7 +143,7 @@ impl InitializedPlotOperator for InitializedScatterPlot<Box<dyn InitializedVecto
                 column_y: self.column_y.clone(),
             },
             sources: SingleVectorSource {
-                vector: self.source.optimize(target_resolution)?,
+                vector: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

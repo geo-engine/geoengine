@@ -1,6 +1,7 @@
 #![allow(clippy::print_stdout)] // okay in CLI
 
 use crate::api::apidoc::{ApiSpecs, api_specs};
+use crate::util::route_filter;
 use clap::Parser;
 use geoengine_operators::util::spawn_blocking;
 use utoipa::openapi::OpenApi;
@@ -41,25 +42,10 @@ fn routes_overview(ApiSpecs { openapi, ebv }: &ApiSpecs) -> String {
 }
 
 fn routes_of(spec: &OpenApi) -> impl Iterator<Item = Route<'_>> {
-    spec.paths.paths.iter().flat_map(|(path, item)| {
-        [
-            ("GET", &item.get),
-            ("PUT", &item.put),
-            ("POST", &item.post),
-            ("DELETE", &item.delete),
-            ("OPTIONS", &item.options),
-            ("HEAD", &item.head),
-            ("PATCH", &item.patch),
-            ("TRACE", &item.trace),
-        ]
-        .into_iter()
-        .filter_map(move |(method, operation)| {
-            operation.as_ref().map(|operation| Route {
-                method,
-                path,
-                operation: operation.operation_id.as_deref().unwrap_or("-"),
-            })
-        })
+    route_filter::routes_of(&spec.paths).map(|route| Route {
+        method: route.method.as_str(),
+        path: route.path,
+        operation: route.operation_id.unwrap_or("-"),
     })
 }
 

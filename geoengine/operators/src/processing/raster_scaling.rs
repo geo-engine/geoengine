@@ -137,6 +137,7 @@ impl RasterOperator for RasterScaling {
     span_fn!(RasterScaling);
 }
 
+#[async_trait::async_trait]
 impl InitializedRasterOperator for InitializedRasterScalingOperator {
     fn result_descriptor(&self) -> &RasterResultDescriptor {
         &self.result_descriptor
@@ -172,7 +173,7 @@ impl InitializedRasterOperator for InitializedRasterScalingOperator {
         self.path.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedRasterOperator, OptimizationError> {
@@ -184,7 +185,7 @@ impl InitializedRasterOperator for InitializedRasterScalingOperator {
                 scaling_mode: self.scaling_mode,
             },
             sources: SingleRasterSource {
-                raster: self.source.optimize(target_resolution)?,
+                raster: self.source.optimize(target_resolution).await?,
             },
         }
         .typed())

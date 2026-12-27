@@ -1,8 +1,9 @@
-use crate::api::model::responses::ErrorResponse;
+use crate::api::model::responses::ProblemDetails;
 use crate::contexts::PostgresContext;
 use crate::contexts::SessionId;
 use crate::users::UserAuth;
 use crate::util::openapi_visitor::operations_from_path;
+use crate::util::problem::PROBLEM_TYPE_BASE_URI;
 use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body_json_as};
 use axum::http::{Method, header};
 use std::collections::{BTreeMap, HashMap};
@@ -174,19 +175,24 @@ where
         let res = self.run().await;
 
         if res.status() != 200 {
-            let body: ErrorResponse = read_body_json_as(res).await;
+            let body: ProblemDetails = read_body_json_as(res).await;
 
-            match body.error.as_str() {
-                "NotFound" | "MethodNotAllowed" => panic!(
+            let problem_type = body
+                .r#type
+                .strip_prefix(PROBLEM_TYPE_BASE_URI)
+                .unwrap_or_default();
+
+            match problem_type {
+                "route-not-found" | "method-not-allowed" => panic!(
                     "The handler of the example at {method} {path} wasn't reachable. \
                     Check if the http method and path parameters are correctly set in the documentation."
                 ),
-                "UnableToParseQueryString" => panic!(
-                    "The example at {method} {path} threw an UnableToParseQueryString error. \
+                "invalid-query" | "invalid-path" => panic!(
+                    "The example at {method} {path} threw an {problem_type} error. \
                     Check if the query parameters are correctly set in the documentation."
                 ),
-                "BodyDeserializeError" => panic!(
-                    "The example at {method} {path} threw an BodyDeserializeError. \
+                "invalid-body" => panic!(
+                    "The example at {method} {path} threw an invalid-body error. \
                     Check if there were schema changes and update the request body accordingly."
                 ),
                 _ => {}
@@ -312,7 +318,7 @@ mod tests {
     use crate::api::model::services::Volume;
     use crate::ge_context;
     use crate::util::extractors::{Json, Path, Query};
-    use crate::util::server::render_framework_errors;
+    use crate::util::middleware::error_boundary;
     use axum::http::StatusCode;
     use serde::Deserialize;
     use serde_json::json;
@@ -349,7 +355,7 @@ mod tests {
 
         let app = axum::Router::new()
             .route("/test/{id}", axum::routing::post(dummy_handler))
-            .layer(axum::middleware::map_response(render_framework_errors));
+            .layer(axum::middleware::from_fn(error_boundary));
         app.oneshot(req.into_request())
             .await
             .expect("the router is infallible")
@@ -418,7 +424,7 @@ mod tests {
         .await;
     }
 
-    #[ge_context::test(expect_panic = "BodyDeserializeError")]
+    #[ge_context::test(expect_panic = "invalid-body")]
     async fn detects_bodydeserializeerror(app_ctx: PostgresContext<NoTls>) {
         run_dummy_example(app_ctx, json!({"path": "note-name_field_missing"})).await;
     }

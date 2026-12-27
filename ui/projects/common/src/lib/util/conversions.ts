@@ -64,8 +64,8 @@ export function featureToHash(feature: OlFeature<OlGeometry>): number {
 /**
  * Extracts a human-readable message from an error of unknown type.
  *
- * It uses, in this order, the error itself if it is a string, the message of an error response body (`error.error.message`),
- * the `message` of the error, and finally the `defaultMessage`.
+ * It uses, in this order, the error itself if it is a string, the `message` of the error, and finally the `defaultMessage`.
+ * For errors of requests to the backend, use `GeoEngineError.toText`, which reads the problem details of the response.
  */
 export function errorMessage(error: unknown, defaultMessage = 'Unknown error'): string {
     if (typeof error === 'string') {
@@ -73,12 +73,7 @@ export function errorMessage(error: unknown, defaultMessage = 'Unknown error'): 
     }
 
     if (typeof error === 'object' && error !== null) {
-        const {error: body, message} = error as {error?: {message?: unknown}; message?: unknown};
-        const bodyMessage = typeof body === 'object' && body !== null ? body.message : undefined;
-
-        if (typeof bodyMessage === 'string') {
-            return bodyMessage;
-        }
+        const {message} = error as {message?: unknown};
         if (typeof message === 'string') {
             return message;
         }

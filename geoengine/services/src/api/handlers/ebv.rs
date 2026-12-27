@@ -15,6 +15,7 @@ use crate::layers::storage::LayerProviderDb;
 use crate::tasks::{Task, TaskContext, TaskId, TaskManager, TaskStatus, TaskStatusInfo};
 use crate::util::apidoc::OpenApiServerInfo;
 use crate::util::extractors::{Json, Path, Query};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{contexts::SessionContext, datasets::external::netcdfcf::NetCdfCfDataProvider};
@@ -22,7 +23,8 @@ use axum::extract::{FromRequestParts, State};
 use axum::response::IntoResponse;
 use futures::channel::oneshot;
 use futures::lock::Mutex;
-use geoengine_datatypes::error::{BoxedResultExt, ErrorSource};
+use geoengine_datatypes::error::BoxedResultExt;
+use geoengine_error::ErrorSource;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -103,13 +105,14 @@ impl Modify for ApiDocInfo {
 /// # Panics
 /// This route initializer panics if `base_url` is `None` and the `ebv` config is not defined.
 ///
-pub(crate) fn init_ebv_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_ebv_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::with_openapi(ApiDoc::openapi()),
+        filter,
         create_overviews,
         create_overview,
         remove_overview,

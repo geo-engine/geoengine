@@ -1,11 +1,12 @@
 use crate::engine::{
-    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
-    RasterOperator, RasterResultDescriptor, ResultDescriptor, TypedRasterOperator,
+    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, OperatorName,
+    ProcessingGraphOperatorPath, RasterOperator, RasterResultDescriptor, ResultDescriptor,
+    TypedRasterOperator,
 };
 use crate::error;
 use crate::processing::{
-    InitializedWarp, Warp, WarpDownsampling, WarpParams, WarpUpsampling, source_at_overview_level,
-    warped_spatial_grid,
+    InitializedWarp, Warp, WarpDownsampling, WarpOrigin, WarpParams, WarpUpsampling,
+    source_at_overview_level, warped_spatial_grid,
 };
 use crate::util::Result;
 use geoengine_datatypes::operations::image::{Colorizer, RasterColorizer};
@@ -127,11 +128,15 @@ impl AdaptToGrid {
             ..WarpParams::default()
         };
 
-        let target_spatial_grid = warped_spatial_grid(
-            &self.result_descriptor,
-            &params,
-            exe_ctx.crs_metadata().as_ref(),
-        )?;
+        let target_spatial_grid = {
+            let result_descriptor = self.result_descriptor.clone();
+            let crs_metadata = exe_ctx.crs_metadata().clone();
+            // PROJ work, which does not run on the async runtime
+            crate::util::spawn_blocking(move || {
+                warped_spatial_grid(&result_descriptor, &params, crs_metadata.as_ref())
+            })
+            .await??
+        };
         if target_sref == result_sref
             && self
                 .result_descriptor
@@ -150,11 +155,13 @@ impl AdaptToGrid {
         );
 
         // compute on an overview level if the output is coarser
-        let source = match source_at_overview_level(
+        let (source, out_grid) = match source_at_overview_level(
             self.initialized_operator.as_ref(),
             &params,
-            exe_ctx.crs_metadata().as_ref(),
-        )? {
+            exe_ctx.crs_metadata().clone(),
+        )
+        .await?
+        {
             Some(optimized) => {
                 let initialized = optimized
                     .clone()
@@ -172,9 +179,10 @@ impl AdaptToGrid {
                 {
                     return Ok(optimized);
                 }
-                optimized
+                // the overview level has a grid of its own, so the warp computes its output grid
+                (optimized, None)
             }
-            None => self,
+            None => (self, Some(target_spatial_grid)),
         };
 
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
@@ -183,17 +191,30 @@ impl AdaptToGrid {
             sources: source.operator.into(),
         };
         let span = warp.span();
-        let initialized = exe_ctx.wrap_initialized_raster_operator(
-            InitializedWarp::new(
-                CanonicOperatorName::from(&warp),
-                ProcessingGraphOperatorPath::initialize_root(),
-                source.initialized_operator,
-                params,
-                exe_ctx,
-            )?
-            .boxed(),
-            span,
-        );
+        let name = CanonicOperatorName::from(&warp);
+        let path = ProcessingGraphOperatorPath::initialize_root();
+        let initialized_warp = match out_grid {
+            Some(out_grid) => {
+                InitializedWarp::with_output_grid(
+                    WarpOrigin {
+                        name,
+                        path,
+                        operator_name: Warp::TYPE_NAME,
+                        always_reproject: false,
+                    },
+                    source.initialized_operator,
+                    params,
+                    out_grid,
+                    exe_ctx,
+                )
+                .await?
+            }
+            None => {
+                InitializedWarp::new(name, path, source.initialized_operator, params, exe_ctx)
+                    .await?
+            }
+        };
+        let initialized = exe_ctx.wrap_initialized_raster_operator(initialized_warp.boxed(), span);
         let result_descriptor = initialized.result_descriptor().clone();
         Ok(Self::new(warp.typed(), initialized, result_descriptor))
     }

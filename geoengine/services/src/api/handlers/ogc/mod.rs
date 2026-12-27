@@ -1,4 +1,5 @@
 use crate::api::handlers::ogc::common::CollectionsResponseFormat;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::routes;
 use crate::util::server::{AppState, not_found_handler};
 use crate::{api::handlers::ogc::error::OgcApiError, contexts::ApplicationContext, error::Result};
@@ -23,13 +24,14 @@ pub(crate) mod tms_spec;
 pub(crate) mod util;
 
 /// The OGC API routes, relative to `/ogc`.
-pub(crate) fn init_ogc_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_ogc_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
     routes!(
         OpenApiRouter::with_openapi(OgcApiDoc::openapi()),
+        filter,
         // some OGC clients request paths with or without a trailing slash
         common::landing_page: also_without_trailing_slash + head(common::landing_page_head),
         common::conformance,

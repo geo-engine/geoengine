@@ -1,4 +1,4 @@
-use super::error::PostgresProjectDbError;
+use super::error::Postgres;
 use super::error::ProjectDbError;
 use crate::contexts::PostgresDb;
 use crate::error::Result;
@@ -9,10 +9,7 @@ use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGrap
 use crate::projects::LoadVersion;
 use crate::projects::ProjectLayer;
 use crate::projects::VecUpdate;
-use crate::projects::error::{
-    AccessFailedProjectDbError, Bb8ProjectDbError, InvalidProcessingGraphProjectDbError,
-    ProjectNotFoundProjectDbError,
-};
+use crate::projects::error::{AccessFailed, Bb8, InvalidProcessingGraph, ProjectNotFound};
 use crate::projects::parse_layer_uuid;
 use crate::projects::{
     CreateProject, Project, ProjectDb, ProjectId, ProjectListOptions, ProjectListing,
@@ -45,13 +42,9 @@ where
         &self,
         options: ProjectListOptions,
     ) -> Result<Vec<ProjectListing>, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         let stmt = trans
             .prepare(&format!(
@@ -66,7 +59,7 @@ where
         OFFSET $3;",
                 options.order.to_sql_string()
             ))
-            .await.context(PostgresProjectDbError)?;
+            .await.context(Postgres)?;
 
         let project_rows = trans
             .query(
@@ -78,25 +71,21 @@ where
                 ],
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         let project_listings = project_listings_from_rows(&trans, project_rows).await?;
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(project_listings)
     }
 
     async fn create_project(&self, create: CreateProject) -> Result<ProjectId, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
         let project: Project = Project::from_create_project(create);
 
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         let version_id = insert_project(&trans, &project).await?;
 
@@ -108,19 +97,19 @@ where
                     ($1, $2);",
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         trans
             .execute(&stmt, &[&version_id, &self.session.user.id])
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         let stmt = trans
             .prepare(
                 "INSERT INTO permissions (role_id, permission, project_id) VALUES ($1, $2, $3);",
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         trans
             .execute(
@@ -128,9 +117,9 @@ where
                 &[&self.session.user.id, &Permission::Owner, &project.id],
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(project.id)
     }
@@ -142,17 +131,13 @@ where
 
     #[allow(clippy::too_many_lines)]
     async fn update_project(&self, update: UpdateProject) -> Result<Project, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(update.id.into(), Permission::Owner, &trans)
             .await
-            .boxed_context(AccessFailedProjectDbError { project: update.id })?;
+            .boxed_context(AccessFailed { project: update.id })?;
 
         let project = self.load_project(update.id).await?; // TODO: move inside transaction?
 
@@ -166,46 +151,36 @@ where
                     ($1, $2);",
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         trans
             .execute(&stmt, &[&project.version.id, &self.session.user.id])
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(project)
     }
 
     async fn delete_project(&self, project: ProjectId) -> Result<(), ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Owner, &trans)
             .await
-            .boxed_context(AccessFailedProjectDbError { project })?;
+            .boxed_context(AccessFailed { project })?;
 
         let stmt = trans
             .prepare("DELETE FROM projects WHERE id = $1;")
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
-        let rows_affected = trans
-            .execute(&stmt, &[&project])
-            .await
-            .context(PostgresProjectDbError)?;
+        let rows_affected = trans.execute(&stmt, &[&project]).await.context(Postgres)?;
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
-        ensure!(
-            rows_affected == 1,
-            ProjectNotFoundProjectDbError { project }
-        );
+        ensure!(rows_affected == 1, ProjectNotFound { project });
 
         Ok(())
     }
@@ -216,16 +191,12 @@ where
         project: ProjectId,
         version: LoadVersion,
     ) -> Result<Project, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
             .await
-            .boxed_context(AccessFailedProjectDbError { project })?;
+            .boxed_context(AccessFailed { project })?;
 
         let rows = if let LoadVersion::Version(version) = version {
             let stmt = trans
@@ -245,12 +216,12 @@ where
             WHERE p.project_id = $1 AND p.id = $2",
                 )
                 .await
-                .context(PostgresProjectDbError)?;
+                .context(Postgres)?;
 
             let rows = trans
                 .query(&stmt, &[&project, &version])
                 .await
-                .context(PostgresProjectDbError)?;
+                .context(Postgres)?;
 
             if rows.is_empty() {
                 return Err(ProjectDbError::ProjectVersionNotFound { project, version });
@@ -277,12 +248,9 @@ where
             )",
                 )
                 .await
-                .context(PostgresProjectDbError)?;
+                .context(Postgres)?;
 
-            let rows = trans
-                .query(&stmt, &[&project])
-                .await
-                .context(PostgresProjectDbError)?;
+            let rows = trans.query(&stmt, &[&project]).await.context(Postgres)?;
 
             if rows.is_empty() {
                 return Err(ProjectDbError::ProjectNotFound { project });
@@ -316,31 +284,34 @@ where
             time_step,
         };
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(project)
     }
 
     async fn load_project_layer(&self, layer: &LayerId) -> Result<ProjectLayer, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
-        let trans = conn
-            .build_transaction()
-            .start()
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
+
+        let layer_not_found = || ProjectDbError::LayerNotFound {
+            layer: layer.clone(),
+        };
+
+        let (project, project_layer) = load_latest_project_layer(&trans, layer)
+            .await?
+            .ok_or_else(layer_not_found)?;
+
+        // a layer of a project that the user may not read is answered like an unknown layer, so
+        // that the answer reveals neither the layer nor its project
+        let may_read = self
+            .has_permission_in_tx(project, Permission::Read, &trans)
             .await
-            .context(PostgresProjectDbError)?;
+            .boxed_context(AccessFailed { project })?;
+        if !may_read {
+            return Err(layer_not_found());
+        }
 
-        let (project, project_layer) =
-            load_latest_project_layer(&trans, layer)
-                .await?
-                .ok_or_else(|| ProjectDbError::LayerNotFound {
-                    layer: layer.clone(),
-                })?;
-
-        self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
-            .await
-            .boxed_context(AccessFailedProjectDbError { project })?;
-
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(project_layer)
     }
@@ -349,16 +320,12 @@ where
         &self,
         project: ProjectId,
     ) -> Result<Vec<ProjectVersion>, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8ProjectDbError)?;
-        let trans = conn
-            .build_transaction()
-            .start()
-            .await
-            .context(PostgresProjectDbError)?;
+        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
             .await
-            .boxed_context(AccessFailedProjectDbError { project })?;
+            .boxed_context(AccessFailed { project })?;
 
         let stmt = trans
             .prepare(
@@ -372,14 +339,11 @@ where
                 ORDER BY 
                     p.changed DESC, a.user_id DESC",
             )
-            .await.context(PostgresProjectDbError)?;
+            .await.context(Postgres)?;
 
-        let rows = trans
-            .query(&stmt, &[&project])
-            .await
-            .context(PostgresProjectDbError)?;
+        let rows = trans.query(&stmt, &[&project]).await.context(Postgres)?;
 
-        trans.commit().await.context(PostgresProjectDbError)?;
+        trans.commit().await.context(Postgres)?;
 
         Ok(rows
             .iter()
@@ -404,12 +368,12 @@ pub async fn list_plots(
                 ",
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     let plot_rows = trans
         .query(&stmt, &[project_version_id])
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
     let plot_names = plot_rows.iter().map(|row| row.get(0)).collect();
 
     Ok(plot_names)
@@ -457,8 +421,8 @@ fn project_layer_columns(table: LayerTable) -> String {
 }
 
 fn project_layer_from_row(row: &Row, offset: usize) -> Result<ProjectLayer, ProjectDbError> {
-    let processing_graph: ProcessingGraph = serde_json::from_value(row.get(offset + 3))
-        .context(InvalidProcessingGraphProjectDbError)?;
+    let processing_graph: ProcessingGraph =
+        serde_json::from_value(row.get(offset + 3)).context(InvalidProcessingGraph)?;
 
     let source_provider_id: Option<Uuid> = row.get(offset + 8);
     let source_layer_id: Option<String> = row.get(offset + 9);
@@ -501,12 +465,12 @@ pub async fn load_layers(
             index = table.index_column(),
         ))
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     let rows = trans
         .query(&stmt, &[project_version_id])
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     rows.iter()
         .map(|row| project_layer_from_row(row, 0))
@@ -539,12 +503,12 @@ pub async fn load_latest_project_layer(
                 table = table.table(),
             ))
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         let row = trans
             .query_opt(&stmt, &[&layer_uuid])
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         if let Some(row) = row {
             return Ok(Some((
@@ -591,7 +555,7 @@ pub async fn insert_layers(
             index = table.index_column(),
         ))
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     // The id of a processing graph is its hash. Older processing graphs may be stored under
     // another id, so make sure that the graph is also registered under its hash.
@@ -601,7 +565,7 @@ pub async fn insert_layers(
             ON CONFLICT DO NOTHING;",
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     for (idx, layer) in layers.iter().enumerate() {
         let index = idx as i32;
@@ -612,11 +576,11 @@ pub async fn insert_layers(
                 &[
                     &processing_graph_id,
                     &serde_json::to_value(&layer.layer.processing_graph)
-                        .context(InvalidProcessingGraphProjectDbError)?,
+                        .context(InvalidProcessingGraph)?,
                 ],
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         let layer_uuid = layer.layer_uuid()?;
         let metadata = HashMapTextTextDbType::from(&layer.layer.metadata);
@@ -644,10 +608,7 @@ pub async fn insert_layers(
             params.push(&layer.layer.symbology);
         }
 
-        trans
-            .execute(&stmt, &params)
-            .await
-            .context(PostgresProjectDbError)?;
+        trans.execute(&stmt, &params).await.context(Postgres)?;
     }
 
     Ok(())
@@ -676,17 +637,14 @@ async fn load_update_processing_graphs(
     let stmt = trans
         .prepare("SELECT id, processing_graph FROM processing_graphs WHERE id = ANY($1);")
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
-    let rows = trans
-        .query(&stmt, &[&ids])
-        .await
-        .context(PostgresProjectDbError)?;
+    let rows = trans.query(&stmt, &[&ids]).await.context(Postgres)?;
 
     rows.iter()
         .map(|row| {
             let processing_graph =
-                serde_json::from_value(row.get(1)).context(InvalidProcessingGraphProjectDbError)?;
+                serde_json::from_value(row.get(1)).context(InvalidProcessingGraph)?;
             Ok((ProcessingGraphId(row.get(0)), processing_graph))
         })
         .collect()
@@ -712,12 +670,12 @@ pub async fn project_listings_from_rows(
                 WHERE project_version_id = $1;",
             )
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
 
         let layer_rows = tx
             .query(&stmt, &[&project_version_id])
             .await
-            .context(PostgresProjectDbError)?;
+            .context(Postgres)?;
         let layer_names = layer_rows.iter().map(|row| row.get(0)).collect();
 
         project_listings.push(ProjectListing {
@@ -739,12 +697,12 @@ pub async fn insert_project(
     let stmt = trans
         .prepare("INSERT INTO projects (id) VALUES ($1);")
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     trans
         .execute(&stmt, &[&project.id])
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     let stmt = trans
         .prepare(
@@ -759,7 +717,7 @@ pub async fn insert_project(
                     VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP);",
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     let version_id = ProjectVersionId::new();
 
@@ -776,7 +734,7 @@ pub async fn insert_project(
             ],
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     Ok(version_id)
 }
@@ -804,7 +762,7 @@ pub async fn update_project(
             VALUES ($1, $2, $3, $4, $5, $6, $7);",
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     trans
         .execute(
@@ -820,7 +778,7 @@ pub async fn update_project(
             ],
         )
         .await
-        .context(PostgresProjectDbError)?;
+        .context(Postgres)?;
 
     insert_layers(
         trans,

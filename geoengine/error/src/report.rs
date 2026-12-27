@@ -1,3 +1,4 @@
+use crate::kind::{ClassifiedError, Visibility};
 use std::fmt;
 
 /// A report of an error and the chain of its causes, for logs and other human readers.
@@ -21,7 +22,7 @@ use std::fmt;
 /// each cause in the report.
 /// Until these texts describe only their own level, the report removes a cause's message
 /// from the end of its parent's message if it follows a `":"` separator.
-/// A parent whose message is identical to its cause's, e.g. a `#[snafu(transparent)]` variant,
+/// A parent whose message is identical to its cause's, e.g. an `#[error(transparent)]` variant,
 /// is skipped.
 /// This de-duplication will be removed once display texts no longer embed `{source}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +51,48 @@ impl ErrorReport {
             if !message.is_empty() {
                 messages.push(message.to_string());
             }
+        }
+
+        Self { messages }
+    }
+
+    /// Creates a report of the levels of `error` whose messages may be shown to API users.
+    ///
+    /// It walks the chain via [`ClassifiedError::classified_source`], starting at the top level,
+    /// and stops at the first level with [`Visibility::Internal`] and at a source of a foreign
+    /// crate, which is never public.
+    /// It leaves out the messages of levels that are only a
+    /// [label](crate::ErrorLevel::as_label) of the category of their source, e.g.
+    /// `Expression error`, so that the first message says what happened.
+    /// Embedded causes and transparent duplicates are removed as in [`ErrorReport::new`].
+    /// The report has no messages if the top level is internal.
+    pub fn public(error: &dyn ClassifiedError) -> Self {
+        let mut messages = Vec::new();
+        let mut level = Some(error);
+        while let Some(current) = level {
+            let classified = current.classify();
+            if classified.classification().visibility() == Visibility::Internal {
+                break;
+            }
+            let next = classified.source();
+            if classified.is_label() {
+                level = next;
+                continue;
+            }
+            let cause = match next {
+                Some(next) => Some(next.to_string()),
+                None => current.source().map(ToString::to_string),
+            };
+            let message = current.to_string();
+            let message = match &cause {
+                Some(cause) => without_embedded_cause(&message, cause),
+                None => message.as_str(),
+            };
+            let message = message.trim_end();
+            if !message.is_empty() {
+                messages.push(message.to_string());
+            }
+            level = next;
         }
 
         Self { messages }
@@ -146,6 +189,7 @@ impl fmt::Display for SingleLineErrorReport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Classification, ErrorLevel};
     use indoc::indoc;
 
     #[derive(Debug)]
@@ -348,5 +392,193 @@ mod tests {
         assert_eq!(report.messages(), ["Something failed"]);
         assert_eq!(report.to_string(), "Something failed");
         assert_eq!(report.single_line().to_string(), "Something failed");
+    }
+
+    #[derive(Debug)]
+    enum ClassifiedTestSource {
+        None,
+        Classified(Box<ClassifiedTestError>),
+        Foreign(TestError),
+    }
+
+    #[derive(Debug)]
+    struct ClassifiedTestError {
+        message: &'static str,
+        classification: Classification,
+        source: ClassifiedTestSource,
+        label: bool,
+    }
+
+    impl ClassifiedTestError {
+        fn new(message: &'static str, classification: Classification) -> Self {
+            Self {
+                message,
+                classification,
+                source: ClassifiedTestSource::None,
+                label: false,
+            }
+        }
+
+        fn marked_as_label(self) -> Self {
+            Self {
+                label: true,
+                ..self
+            }
+        }
+
+        fn caused_by(self, source: ClassifiedTestError) -> Self {
+            Self {
+                source: ClassifiedTestSource::Classified(Box::new(source)),
+                ..self
+            }
+        }
+
+        fn caused_by_foreign(self, source: TestError) -> Self {
+            Self {
+                source: ClassifiedTestSource::Foreign(source),
+                ..self
+            }
+        }
+    }
+
+    impl fmt::Display for ClassifiedTestError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "{}", self.message)
+        }
+    }
+
+    impl std::error::Error for ClassifiedTestError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            match &self.source {
+                ClassifiedTestSource::None => None,
+                ClassifiedTestSource::Classified(source) => Some(source.as_ref()),
+                ClassifiedTestSource::Foreign(source) => Some(source),
+            }
+        }
+    }
+
+    impl ClassifiedError for ClassifiedTestError {
+        fn classify(&self) -> ErrorLevel<'_> {
+            let level: ErrorLevel<'_> = match &self.source {
+                ClassifiedTestSource::Classified(source) => {
+                    self.classification.caused_by(source.as_ref())
+                }
+                ClassifiedTestSource::None | ClassifiedTestSource::Foreign(_) => {
+                    self.classification.into()
+                }
+            };
+            if self.label { level.as_label() } else { level }
+        }
+
+        fn error_name(&self) -> &'static str {
+            "ClassifiedTestError"
+        }
+    }
+
+    #[test]
+    fn it_reports_public_levels_until_the_first_internal_one() {
+        let error = ClassifiedTestError::new(
+            "Could not initialize operator",
+            Classification::invalid_input(),
+        )
+        .caused_by(
+            ClassifiedTestError::new("Unknown band 'nir'", Classification::invalid_input())
+                .caused_by(ClassifiedTestError::new(
+                    "Database error: relation does not exist",
+                    Classification::internal(),
+                )),
+        );
+
+        let report = ErrorReport::public(&error);
+
+        assert_eq!(
+            report.messages(),
+            ["Could not initialize operator", "Unknown band 'nir'"]
+        );
+    }
+
+    #[test]
+    fn it_never_reports_foreign_sources_as_public() {
+        let error = ClassifiedTestError::new(
+            "Could not load dataset: permission denied (os error 13)",
+            Classification::not_found(),
+        )
+        .caused_by_foreign(TestError::chain(&["permission denied (os error 13)"]));
+
+        let report = ErrorReport::public(&error);
+
+        assert_eq!(report.messages(), ["Could not load dataset"]);
+    }
+
+    #[test]
+    fn it_removes_embedded_sources_and_transparent_duplicates_from_public_levels() {
+        let error = ClassifiedTestError::new("Unknown band 'nir'", Classification::invalid_input())
+            .caused_by(
+                ClassifiedTestError::new("Unknown band 'nir'", Classification::invalid_input())
+                    .caused_by(ClassifiedTestError::new(
+                        "IOError: file not found",
+                        Classification::internal(),
+                    )),
+            );
+        let embedding = ClassifiedTestError::new(
+            "Operator error: Unknown band 'nir'",
+            Classification::invalid_input(),
+        )
+        .caused_by(error);
+
+        let report = ErrorReport::public(&embedding);
+
+        assert_eq!(report.messages(), ["Operator error", "Unknown band 'nir'"]);
+    }
+
+    #[test]
+    fn it_leaves_out_labels_of_the_category_of_their_source() {
+        let error = ClassifiedTestError::new(
+            "Authorization error: User does not exist or password is wrong.",
+            Classification::unauthenticated(),
+        )
+        .marked_as_label()
+        .caused_by(ClassifiedTestError::new(
+            "User does not exist or password is wrong.",
+            Classification::invalid_input(),
+        ));
+
+        assert_eq!(
+            ErrorReport::public(&error).messages(),
+            ["User does not exist or password is wrong."]
+        );
+        assert_eq!(
+            ErrorReport::new(&error).messages(),
+            [
+                "Authorization error",
+                "User does not exist or password is wrong."
+            ],
+            "the log keeps the label"
+        );
+    }
+
+    #[test]
+    fn it_reports_nothing_public_for_a_label_over_an_internal_level() {
+        let error =
+            ClassifiedTestError::new("Permission error", Classification::permission_denied())
+                .marked_as_label()
+                .caused_by(ClassifiedTestError::new(
+                    "relation does not exist",
+                    Classification::internal(),
+                ));
+
+        assert_eq!(ErrorReport::public(&error).messages(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn it_reports_nothing_public_for_an_internal_top_level() {
+        let error =
+            ClassifiedTestError::new("Pool timed out", Classification::internal()).caused_by(
+                ClassifiedTestError::new("Unknown band 'nir'", Classification::invalid_input()),
+            );
+
+        let report = ErrorReport::public(&error);
+
+        assert_eq!(report.messages(), Vec::<String>::new());
     }
 }

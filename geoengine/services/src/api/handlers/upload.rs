@@ -5,6 +5,7 @@ use crate::error::Result;
 use crate::error::{self, Error};
 use crate::util::extractors::Path;
 use crate::util::path_with_base_path;
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use axum::extract::multipart::MultipartRejection;
@@ -19,17 +20,18 @@ use tokio::{fs, io::AsyncWriteExt};
 use utoipa::{PartialSchema, ToResponse, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 
-pub(crate) fn init_upload_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_upload_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
 {
-    let upload_routes = routes!(OpenApiRouter::new(), upload_handler)
+    let upload_routes = routes!(OpenApiRouter::new(), filter, upload_handler)
         // uploads have no size limit; files are streamed to disk, not held in memory
         .layer(DefaultBodyLimit::disable());
 
     routes!(
         upload_routes,
+        filter,
         list_upload_files_handler,
         list_upload_file_layers_handler,
     )
@@ -202,7 +204,7 @@ async fn list_upload_file_layers_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::model::responses::ErrorResponse;
+    use crate::api::model::responses::ProblemDetails;
     use crate::contexts::PostgresContext;
     use crate::contexts::Session;
     use crate::ge_context;
@@ -247,13 +249,8 @@ mod tests {
             }
             let res = send_test_request(req, app_ctx.clone()).await;
 
-            ErrorResponse::assert(
-                res,
-                400,
-                "Multipart",
-                "Failed loading multipart body: Invalid `boundary` for `multipart/form-data` request",
-            )
-            .await;
+            // the reason of the multipart extractor is only logged
+            ProblemDetails::assert(res, 400, "multipart", "The request is invalid.").await;
         }
     }
 

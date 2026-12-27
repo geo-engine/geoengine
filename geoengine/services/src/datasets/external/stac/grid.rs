@@ -35,12 +35,11 @@ impl Default for StacGrid {
 }
 
 impl StacGrid {
-    pub(crate) fn validate(self) -> crate::error::Result<Self> {
-        if self.target_number_of_cells < 1 {
-            return Err(crate::error::Error::InvalidConfig {
-                reason: "STAC target number of cells must be positive".to_owned(),
-            });
-        }
+    pub(crate) fn validate(self) -> Result<Self, super::StacDefinitionError> {
+        snafu::ensure!(
+            self.target_number_of_cells >= 1,
+            super::NonPositiveGridCellCount
+        );
         Ok(self)
     }
 

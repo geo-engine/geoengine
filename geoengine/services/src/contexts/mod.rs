@@ -27,7 +27,6 @@ use geoengine_datatypes::{
     machine_learning::MlModelName,
     primitives::{CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle},
     raster::TilingSpecification,
-    util::test::TestDefault,
 };
 use geoengine_operators::{
     cache::{
@@ -209,8 +208,8 @@ impl QueryContextImpl {
             tiling_specification,
             thread_pool,
             default_cache_ttl,
-            parallelism: QueryParallelism::test_default(),
-            raster_cache_parallelism: QueryParallelism::test_default(),
+            parallelism: QueryParallelism::default(),
+            raster_cache_parallelism: QueryParallelism::default(),
             cache: None,
             new_raster_cache: None,
             quota_tracking: None,
@@ -250,11 +249,11 @@ impl QueryContextImpl {
             thread_pool,
             default_cache_ttl,
             parallelism,
-            raster_cache_parallelism: QueryParallelism::new(
-                new_raster_cache.as_ref().map_or(1, |cache| {
-                    cache.child_query_planning().parallel_child_queries.get()
+            raster_cache_parallelism: new_raster_cache
+                .as_ref()
+                .map_or_else(QueryParallelism::default, |cache| {
+                    QueryParallelism::new(cache.child_query_planning().parallel_child_queries)
                 }),
-            ),
             cache,
             new_raster_cache,
             quota_checker,
@@ -633,7 +632,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -671,7 +670,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -709,7 +708,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .meta_data(data_id)
                     .await
@@ -740,7 +739,7 @@ where
                     .load_layer_provider(external.provider_id)
                     .await
                     .map_err(|e| geoengine_operators::error::Error::DatasetMetaData {
-                        source: Box::new(e),
+                        source: geoengine_error::ClassifiedBox::boxed(e),
                     })?
                     .multi_band_gdal_meta_data(data_id)
                     .await

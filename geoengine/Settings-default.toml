@@ -14,6 +14,15 @@ workers = 0
 # max. threads of the Tokio blocking pool (spawn_blocking) of this runtime, e.g. for file uploads and GDAL calls of handlers
 max_blocking_threads = 512
 
+# The routes of the API this deployment serves. A pattern with a leading / matches the path of a route as
+# in the OpenAPI spec (e.g. "/ml/*"), any other pattern one of its tags (e.g. "ML" or "OGC *"); * matches any
+# characters. A route is served if a pattern of `allow` matches it and none of `deny` does. Switched-off routes
+# answer 404 and are missing from the served OpenAPI spec. The server does not start if a pattern matches no
+# route or if a "Session" route or "/available" would be switched off.
+[web.routes]
+allow = ["*"]
+deny = []
+
 [project_service]
 list_limit = 20
 
@@ -56,6 +65,14 @@ rayon_threads = 0
 gdal_source_read_ahead = 4
 # GDAL tile reads a MultiBandGdalSource query keeps in flight
 multi_band_gdal_source_read_ahead = 16
+# Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
+# sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
+# Not a strict limit: below an operator with several inputs, e.g. a RasterStacker of reprojections,
+# each input runs one sub-query for each parallel sub-query above it.
+# Experimental above 1. The server does not start with a value above 1 and the old raster cache
+# (`[cache] enabled` without `enable_new_raster_cache`), because parallel sub-queries can block that
+# cache. With the new raster cache, the setting has almost no effect.
+available_parallelism_per_query = 1
 # A footprint tells for one time step of a raster (one interval of its time dimension) where it may
 # have data, as rectangles ("boxes") in its pixel space; outside of them there is none. The term is
 # the one of remote sensing for the outline of a scene. See `/processingGraphs/{id}/footprints`.
@@ -82,9 +99,6 @@ warp_mode_max_memory_per_tile_mb = 64
 # Rows of output pixels are projected exactly only at a few points and interpolated in between,
 # which is much faster. `0.125` is the default of `gdalwarp -et`; `0` projects every pixel exactly.
 reprojection_approximation_error_px = 0.125
-# Sub-queries of one query that may run at once. 1 = sequential (default); e.g. 4 runs the
-# sub-queries of reprojection, downsampling etc. in parallel. A query always gets at least one.
-available_parallelism_per_query = 1
 
 [expression]
 # seconds a compiled expression stays in the cache without being requested; running queries keep

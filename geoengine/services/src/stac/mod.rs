@@ -1,11 +1,10 @@
+use geoengine_error::classified_error;
 use std::{collections::HashMap, convert::TryFrom};
 
 use geo::Rect;
 use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Deserializer, de::Error, de::value::MapDeserializer};
 use serde_with::with_prefix;
-
-use snafu::Snafu;
 
 #[derive(Debug, Deserialize, Clone, PartialEq)]
 pub struct FeatureCollection {
@@ -229,12 +228,17 @@ impl TryFrom<geojson::Feature> for Feature {
     }
 }
 
-#[derive(Debug, Snafu)]
+#[classified_error]
 pub enum StacError {
+    #[error(external)]
     MissingRequiredField { field_name: String },
+    #[error(external)]
     InvalidBoundingBox,
+    #[error(external)]
     GeoJsonError { source: Box<geojson::Error> },
+    #[error(external)]
     SerdeJsonError { source: serde_json::Error },
+    #[error(external)]
     Deserialization,
 }
 

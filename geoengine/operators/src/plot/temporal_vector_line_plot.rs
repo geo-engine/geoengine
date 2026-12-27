@@ -121,6 +121,7 @@ pub struct InitializedFeatureAttributeValuesOverTime {
     state: FeatureAttributeValuesOverTimeParams,
 }
 
+#[async_trait::async_trait]
 impl InitializedPlotOperator for InitializedFeatureAttributeValuesOverTime {
     fn query_processor(&self) -> Result<TypedPlotQueryProcessor> {
         let input_processor = self.vector_source.query_processor()?;
@@ -140,14 +141,14 @@ impl InitializedPlotOperator for InitializedFeatureAttributeValuesOverTime {
         self.name.clone()
     }
 
-    fn optimize(
+    async fn optimize(
         &self,
         target_resolution: SpatialResolution,
     ) -> Result<TypedPlotOperator, OptimizationError> {
         Ok(FeatureAttributeValuesOverTime {
             params: self.state.clone(),
             sources: SingleVectorSource {
-                vector: self.vector_source.optimize(target_resolution)?,
+                vector: self.vector_source.optimize(target_resolution).await?,
             },
         }
         .typed())

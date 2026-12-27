@@ -1,4 +1,5 @@
 use crate::util::extractors::{Json, Path, Query};
+use crate::util::route_filter::RouteFilter;
 use crate::util::server::AppState;
 use crate::util::server::routes;
 use crate::{
@@ -26,7 +27,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
-pub(crate) fn init_permissions_routes<C>() -> OpenApiRouter<AppState<C>>
+pub(crate) fn init_permissions_routes<C>(filter: &RouteFilter) -> OpenApiRouter<AppState<C>>
 where
     C: ApplicationContext,
     C::Session: FromRequestParts<AppState<C>> + Send,
@@ -34,6 +35,7 @@ where
 {
     routes!(
         OpenApiRouter::new(),
+        filter,
         add_permission_handler,
         remove_permission_handler,
         get_resource_permissions_handler,

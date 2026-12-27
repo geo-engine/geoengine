@@ -161,12 +161,12 @@ export function mergeFootprints(first: Footprints, second: Footprints): Footprin
 /** Footprints, and whether answering them needs too many catalog searches; then they have no steps. */
 export type Footprints = RasterFootprints & {tooLarge: boolean};
 
-/** The answer of a footprints request, with the error `FootprintQueryTooLarge` of the server as `tooLarge`. */
+/** The answer of a footprints request, with the problem `footprint-query-too-large` of the server as `tooLarge`. */
 export async function footprintsOrTooLarge(request: Promise<RasterFootprints>): Promise<Footprints> {
     try {
         return {...(await request), tooLarge: false};
     } catch (error) {
-        if ((await GeoEngineError.from(error)).code === 'FootprintQueryTooLarge') {
+        if ((await GeoEngineError.from(error)).code === 'footprint-query-too-large') {
             return {spatialReference: '', steps: [], next: null, tooLarge: true};
         }
         throw error;

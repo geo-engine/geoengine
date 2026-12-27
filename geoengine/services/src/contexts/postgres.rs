@@ -47,7 +47,7 @@ use geoengine_operators::{
 use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{num::NonZeroUsize, path::PathBuf, sync::Arc};
 use tokio_postgres::error::SqlState;
 use tracing::{info, instrument};
 
@@ -75,7 +75,7 @@ where
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     default_cache_ttl: CacheTtlSeconds,
-    available_parallelism_per_query: usize,
+    available_parallelism_per_query: NonZeroUsize,
     provider_registry: Arc<DataConnectorRegistry>,
     stac_request_registry: StacRequestRegistry,
     gdal_process_pool: Arc<GdalProcessPool>,
@@ -189,6 +189,9 @@ where
         // tests run the new raster cache and block reads when the settings enable them
         let cache_config = get_config_element::<Cache>()?;
         cache_config.validate()?;
+        let available_parallelism_per_query =
+            get_config_element::<crate::config::QueryContext>()?.available_parallelism_per_query;
+        cache_config.validate_query_parallelism(available_parallelism_per_query)?;
         let new_raster_cache = cache_config.new_raster_cache();
 
         Ok(PostgresContext {
@@ -207,8 +210,7 @@ where
             tile_cache: Arc::new(SharedCache::test_default()),
             new_raster_cache,
             default_cache_ttl: CacheTtlSeconds::new(0),
-            available_parallelism_per_query: get_config_element::<crate::config::QueryContext>()?
-                .available_parallelism_per_query,
+            available_parallelism_per_query,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
@@ -241,6 +243,9 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
+        let available_parallelism_per_query =
+            get_config_element::<crate::config::QueryContext>()?.available_parallelism_per_query;
+        cache_config.validate_query_parallelism(available_parallelism_per_query)?;
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
         let pool = Pool::builder().build(pg_mgr).await?;
@@ -296,8 +301,7 @@ where
             ),
             new_raster_cache,
             default_cache_ttl: CacheTtlSeconds::new(cache_config.default_ttl_seconds),
-            available_parallelism_per_query: get_config_element::<crate::config::QueryContext>()?
-                .available_parallelism_per_query,
+            available_parallelism_per_query,
             provider_registry,
             stac_request_registry,
             gdal_process_pool,
@@ -340,6 +344,8 @@ where
     ) -> Result<Self> {
         cache_config.validate()?;
         let query_context_config = get_config_element::<crate::config::QueryContext>()?;
+        cache_config
+            .validate_query_parallelism(query_context_config.available_parallelism_per_query)?;
         let pg_mgr = PostgresConnectionManager::new(config, tls);
 
         let pool = Pool::builder().build(pg_mgr).await?;
@@ -855,7 +861,7 @@ mod tests {
             },
         },
         machine_learning::{MlModel, MlModelDb, MlModelIdAndName},
-        permissions::{Permission, PermissionDb, Role, RoleDescription, RoleId},
+        permissions::{Permission, PermissionDb, PermissionDbError, Role, RoleDescription, RoleId},
         processing_graphs::{processing_graph::ProcessingGraph, registry::ProcessingGraphRegistry},
         projects::{
             CreateProject, LayerUpdate, LoadVersion, OrderBy, PlotUpdate, PointSymbology,
@@ -863,8 +869,8 @@ mod tests {
             STRectangle, UpdateProject,
         },
         users::{
-            OidcTokens, RoleDb, SessionTokenStore, UserClaims, UserCredentials, UserDb, UserId,
-            UserRegistration,
+            OidcTokens, RoleDb, RoleDbError, SessionTokenStore, UserClaims, UserCredentials,
+            UserDb, UserId, UserRegistration,
         },
         util::tests::{
             MockQuotaTracking, admin_login,
@@ -889,6 +895,7 @@ mod tests {
         test_data,
         util::Identifier,
     };
+    use geoengine_error::{ClassifiedError, ErrorKind};
     use geoengine_operators::{
         engine::{
             MetaData, MetaDataProvider, PlotOperator, RasterBandDescriptors,
@@ -4669,6 +4676,50 @@ mod tests {
     }
 
     #[ge_context::test]
+    async fn it_answers_adding_an_unknown_layer_to_a_collection_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unknown_layer = LayerId(uuid::Uuid::new_v4().to_string());
+
+        let error = db
+            .add_layer_to_collection(&unknown_layer, &root_collection_id)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, crate::error::Error::UnknownLayerId { id } if *id == unknown_layer),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_adding_an_unknown_collection_to_a_parent_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let db = app_ctx.session_context(session).db();
+
+        let root_collection_id = db.get_root_layer_collection_id().await.unwrap();
+        let unknown_collection = LayerCollectionId(uuid::Uuid::new_v4().to_string());
+
+        let error = db
+            .add_collection_to_parent(&unknown_collection, &root_collection_id)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, crate::error::Error::UnknownLayerCollectionId { id } if *id == unknown_collection),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
     async fn test_missing_layer_dataset_in_collection_listing(app_ctx: PostgresContext<NoTls>) {
         let session = admin_login(&app_ctx).await;
         let db = app_ctx.session_context(session).db();
@@ -4789,6 +4840,77 @@ mod tests {
             CollectionItem::Collection(c) => c.id.collection_id == new_collection_id,
             CollectionItem::Layer(_) => false,
         }));
+    }
+
+    #[ge_context::test]
+    async fn it_answers_assigning_an_unknown_role_or_user_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let admin_session = admin_login(&app_ctx).await;
+        let admin_db = app_ctx.session_context(admin_session.clone()).db();
+
+        let role_id = admin_db.add_role("foo").await.unwrap();
+        let unknown_role_id = RoleId::new();
+        let unknown_user_id = UserId::new();
+
+        let error = admin_db
+            .assign_role(&unknown_role_id, &admin_session.user.id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, RoleDbError::RoleIdDoesNotExist { role_id } if *role_id == unknown_role_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+
+        let error = admin_db
+            .assign_role(&role_id, &unknown_user_id)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, RoleDbError::UserIdDoesNotExist { user_id } if *user_id == unknown_user_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+
+    #[ge_context::test]
+    async fn it_answers_a_permission_for_an_unknown_role_with_not_found(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session).db();
+
+        let project_id = db
+            .create_project(CreateProject {
+                name: "project".to_string(),
+                description: "description".to_string(),
+                bounds: STRectangle::new(
+                    SpatialReferenceOption::Unreferenced,
+                    0.,
+                    0.,
+                    1.,
+                    1.,
+                    0,
+                    1,
+                )
+                .unwrap(),
+                time_step: None,
+            })
+            .await
+            .unwrap();
+        let unknown_role_id = RoleId::new();
+
+        let error = db
+            .add_permission(unknown_role_id, project_id, Permission::Read)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, PermissionDbError::RoleIdDoesNotExist { role_id } if *role_id == unknown_role_id),
+            "{error:?}"
+        );
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -5605,5 +5727,43 @@ mod tests {
                 .unwrap(),
             model_id
         );
+    }
+
+    #[ge_context::test]
+    async fn it_keeps_the_classified_error_of_an_unknown_data_connector_below_the_meta_data_error(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use geoengine_error::{ClassifiedError, ErrorKind};
+
+        let session = admin_login(&app_ctx).await;
+        let exe_ctx = app_ctx
+            .session_context(session)
+            .execution_context()
+            .unwrap();
+        let data_id = geoengine_datatypes::dataset::DataId::External(
+            geoengine_datatypes::dataset::ExternalDataId {
+                provider_id: DataProviderId::from_u128(0x1c3b_8042_300b_485c_95b5_0147_d9dc_068d),
+                layer_id: LayerId("unknown".to_string()),
+            },
+        );
+
+        let error = MetaDataProvider::<
+            OgrSourceDataset,
+            VectorResultDescriptor,
+            VectorQueryRectangle,
+        >::meta_data(&exe_ctx, &data_id)
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            geoengine_operators::error::Error::DatasetMetaData { .. }
+        ));
+        let source = error
+            .classified_source()
+            .expect("the error of the data connector should be recovered");
+        assert_eq!(error.kind(), source.kind());
+        // an unknown data connector is not found, which the recovered source keeps
+        assert_eq!(error.kind(), ErrorKind::NotFound);
     }
 }
