@@ -4844,6 +4844,48 @@ mod tests {
         Ok(())
     }
 
+    // not a `ge_context::test`, which ignores `#[ignore]`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    #[ignore = "known bug C7: the steps are anchored at the query start, not at the origin of the dataset"]
+    async fn it_snaps_the_time_steps_of_a_regular_multi_band_dataset_to_its_origin() -> Result<()> {
+        crate::util::tests::with_temp_context(|app_ctx, _| async move {
+            // monthly steps from the first day of a month
+            let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
+            let db = ctx.db();
+            let dataset_id = db.resolve_dataset_name_to_id(&dataset_name).await?.unwrap();
+
+            let instant = |s| geoengine_datatypes::primitives::TimeInstance::from_str(s).unwrap();
+            let interval = |start, end| TimeInterval::new(instant(start), instant(end)).unwrap();
+
+            let parts: Vec<_> = db
+                .multi_band_gdal_meta_data(&dataset_id.into())
+                .await?
+                .loading_info(MultiBandGdalLoadingInfoQueryRectangle::new(
+                    SpatialPartition2D::new_unchecked((-180., 90.).into(), (180., -90.).into()),
+                    interval("2025-01-15T00:00:00Z", "2025-02-10T00:00:00Z"),
+                    BandSelection::first(),
+                ))
+                .await?
+                .try_collect()
+                .await?;
+            let time_steps: Vec<TimeInterval> = parts
+                .iter()
+                .flat_map(|part| part.time_steps().to_vec())
+                .collect();
+
+            assert_eq!(
+                time_steps,
+                [
+                    interval("2025-01-01T00:00:00Z", "2025-02-01T00:00:00Z"),
+                    interval("2025-02-01T00:00:00Z", "2025-03-01T00:00:00Z"),
+                ]
+            );
+
+            Ok(())
+        })
+        .await
+    }
+
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_loads_multi_band_multi_file_mosaics_with_time_gaps_irregular(

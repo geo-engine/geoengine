@@ -1127,6 +1127,196 @@ mod tests {
         );
     }
 
+    fn show_the_previous_month(source: RasterOrVectorOperator) -> TimeShift {
+        TimeShift {
+            sources: SingleRasterOrVectorSource { source },
+            params: TimeShiftParams::Relative {
+                granularity: TimeGranularity::Months,
+                value: -1,
+            },
+        }
+    }
+
+    /// Queries daily tiles that show the previous month, the values are the days in February 2014
+    /// and 30 + the days in March 2014
+    async fn query_daily_tiles_of_the_previous_month(time: TimeInterval) -> Vec<RasterTile2D<u8>> {
+        let raster = AsciiRasterTiles::new(indoc! {"
+            [2014-02-26, 2014-02-27)
+            +-------+
+            | 26 26 |
+            | 26 26 |
+            +-------+
+
+            [2014-02-27, 2014-02-28)
+            +-------+
+            | 27 27 |
+            | 27 27 |
+            +-------+
+
+            [2014-02-28, 2014-03-01)
+            +-------+
+            | 28 28 |
+            | 28 28 |
+            +-------+
+
+            [2014-03-01, 2014-03-02)
+            +-------+
+            | 31 31 |
+            | 31 31 |
+            +-------+
+
+            [2014-03-02, 2014-03-03)
+            +-------+
+            | 32 32 |
+            | 32 32 |
+            +-------+
+            "})
+        .tile_origin([-1, 0]);
+
+        let execution_context =
+            MockExecutionContext::new_with_tiling_spec(raster.tiling_specification());
+        let query_context = execution_context.mock_query_context_test_default();
+
+        let query_processor = RasterOperator::typed(show_the_previous_month(
+            raster.mock_raster_source::<u8>().typed().into(),
+        ))
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &execution_context,
+        )
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .get_u8()
+        .unwrap();
+
+        query_processor
+            .raster_query(
+                RasterQueryRectangle::new(
+                    GridBoundingBox2D::new([-2, 0], [-1, 1]).unwrap(),
+                    time,
+                    BandSelection::first(),
+                ),
+                &query_context,
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await
+    }
+
+    #[tokio::test]
+    #[ignore = "known bug T5: shifting by months fails on days 29-31"]
+    async fn it_shows_the_last_day_of_february_on_the_last_day_of_march() {
+        let tiles = query_daily_tiles_of_the_previous_month(
+            TimeInterval::new(
+                DateTime::new_utc(2014, 3, 31, 0, 0, 0),
+                DateTime::new_utc(2014, 4, 1, 0, 0, 0),
+            )
+            .unwrap(),
+        )
+        .await;
+
+        assert_raster_tiles_eq_ascii(
+            &tiles,
+            &AsciiRasterTiles::new(indoc! {"
+                [2014-03-28, 2014-04-01)
+                +-------+
+                | 28 28 |
+                | 28 28 |
+                +-------+
+            "})
+            .tile_origin([-1, 0]),
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "known bug T5: shifting by months fails on days 29-31"]
+    async fn it_extends_the_last_day_of_february_to_the_end_of_march() {
+        let tiles = query_daily_tiles_of_the_previous_month(
+            TimeInterval::new(
+                DateTime::new_utc(2014, 3, 27, 0, 0, 0),
+                DateTime::new_utc(2014, 3, 29, 0, 0, 0),
+            )
+            .unwrap(),
+        )
+        .await;
+
+        assert_raster_tiles_eq_ascii(
+            &tiles,
+            &AsciiRasterTiles::new(indoc! {"
+                [2014-03-27, 2014-03-28)
+                +-------+
+                | 27 27 |
+                | 27 27 |
+                +-------+
+
+                [2014-03-28, 2014-04-01)
+                +-------+
+                | 28 28 |
+                | 28 28 |
+                +-------+
+            "})
+            .tile_origin([-1, 0]),
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "known bug T5: shifting by months fails on days 29-31"]
+    async fn it_extends_a_feature_of_the_last_day_of_february_to_the_end_of_march() {
+        let execution_context = MockExecutionContext::test_default();
+        let query_context = execution_context.mock_query_context_test_default();
+
+        let feature_valid = |start: DateTime, end: DateTime| {
+            MultiPointCollection::from_data(
+                MultiPoint::many(vec![(0., 0.)]).unwrap(),
+                vec![TimeInterval::new(start, end).unwrap()],
+                Default::default(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        };
+        let source = MockFeatureCollectionSource::single(feature_valid(
+            DateTime::new_utc(2014, 2, 28, 0, 0, 0),
+            DateTime::new_utc(2014, 3, 1, 0, 0, 0),
+        ));
+
+        let query_processor = VectorOperator::typed(show_the_previous_month(source.typed().into()))
+            .initialize(
+                ProcessingGraphOperatorPath::initialize_root(),
+                &execution_context,
+            )
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .multi_point()
+            .unwrap();
+
+        let result: Vec<MultiPointCollection> = query_processor
+            .vector_query(
+                VectorQueryRectangle::new(
+                    BoundingBox2D::new((0., 0.).into(), (2., 2.).into()).unwrap(),
+                    TimeInterval::new_instant(DateTime::new_utc(2014, 3, 30, 0, 0, 0)).unwrap(),
+                    ColumnSelection::all(),
+                ),
+                &query_context,
+            )
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await;
+
+        assert_eq!(result.len(), 1);
+        assert!(result[0].chunks_equal_ignoring_cache_hint(&feature_valid(
+            DateTime::new_utc(2014, 3, 28, 0, 0, 0),
+            DateTime::new_utc(2014, 4, 1, 0, 0, 0),
+        )));
+    }
+
     #[tokio::test]
     async fn test_expression_on_shifted_raster() {
         let mut execution_context = MockExecutionContext::test_default();

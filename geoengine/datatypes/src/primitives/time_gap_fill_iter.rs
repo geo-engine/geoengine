@@ -1517,4 +1517,33 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_fills_month_steps_from_the_last_day_of_a_month() {
+        let date = |month, day| -> TimeInstance {
+            crate::primitives::DateTime::new_utc(2020, month, day, 0, 0, 0).into()
+        };
+        let bounds = [
+            date(1, 31),
+            date(2, 29),
+            date(3, 31),
+            date(4, 30),
+            date(5, 31),
+        ];
+
+        let filled = std::iter::empty::<Result<TimeInterval, &str>>()
+            .try_time_regular_range_fill(
+                RegularTimeDimension::new(date(1, 31), TimeStep::months(1).unwrap()),
+                TimeInterval::new(date(1, 31), date(5, 31)).unwrap(),
+            )
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+
+        let expected: Vec<TimeInterval> = bounds
+            .windows(2)
+            .map(|w| TimeInterval::new(w[0], w[1]).unwrap())
+            .collect();
+        assert_eq!(filled, expected);
+    }
 }

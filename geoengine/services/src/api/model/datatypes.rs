@@ -2569,4 +2569,22 @@ mod tests {
             "The list must not contain duplicates"
         );
     }
+
+    #[test]
+    #[ignore = "known bug C6: a step of 0 is accepted"]
+    fn it_rejects_a_time_step_of_zero() {
+        use super::TimeStep;
+
+        assert!(serde_json::from_str::<TimeStep>(r#"{"granularity":"months","step":1}"#).is_ok());
+        assert!(serde_json::from_str::<TimeStep>(r#"{"granularity":"months","step":0}"#).is_err());
+    }
+
+    #[test]
+    #[ignore = "known bug C6: an interval that ends before it starts is accepted"]
+    fn it_rejects_a_time_interval_that_ends_before_it_starts() {
+        use super::TimeInterval;
+
+        assert!(serde_json::from_str::<TimeInterval>(r#"{"start":1,"end":2}"#).is_ok());
+        assert!(serde_json::from_str::<TimeInterval>(r#"{"start":2,"end":1}"#).is_err());
+    }
 }

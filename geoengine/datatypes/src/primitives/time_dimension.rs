@@ -439,4 +439,230 @@ mod tests {
             ]
         );
     }
+
+    fn date(year: i32, month: u8, day: u8) -> TimeInstance {
+        DateTime::new_utc(year, month, day, 0, 0, 0).into()
+    }
+
+    /// The gap-free intervals between `bounds`
+    fn intervals_between(bounds: &[TimeInstance]) -> Vec<TimeInterval> {
+        bounds
+            .windows(2)
+            .map(|w| TimeInterval::new(w[0], w[1]).unwrap())
+            .collect()
+    }
+
+    fn monthly_from_january_31() -> RegularTimeDimension {
+        RegularTimeDimension::new(date(2020, 1, 31), TimeStep::months(1).unwrap())
+    }
+
+    fn yearly_from_leap_day() -> RegularTimeDimension {
+        RegularTimeDimension::new(date(2020, 2, 29), TimeStep::years(1).unwrap())
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_intersects_month_steps_from_the_last_day_of_a_month() {
+        let query = TimeInterval::new(date(2020, 1, 31), date(2020, 5, 31)).unwrap();
+
+        let steps: Vec<TimeInterval> = monthly_from_january_31()
+            .intersecting_intervals(query)
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[
+                date(2020, 1, 31),
+                date(2020, 2, 29),
+                date(2020, 3, 31),
+                date(2020, 4, 30),
+                date(2020, 5, 31),
+            ])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_intersects_month_steps_from_the_last_day_of_a_month_with_an_unaligned_query() {
+        let query = TimeInterval::new(date(2020, 2, 10), date(2020, 5, 1)).unwrap();
+
+        let steps: Vec<TimeInterval> = monthly_from_january_31()
+            .intersecting_intervals(query)
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[
+                date(2020, 1, 31),
+                date(2020, 2, 29),
+                date(2020, 3, 31),
+                date(2020, 4, 30),
+                date(2020, 5, 31),
+            ])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_contains_month_steps_from_the_last_day_of_a_month() {
+        let query = TimeInterval::new(date(2020, 1, 31), date(2020, 5, 31)).unwrap();
+
+        let steps: Vec<TimeInterval> = monthly_from_january_31()
+            .contained_intervals(query)
+            .unwrap()
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[
+                date(2020, 1, 31),
+                date(2020, 2, 29),
+                date(2020, 3, 31),
+                date(2020, 4, 30),
+                date(2020, 5, 31),
+            ])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_contains_month_steps_from_the_last_day_of_a_month_with_an_unaligned_query() {
+        let query = TimeInterval::new(date(2020, 2, 10), date(2020, 5, 1)).unwrap();
+
+        let steps: Vec<TimeInterval> = monthly_from_january_31()
+            .contained_intervals(query)
+            .unwrap()
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[date(2020, 2, 29), date(2020, 3, 31), date(2020, 4, 30)])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_snaps_to_the_previous_month_step_from_the_last_day_of_a_month() {
+        let dimension = monthly_from_january_31();
+
+        assert_eq!(
+            dimension.snap_prev(date(2020, 3, 15)).unwrap(),
+            date(2020, 2, 29)
+        );
+        assert_eq!(
+            dimension.snap_prev(date(2020, 2, 29)).unwrap(),
+            date(2020, 2, 29)
+        );
+        assert_eq!(
+            dimension.snap_prev(date(2020, 2, 10)).unwrap(),
+            date(2020, 1, 31)
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: month steps from day 31 do not clamp"]
+    fn it_snaps_to_the_next_month_step_from_the_last_day_of_a_month() {
+        let dimension = monthly_from_january_31();
+
+        assert_eq!(
+            dimension.snap_next(date(2020, 2, 10)).unwrap(),
+            date(2020, 2, 29)
+        );
+        assert_eq!(
+            dimension.snap_next(date(2020, 3, 15)).unwrap(),
+            date(2020, 3, 31)
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: year steps from a leap day do not clamp"]
+    fn it_intersects_year_steps_from_a_leap_day() {
+        let query = TimeInterval::new(date(2020, 2, 29), date(2024, 2, 29)).unwrap();
+
+        let steps: Vec<TimeInterval> = yearly_from_leap_day()
+            .intersecting_intervals(query)
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[
+                date(2020, 2, 29),
+                date(2021, 2, 28),
+                date(2022, 2, 28),
+                date(2023, 2, 28),
+                date(2024, 2, 29),
+            ])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: year steps from a leap day do not clamp"]
+    fn it_contains_year_steps_from_a_leap_day() {
+        let query = TimeInterval::new(date(2020, 2, 29), date(2024, 2, 29)).unwrap();
+
+        let steps: Vec<TimeInterval> = yearly_from_leap_day()
+            .contained_intervals(query)
+            .unwrap()
+            .unwrap()
+            .collect();
+
+        assert_eq!(
+            steps,
+            intervals_between(&[
+                date(2020, 2, 29),
+                date(2021, 2, 28),
+                date(2022, 2, 28),
+                date(2023, 2, 28),
+                date(2024, 2, 29),
+            ])
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C4: year steps from a leap day do not clamp"]
+    fn it_snaps_to_year_steps_from_a_leap_day() {
+        let dimension = yearly_from_leap_day();
+
+        assert_eq!(
+            dimension.snap_prev(date(2021, 6, 1)).unwrap(),
+            date(2021, 2, 28)
+        );
+        assert_eq!(
+            dimension.snap_prev(date(2024, 6, 1)).unwrap(),
+            date(2024, 2, 29)
+        );
+        assert_eq!(
+            dimension.snap_next(date(2021, 6, 1)).unwrap(),
+            date(2022, 2, 28)
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C5: 12 months and 1 year are incompatible"]
+    fn it_merges_steps_of_12_months_and_1_year() {
+        let origin = date(2020, 1, 1);
+        let dim1 = RegularTimeDimension::new(origin, TimeStep::months(12).unwrap());
+        let dim2 = RegularTimeDimension::new(origin, TimeStep::years(1).unwrap());
+
+        assert!(dim1.compatible_with(dim2));
+        assert!(dim2.compatible_with(dim1));
+        assert!(dim1.merge(dim2).is_some());
+    }
+
+    #[test]
+    #[ignore = "known bug C5: 60 seconds and 1 minute are incompatible"]
+    fn it_merges_steps_of_60_seconds_and_1_minute() {
+        let origin = date(2020, 1, 1);
+        let dim1 = RegularTimeDimension::new(origin, TimeStep::seconds(60).unwrap());
+        let dim2 = RegularTimeDimension::new(origin, TimeStep::minutes(1).unwrap());
+
+        assert!(dim1.compatible_with(dim2));
+        assert!(dim2.compatible_with(dim1));
+        assert!(dim1.merge(dim2).is_some());
+    }
 }

@@ -1784,4 +1784,192 @@ mod tests {
             "2013-01-01T00:00:00.0",
         );
     }
+
+    #[test]
+    #[ignore = "known bug C1: months and years do not clamp to the last day of the month"]
+    fn it_adds_a_month_clamped_to_the_leap_day() {
+        test_add(
+            TimeGranularity::Months,
+            1,
+            "2020-01-31T12:34:56.789",
+            "2020-02-29T12:34:56.789",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C1: months and years do not clamp to the last day of the month"]
+    fn it_adds_a_month_clamped_to_the_end_of_february() {
+        test_add(
+            TimeGranularity::Months,
+            1,
+            "2021-01-31T12:34:56.789",
+            "2021-02-28T12:34:56.789",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C1: months and years do not clamp to the last day of the month"]
+    fn it_subtracts_a_month_clamped_to_the_end_of_february() {
+        test_sub(
+            TimeGranularity::Months,
+            1,
+            "2021-03-31T12:34:56.789",
+            "2021-02-28T12:34:56.789",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C1: months and years do not clamp to the last day of the month"]
+    fn it_adds_a_year_to_a_leap_day_clamped() {
+        test_add(
+            TimeGranularity::Years,
+            1,
+            "2020-02-29T12:34:56.789",
+            "2021-02-28T12:34:56.789",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C1: months and years do not clamp to the last day of the month"]
+    fn it_subtracts_a_year_from_a_leap_day_clamped() {
+        test_sub(
+            TimeGranularity::Years,
+            1,
+            "2020-02-29T12:34:56.789",
+            "2019-02-28T12:34:56.789",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C2: a result in January of an earlier year computes month 13"]
+    fn it_subtracts_12_months_from_january() {
+        test_sub(
+            TimeGranularity::Months,
+            12,
+            "2000-01-15T00:00:00.0",
+            "1999-01-15T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C2: a result in January of an earlier year computes month 13"]
+    fn it_subtracts_14_months_from_march() {
+        test_sub(
+            TimeGranularity::Months,
+            14,
+            "2000-03-01T00:00:00.0",
+            "1999-01-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C2: a result in January of an earlier year computes month 13"]
+    fn it_subtracts_24_months_from_january() {
+        test_sub(
+            TimeGranularity::Months,
+            24,
+            "2000-01-01T00:00:00.0",
+            "1998-01-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C2: a result in January of an earlier year computes month 13"]
+    fn it_subtracts_13_months_from_february() {
+        test_sub(
+            TimeGranularity::Months,
+            13,
+            "2000-02-01T00:00:00.0",
+            "1999-01-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    fn it_subtracts_18_months_from_june() {
+        test_sub(
+            TimeGranularity::Months,
+            18,
+            "2000-06-01T00:00:00.0",
+            "1998-12-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_months_to_a_time_not_after_the_input() {
+        test_snap(
+            TimeGranularity::Months,
+            1,
+            "2000-01-15T00:00:00.0",
+            "2000-03-10T00:00:00.0",
+            "2000-02-15T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_years_to_a_time_not_after_the_input() {
+        test_snap(
+            TimeGranularity::Years,
+            1,
+            "2000-06-01T00:00:00.0",
+            "2002-03-01T00:00:00.0",
+            "2001-06-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_half_a_day_before_the_reference_to_the_previous_day() {
+        test_snap(
+            TimeGranularity::Days,
+            1,
+            "2000-01-01T00:00:00.0",
+            "1999-12-31T12:00:00.0",
+            "1999-12-31T00:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_half_an_hour_before_the_reference_to_the_previous_hour() {
+        test_snap(
+            TimeGranularity::Hours,
+            1,
+            "2000-01-01T00:00:00.0",
+            "1999-12-31T23:30:00.0",
+            "1999-12-31T23:00:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_half_a_minute_before_the_reference_to_the_previous_minute() {
+        test_snap(
+            TimeGranularity::Minutes,
+            1,
+            "2000-01-01T00:00:00.0",
+            "1999-12-31T23:59:30.0",
+            "1999-12-31T23:59:00.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C3: snap_relative returns a time after its input"]
+    fn it_snaps_half_a_second_before_the_reference_to_the_previous_second() {
+        test_snap(
+            TimeGranularity::Seconds,
+            1,
+            "2000-01-01T00:00:00.0",
+            "1999-12-31T23:59:59.500",
+            "1999-12-31T23:59:59.0",
+        );
+    }
+
+    #[test]
+    #[ignore = "known bug C6: a step of 0 is accepted"]
+    fn it_rejects_deserializing_a_step_of_zero() {
+        assert!(serde_json::from_str::<TimeStep>(r#"{"granularity":"months","step":1}"#).is_ok());
+        assert!(serde_json::from_str::<TimeStep>(r#"{"granularity":"months","step":0}"#).is_err());
+    }
 }
