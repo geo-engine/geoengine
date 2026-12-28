@@ -844,7 +844,7 @@ mod tests {
         util::tests::{
             TestDataUploads, add_ndvi_to_datasets, add_ports_to_datasets, admin_login,
             check_allowed_http_methods, check_allowed_http_methods2, read_body_string,
-            register_ndvi_processing_graph_helper, send_test_request,
+            register_ndvi_processing_graph_helper, send_test_request, store_removed_operator,
         },
     };
     use axum::http::Method;
@@ -1120,6 +1120,31 @@ mod tests {
             "No processing graph for given id",
         )
         .await;
+    }
+
+    #[ge_context::test]
+    async fn it_names_an_invalid_stored_processing_graph(app_ctx: PostgresContext<NoTls>) {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
+        store_removed_operator(&app_ctx, id).await;
+
+        let message =
+            format!("The stored processing graph {id} is not valid in this version of Geo Engine");
+        let error = ctx.db().load_processing_graph(&id).await.unwrap_err();
+        assert_eq!(error.to_string(), message);
+
+        let req = TestRequest::get()
+            .uri(&format!("/processingGraphs/{id}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem =
+            ProblemDetails::assert(res, 409, "invalid-stored-processing-graph", &message).await;
+        assert_eq!(problem.causes.len(), 1);
+        assert!(
+            problem.causes[0].starts_with("unknown variant `RemovedOperator`, expected one of ")
+        );
     }
 
     async fn vector_metadata_test_helper(

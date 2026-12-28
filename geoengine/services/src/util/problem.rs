@@ -402,6 +402,9 @@ impl axum::response::IntoResponse for RequestError {
 /// It describes the client's own input in terms of the public API types (field names,
 /// variants, the values that were sent and their position), never data of the server, so it is
 /// public although it is the error of a foreign crate.
+/// The same holds for a stored processing graph, which was the input of a client when it was
+/// registered
+/// ([`InvalidStoredProcessingGraph`](crate::processing_graphs::processing_graph::InvalidStoredProcessingGraph)).
 ///
 /// It is invisible in reports: it has the display text and the sources of the wrapped error.
 #[derive(Debug)]

@@ -18,6 +18,7 @@ use crate::error::Error::{
 };
 use crate::layers::external::DataProviderDefinition;
 use crate::permissions::{Permission, RoleId, TxPermissionDb};
+use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGraphId};
 use crate::processing_graphs::registry::TxProcessingGraphRegistry;
 use crate::{
     error::Result,
@@ -39,7 +40,6 @@ use bb8_postgres::tokio_postgres::{
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::HashMapTextTextDbType;
-use snafu::ResultExt;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio_postgres::Transaction;
@@ -740,7 +740,8 @@ where
                 w.processing_graph,
                 l.symbology,
                 l.properties,
-                l.metadata
+                l.metadata,
+                w.id
             FROM 
                 layers l JOIN processing_graphs w ON (l.processing_graph_id = w.id)
             WHERE 
@@ -762,8 +763,10 @@ where
             },
             name: row.get(0),
             description: row.get(1),
-            processing_graph: serde_json::from_value(row.get(2))
-                .context(crate::error::SerdeJson)?,
+            processing_graph: ProcessingGraph::from_stored(
+                ProcessingGraphId(row.get(6)),
+                row.get(2),
+            )?,
             symbology: row.get(3),
             properties: row.get(4),
             metadata: row.get::<_, HashMapTextTextDbType>(5).into(),

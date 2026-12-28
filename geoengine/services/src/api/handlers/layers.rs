@@ -1253,7 +1253,10 @@ mod tests {
         quota::ComputationId,
         tasks::{TaskManager, TaskStatus, util::test::wait_for_task_to_finish},
         users::{UserAuth, UserSession},
-        util::tests::{TestDataUploads, admin_login, read_body_string, send_test_request},
+        util::tests::{
+            TestDataUploads, admin_login, read_body_string, register_ndvi_processing_graph_helper,
+            send_test_request, store_removed_operator,
+        },
     };
     use axum::http::header;
     use geoengine_datatypes::raster::TileIdx;
@@ -1551,6 +1554,51 @@ mod tests {
         assert_eq!(result.symbology, update_layer.symbology);
         assert_eq!(result.metadata, update_layer.metadata);
         assert_eq!(result.properties, update_layer.properties);
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_invalid_stored_processing_graph_of_a_layer(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = admin_login(&app_ctx).await;
+        let ctx = app_ctx.session_context(session.clone());
+        let (processing_graph, processing_graph_id) =
+            register_ndvi_processing_graph_helper(&app_ctx).await;
+        let layer_id = ctx
+            .db()
+            .add_layer(
+                ServicesAddLayer {
+                    name: "Foo".to_string(),
+                    description: "Bar".to_string(),
+                    properties: Default::default(),
+                    processing_graph,
+                    symbology: None,
+                    metadata: Default::default(),
+                },
+                &ctx.db().get_root_layer_collection_id().await.unwrap(),
+            )
+            .await
+            .unwrap();
+        store_removed_operator(&app_ctx, processing_graph_id).await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/layers/{INTERNAL_PROVIDER_ID}/{layer_id}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "invalid-stored-processing-graph",
+            &format!(
+                "The stored processing graph {processing_graph_id} is not valid in this version of Geo Engine"
+            ),
+        )
+        .await;
+        assert_eq!(problem.causes.len(), 1);
+        assert!(
+            problem.causes[0].starts_with("unknown variant `RemovedOperator`, expected one of ")
+        );
     }
 
     #[ge_context::test]

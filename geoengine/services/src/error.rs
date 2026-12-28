@@ -4,7 +4,8 @@ use crate::api::model::datatypes::{
 use crate::datasets::external::netcdfcf::NetCdfCf4DProviderError;
 use crate::util::problem::problem_response_error;
 use crate::{
-    layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
+    layers::listing::LayerCollectionId,
+    processing_graphs::processing_graph::{InvalidStoredProcessingGraph, ProcessingGraphId},
 };
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::primitives::RegularTimeDimension;
@@ -161,6 +162,10 @@ pub enum Error {
 
     #[error(not_found)]
     NoProcessingGraphForGivenId,
+    #[error(transparent)]
+    InvalidStoredProcessingGraph {
+        source: InvalidStoredProcessingGraph,
+    },
 
     #[error(internal)]
     TokioPostgres {

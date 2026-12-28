@@ -201,6 +201,29 @@ pub fn update_project_helper(
     }
 }
 
+/// Replaces the stored processing graph `id` by one with an operator that does not exist, like
+/// databases contain them after an operator was removed.
+pub async fn store_removed_operator(app_ctx: &PostgresContext<NoTls>, id: ProcessingGraphId) {
+    let session = admin_login(app_ctx).await;
+    let db = app_ctx.session_context(session).db();
+    let conn = db.conn_pool.get().await.unwrap();
+
+    let updated = conn
+        .execute(
+            "UPDATE processing_graphs SET processing_graph = $2 WHERE id = $1",
+            &[
+                &id,
+                &serde_json::json!({
+                    "type": "Raster",
+                    "operator": {"type": "RemovedOperator", "params": {}}
+                }),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated, 1);
+}
+
 pub async fn register_ndvi_processing_graph_helper(
     app_ctx: &PostgresContext<NoTls>,
 ) -> (ProcessingGraph, ProcessingGraphId) {

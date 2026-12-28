@@ -2,7 +2,7 @@ use geoengine_error::ErrorSource;
 use geoengine_error::classified_error;
 
 use super::{ProjectId, ProjectVersionId};
-use crate::processing_graphs::processing_graph::ProcessingGraphId;
+use crate::processing_graphs::processing_graph::{InvalidStoredProcessingGraph, ProcessingGraphId};
 use geoengine_datatypes::dataset::LayerId;
 
 #[classified_error]
@@ -32,6 +32,10 @@ pub enum ProjectDbError {
         "The processing graph of a project layer is invalid: {source}"
     )]
     InvalidProcessingGraph { source: serde_json::Error },
+    #[error(transparent)]
+    InvalidStoredProcessingGraph {
+        source: InvalidStoredProcessingGraph,
+    },
     #[error(not_found, "Layer {layer} does not exist or is not accessible")]
     LayerNotFound { layer: LayerId },
     #[error(

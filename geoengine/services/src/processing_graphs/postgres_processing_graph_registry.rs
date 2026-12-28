@@ -75,6 +75,6 @@ where
             return Err(error::Error::NoProcessingGraphForGivenId);
         }
 
-        Ok(serde_json::from_value(row[0].get(0)).context(error::SerdeJson)?)
+        Ok(ProcessingGraph::from_stored(*id, row[0].get(0))?)
     }
 }

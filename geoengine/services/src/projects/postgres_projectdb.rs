@@ -413,14 +413,14 @@ impl LayerTable {
 fn project_layer_columns(table: LayerTable) -> String {
     format!(
         "l.layer_id, l.name, l.description, g.processing_graph, {symbology},
-        l.properties, l.metadata, l.visibility, l.source_provider_id, l.source_layer_id",
+        l.properties, l.metadata, l.visibility, l.source_provider_id, l.source_layer_id, g.id",
         symbology = table.symbology_column()
     )
 }
 
 fn project_layer_from_row(row: &Row, offset: usize) -> Result<ProjectLayer, ProjectDbError> {
-    let processing_graph: ProcessingGraph =
-        serde_json::from_value(row.get(offset + 3)).context(InvalidProcessingGraph)?;
+    let processing_graph =
+        ProcessingGraph::from_stored(ProcessingGraphId(row.get(offset + 10)), row.get(offset + 3))?;
 
     let source_provider_id: Option<Uuid> = row.get(offset + 8);
     let source_layer_id: Option<String> = row.get(offset + 9);
@@ -641,9 +641,8 @@ async fn load_update_processing_graphs(
 
     rows.iter()
         .map(|row| {
-            let processing_graph =
-                serde_json::from_value(row.get(1)).context(InvalidProcessingGraph)?;
-            Ok((ProcessingGraphId(row.get(0)), processing_graph))
+            let id = ProcessingGraphId(row.get(0));
+            Ok((id, ProcessingGraph::from_stored(id, row.get(1))?))
         })
         .collect()
 }

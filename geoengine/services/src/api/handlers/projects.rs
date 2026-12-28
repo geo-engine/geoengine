@@ -396,7 +396,8 @@ mod tests {
     use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body_json_as};
     use crate::util::tests::{
         check_allowed_http_methods, create_project_helper,
-        register_project_layer_processing_graph_helper, send_test_request, update_project_helper,
+        register_project_layer_processing_graph_helper, send_test_request, store_removed_operator,
+        update_project_helper,
     };
     use axum::http::{Method, header};
     use geoengine_datatypes::dataset::{DataProviderId, LayerId};
@@ -657,6 +658,55 @@ mod tests {
         )
         .await;
         assert_eq!(problem.causes, Vec::<String>::new());
+    }
+
+    #[ge_context::test]
+    async fn it_names_the_invalid_stored_processing_graph_of_a_layer(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let ctx = app_ctx.session_context(session.clone());
+        let project = create_project_helper(&ctx).await;
+        let processing_graph_id = register_project_layer_processing_graph_helper(&ctx.db()).await;
+        let layers = update_and_load_latest(
+            &app_ctx,
+            &session,
+            project,
+            "layers",
+            json!([{
+                "name": "L1",
+                "description": "D1",
+                "processingGraph": processing_graph_id,
+                "properties": [],
+                "metadata": {},
+            }]),
+        )
+        .await;
+        assert_eq!(layers.len(), 1);
+        store_removed_operator(&app_ctx, processing_graph_id).await;
+
+        let req = TestRequest::get()
+            .uri(&format!("/project/{project}"))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem = ProblemDetails::assert(
+            res,
+            409,
+            "invalid-stored-processing-graph",
+            "Could not load latest project version",
+        )
+        .await;
+        assert_eq!(problem.causes.len(), 2);
+        assert_eq!(
+            problem.causes[0],
+            format!(
+                "The stored processing graph {processing_graph_id} is not valid in this version of Geo Engine"
+            )
+        );
+        assert!(
+            problem.causes[1].starts_with("unknown variant `RemovedOperator`, expected one of ")
+        );
     }
 
     #[ge_context::test]
