@@ -189,8 +189,8 @@ where
         expression: &LinkedExpression,
         map_no_data: bool,
     ) -> Result<GridOrEmpty2D<TO>> {
+        // SAFETY: `function_1` matches the expression, which is parsed with one number as parameter and a number as result
         let expression = unsafe {
-            // we have to "trust" that the function has the signature we expect
             expression
                 .function_1::<Option<f64>>()
                 .map_err(RasterExpressionError::from)?

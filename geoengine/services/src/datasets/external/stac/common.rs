@@ -6,12 +6,9 @@
 //! All functions herein should be usable from both `loading_info.rs` (the STAC provider)
 //! and `cli/stac_harvester.rs` (the new STAC harvester CLI).
 
-#![allow(dead_code)]
-
 use geoengine_datatypes::{
     primitives::{TimeDimension, TimeInstance, TimeInterval},
     raster::{GdalGeoTransform, GeoTransform, RasterDataType},
-    spatial_reference::SpatialReference,
 };
 use serde::Deserialize;
 
@@ -104,7 +101,6 @@ pub fn geo_transform_from_fields(
     if values.len() != proj_transform_array.len() {
         return None;
     }
-    #[allow(clippy::float_cmp)] // the last row of an affine transform is exactly `[0, 0, 1]`
     if values.len() == 9 && values[6..] != [0.0, 0.0, 1.0] {
         return None;
     }
@@ -259,40 +255,6 @@ pub fn parse_epsg_from_proj_code(code: &str) -> Option<u32> {
 
     // e.g. http://www.opengis.net/def/crs/EPSG/0/32632
     code.rsplit('/').next()?.parse::<u32>().ok()
-}
-
-/// Check if the asset's `proj:code` matches the dataset's projection.
-pub fn proj_code_matches_dataset(
-    fields: &serde_json::Map<String, serde_json::Value>,
-    dataset_projection: SpatialReference,
-) -> bool {
-    let Some(code) = fields.get("proj:code") else {
-        return false;
-    };
-
-    let Some(proj_code) = proj_code_as_srs_string(code) else {
-        return false;
-    };
-
-    proj_code == dataset_projection.to_string()
-}
-
-/// Normalize a `proj:code` field value to an `"EPSG:nnnn"` string.
-pub fn proj_code_as_srs_string(value: &serde_json::Value) -> Option<String> {
-    if let Some(code_number) = value.as_u64() {
-        return Some(format!("EPSG:{code_number}"));
-    }
-
-    let code_str = value.as_str()?.trim();
-    if code_str.contains(':') {
-        return Some(code_str.to_ascii_uppercase());
-    }
-
-    if let Ok(code_number) = code_str.parse::<u32>() {
-        return Some(format!("EPSG:{code_number}"));
-    }
-
-    None
 }
 
 // ---------------------------------------------------------------------------
@@ -816,7 +778,6 @@ pub fn gdal_config_options_for_file_path(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
 
     #[test]
     fn it_searches_up_to_one_microsecond_before_the_end_and_an_instant_as_itself() {
@@ -1211,61 +1172,6 @@ mod tests {
     #[test]
     fn test_parse_epsg_from_proj_code_invalid() {
         assert!(parse_epsg_from_proj_code("invalid").is_none());
-    }
-
-    // -----------------------------------------------------------------------
-    // proj_code_as_srs_string
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_proj_code_as_srs_string_number() {
-        assert_eq!(
-            proj_code_as_srs_string(&serde_json::json!(32632)),
-            Some("EPSG:32632".to_string())
-        );
-    }
-
-    #[test]
-    fn test_proj_code_as_srs_string_epsg_format() {
-        assert_eq!(
-            proj_code_as_srs_string(&serde_json::json!("EPSG:32632")),
-            Some("EPSG:32632".to_string())
-        );
-    }
-
-    #[test]
-    fn test_proj_code_as_srs_string_lowercase() {
-        assert_eq!(
-            proj_code_as_srs_string(&serde_json::json!("epsg:32632")),
-            Some("EPSG:32632".to_string())
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // proj_code_matches_dataset
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_proj_code_matches_dataset_matching() {
-        let mut fields = serde_json::Map::new();
-        fields.insert("proj:code".to_string(), serde_json::json!("EPSG:32632"));
-        let srs = SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632);
-        assert!(proj_code_matches_dataset(&fields, srs));
-    }
-
-    #[test]
-    fn test_proj_code_matches_dataset_not_matching() {
-        let mut fields = serde_json::Map::new();
-        fields.insert("proj:code".to_string(), serde_json::json!("EPSG:32633"));
-        let srs = SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632);
-        assert!(!proj_code_matches_dataset(&fields, srs));
-    }
-
-    #[test]
-    fn test_proj_code_matches_dataset_missing() {
-        let fields = serde_json::Map::new();
-        let srs = SpatialReference::new(SpatialReferenceAuthority::Epsg, 32632);
-        assert!(!proj_code_matches_dataset(&fields, srs));
     }
 
     // -----------------------------------------------------------------------

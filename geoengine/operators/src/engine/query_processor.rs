@@ -1,14 +1,12 @@
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
 use super::footprint::Footprint;
+use super::owned_query_result_stream::OwnedQueryResultStream;
 use super::query::QueryContext;
 use super::{RasterResultDescriptor, ResultDescriptor, VectorResultDescriptor};
 use crate::processing::RasterTypeConversionQueryProcessor;
 use crate::util::Result;
 use async_trait::async_trait;
+use futures::StreamExt;
 use futures::stream::BoxStream;
-use futures::{Stream, StreamExt};
 use geoengine_datatypes::collections::{
     DataCollection, MultiLineStringCollection, MultiPolygonCollection,
 };
@@ -20,7 +18,6 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{DynamicRasterDataType, GridBoundingBox2D, Pixel};
 use geoengine_datatypes::{collections::MultiPointCollection, raster::RasterTile2D};
-use ouroboros::self_referencing;
 use tracing::debug;
 
 /// An instantiation of an operator that produces a stream of results for a query
@@ -47,7 +44,10 @@ pub trait QueryProcessor: Send + Sync {
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         self.result_descriptor().validate_query(&query)?;
 
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `query` that implementers provide"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._query(query, ctx).await?),
@@ -72,12 +72,7 @@ pub trait QueryProcessorExt: QueryProcessor {
     where
         Self: Sized + 'static,
     {
-        Ok(
-            OwnedQueryResultStream::try_new_async_send(self, ctx, |processor, ctx| {
-                processor.query(query, ctx.as_ref())
-            })
-            .await?,
-        )
+        OwnedQueryResultStream::query(self, query, ctx).await
     }
 
     /// [`Self::query_into_owned_stream`], boxed. The returned future is boxed too, so awaiting it
@@ -157,7 +152,10 @@ pub trait RasterQueryProcessor:
         }
 
         debug!("Delegating time query to the query processors implementation",); // TODO: get operator name in debug output
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `time_query` that implementers provide"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._time_query(query, ctx).await?),
@@ -195,7 +193,10 @@ pub trait RasterQueryProcessor:
         detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        #[allow(clippy::used_underscore_items)] // like `query` and `time_query`
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "like `query` and `time_query`"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._footprint_query(query, detail, ctx).await?),
@@ -940,41 +941,4 @@ macro_rules! map_typed_query_processor {
             )+
         }
     };
-}
-
-/// In the case that it is required to store a query stream in a struct with a static lifetime,
-///  one can use this struct.
-/// This struct owns the query processor and the query context and thus ensures that the query
-/// has the lifetime dependencies it needs.
-#[self_referencing]
-pub struct OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    processor: Q,
-    ctx: Box<dyn QueryContext>,
-    #[borrows(processor, ctx)]
-    #[covariant]
-    stream: BoxStream<'this, Result<Q::Output>>,
-}
-
-impl<Q> OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    /// Stop/drop the current stream and return the query processor.
-    pub fn into_query_processor(self) -> Q {
-        self.into_heads().processor
-    }
-}
-
-impl<Q> Stream for OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    type Item = Result<Q::Output>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.with_stream_mut(|stream| Pin::new(stream).poll_next(cx))
-    }
 }
