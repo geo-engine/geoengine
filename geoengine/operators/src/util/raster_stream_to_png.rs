@@ -19,12 +19,13 @@ use geoengine_error::ErrorSource;
 use geoengine_error::classified_error;
 use num_traits::AsPrimitive;
 use std::convert::TryInto;
-use tracing::{Instrument, Level, span};
+use tracing::Instrument;
 use typed_floats::tf64::NonNaN;
 
 /// # Panics
 /// Panics if not three bands were queried.
 #[allow(clippy::too_many_arguments)]
+#[tracing::instrument(level = "trace", skip_all)]
 pub async fn raster_stream_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: RasterQueryRectangle,
@@ -40,9 +41,6 @@ pub async fn raster_stream_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
         query_rect.attributes().count() <= 3 && query_rect.attributes().as_slice().is_sorted(),
         "bands must be sorted and at most three bands can be queried"
     );
-
-    let span = span!(Level::TRACE, "raster_stream_to_png_bytes");
-    let _enter = span.enter();
 
     let raster_colorizer = match raster_colorizer {
         Some(colorizer) => colorizer,
