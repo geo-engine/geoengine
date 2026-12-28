@@ -104,6 +104,7 @@ impl ToWkt<f64> for NoGeometry {
 #[derive(Debug)]
 pub struct NoArrowArray;
 
+// SAFETY: no collection stores this array, and all methods that would give access to data panic
 unsafe impl Array for NoArrowArray {
     fn as_any(&self) -> &dyn Any {
         unreachable!("There is no implementation since there is no geometry")

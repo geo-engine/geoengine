@@ -450,7 +450,10 @@ pub async fn start_server(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments are parts of the config"
+)]
 async fn start_postgres(
     data_path_config: config::DataProvider,
     tiling_spec: TilingSpecification,

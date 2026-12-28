@@ -14,7 +14,6 @@ pub struct ExpressionToolchainFile {
 }
 
 /// Checks the program's `STDERR` for successful startup
-#[allow(clippy::print_stderr)]
 pub async fn output_toolchain_file(params: ExpressionToolchainFile) -> Result<(), anyhow::Error> {
     match params.file {
         None => crate::util::spawn_blocking(move || {

@@ -42,7 +42,6 @@ where
     G: Geometry + ArrowTyped,
     FeatureCollection<G>: PixelCoverCreator<G>,
 {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         collection: Box<dyn VectorQueryProcessor<VectorType = FeatureCollection<G>>>,
         result_descriptor: VectorResultDescriptor,
@@ -63,7 +62,11 @@ where
         }
     }
 
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // TODO: refactor to reduce arguments
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "TODO: refactor to reduce arguments"
+    )]
     async fn extract_raster_values<P: Pixel>(
         collection: &FeatureCollection<G>,
         raster_processor: &dyn RasterQueryProcessor<RasterType = P, Output = RasterTile2D<P>>,
