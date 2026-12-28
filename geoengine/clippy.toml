@@ -25,9 +25,10 @@ await-holding-invalid-types = [
     "dashmap::setref::multiple::RefMulti",
     "dashmap::setref::one::Ref",
     # holds a blocking lock on the value of the channel
-    "tokio::sync::watch::Ref",
+    # (`allow-invalid`: `tokio` can lack the feature when only some of the crates are checked)
+    { path = "tokio::sync::watch::Ref", allow-invalid = true },
     # apply to the thread, so other tasks would run in them while this one waits
-    "tokio::runtime::EnterGuard",
+    { path = "tokio::runtime::EnterGuard", allow-invalid = true },
     "tracing::span::Entered",
     "tracing::span::EnteredSpan",
     "tracing::subscriber::DefaultGuard",
