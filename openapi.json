@@ -6882,10 +6882,10 @@
         "properties": {
           "columnName": {
             "type": "string",
-            "description": "Name of the source column to aggregate.",
+            "description": "Name of the output column that stores the aggregated values.",
             "examples": [
-              "population",
-              "name"
+              "mean_population",
+              "sample_names"
             ]
           },
           "aggregateType": {
@@ -6896,7 +6896,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Measurement",
-                "description": "Optional measurement metadata for the aggregated result."
+                "description": "Optional measurement metadata for the aggregated result. If unset, it is taken from the source column."
               },
               {
                 "type": "null"
@@ -18431,7 +18431,7 @@
       "VisualPointClustering": {
         "type": "object",
         "title": "Visual Point Clustering",
-        "description": "The `VisualPointClustering` is a clustering operator for point collections that removes clutter and preserves the spatial structure of the input.\nThe output is a point collection with a count and radius attribute.\nThe operator utilizes the input resolution of the query to determine when points, being displayed as circles, would overlap.\nMoreover, it allows aggregating non-geo attributes to preserve the other columns of the input.\nFor more information on the algorithm, cf. the paper [Beilschmidt, C. et al.: A Linear-Time Algorithm for the Aggregation and Visualization of Big Spatial Point Data. SIGSPATIAL/GIS 2017: 73:1-73:4](https://doi.org/10.1145/3139958.3140037).\n\nAn exemplary use case for this operator is the visualization of point data in an online map application.\nThere, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.\nThese circles then pose a decluttered view of the data, e.g., via a WFS endpoint.\n\n## Errors\n\nIf the source value `vector` is not a point collection, an error is thrown.\n\nIf multiple columns in `columnAggregates` have the same names, an error is thrown.\n",
+        "description": "The `VisualPointClustering` is a clustering operator for point collections that removes clutter and preserves the spatial structure of the input.\nThe output is a point collection with a count and radius attribute.\nThe operator utilizes the input resolution of the query to determine when points, being displayed as circles, would overlap.\nMoreover, it allows aggregating non-geo attributes to preserve the other columns of the input.\nFor more information on the algorithm, cf. the paper [Beilschmidt, C. et al.: A Linear-Time Algorithm for the Aggregation and Visualization of Big Spatial Point Data. SIGSPATIAL/GIS 2017: 73:1-73:4](https://doi.org/10.1145/3139958.3140037).\n\nAn exemplary use case for this operator is the visualization of point data in an online map application.\nThere, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.\nThese circles then pose a decluttered view of the data, e.g., via a WFS endpoint.\n\n## Aggregate Types\n\nThe following describes how the values of all points in a circle are aggregated.\nMissing values are ignored.\n\n- `meanNumber`: The mean of all numbers.\n- `stringSample`: Up to three different texts or dates, separated by commas.\n  They are a random sample in which frequent values are more likely.\n  The same points in a circle always lead to the same sample, regardless of their order.\n\n## Errors\n\nIf the source value `vector` is not a point collection, an error is thrown.\n\nIf multiple columns in `columnAggregates` have the same names, an error is thrown.\n",
         "required": [
           "type",
           "params",
@@ -18457,19 +18457,20 @@
             "params": {
               "minRadiusPx": 8.0,
               "deltaPx": 1.0,
+              "resolution": 0.5,
               "radiusColumn": "__radius",
               "countColumn": "__count",
               "columnAggregates": {
-                "mean_population": {
-                  "columnName": "population",
-                  "aggregateType": "MeanNumber",
+                "population": {
+                  "columnName": "mean_population",
+                  "aggregateType": "meanNumber",
                   "measurement": {
                     "type": "unitless"
                   }
                 },
-                "sample_names": {
-                  "columnName": "name",
-                  "aggregateType": "StringSample"
+                "name": {
+                  "columnName": "sample_names",
+                  "aggregateType": "stringSample"
                 }
               }
             },
@@ -18549,9 +18550,9 @@
               "type": "string",
               "examples": [
                 {
-                  "mean_population": {
-                    "columnName": "population",
-                    "aggregateType": "MeanNumber",
+                  "population": {
+                    "columnName": "mean_population",
+                    "aggregateType": "meanNumber",
                     "measurement": {
                       "type": "unitless"
                     }

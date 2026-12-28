@@ -1,197 +1,117 @@
-use geo::Intersects;
-use geoengine_datatypes::{operations::Contains, primitives::BoundingBox2D};
+use geoengine_datatypes::{
+    primitives::{Coordinate2D, FiniteBoundingBox2D, FiniteCoordinate2D},
+    util::NonNegativeFiniteF64,
+};
 
 use super::circle_of_points::CircleOfPoints;
 
-pub type QuadReference = [Node; 4];
+/// The quarters of a node in the order of [`FiniteBoundingBox2D::split_into_quarters`]
+pub type Quarters = [Node; 4];
 
-///  * `top_left`
-///  * `top_right`
-///  * `bottom_left`
-///  * `bottom_right`
-pub type Link = Option<Box<QuadReference>>;
-
+/// A node of the quadtree.
+///
+/// A circle belongs to the leaf that contains its center, even if it reaches into other nodes.
+/// So no circles pile up in inner nodes because they lie on the border between two quarters.
+/// To find all overlaps nevertheless, each node knows how far its circles can reach.
 #[derive(Debug)]
 pub struct Node {
-    pub rectangle: BoundingBox2D,
+    pub rectangle: FiniteBoundingBox2D,
+    /// The circles of a leaf, always empty for inner nodes
     pub circles: Vec<CircleOfPoints>,
-    pub link: Link,
+    pub quarters: Option<Box<Quarters>>,
+    /// An upper bound for the radii of all circles below this node.
+    /// It does not shrink if a circle is removed.
+    max_radius: NonNegativeFiniteF64,
 }
 
-pub type TryResult = Result<(), (CircleOfPoints, CircleOfPoints)>;
-type PartialTryResult = Option<CircleOfPoints>;
-
 impl Node {
-    pub fn new(rectangle: BoundingBox2D) -> Self {
+    pub fn new(rectangle: FiniteBoundingBox2D) -> Self {
         Node {
             rectangle,
             circles: Vec::new(),
-            link: None,
+            quarters: None,
+            max_radius: NonNegativeFiniteF64::ZERO,
         }
     }
 
-    pub fn add(
+    /// Insert a circle that does not overlap with any other circle of the tree.
+    ///
+    /// Splitting ends, since the centers of circles that do not overlap have a minimum distance.
+    pub fn insert(&mut self, circle: CircleOfPoints, max_items_per_node: usize) {
+        self.max_radius = self.max_radius.max(circle.circle.radius());
+
+        if let Some(quarters) = &mut self.quarters {
+            let quarter = Self::quarter_index(&self.rectangle, circle.circle.center());
+            quarters[quarter].insert(circle, max_items_per_node);
+            return;
+        }
+
+        self.circles.push(circle);
+
+        if self.circles.len() > max_items_per_node {
+            self.split(max_items_per_node);
+        }
+    }
+
+    fn split(&mut self, max_items_per_node: usize) {
+        let mut quarters = Box::new(self.rectangle.split_into_quarters().map(Node::new));
+
+        for circle in std::mem::take(&mut self.circles) {
+            let quarter = Self::quarter_index(&self.rectangle, circle.circle.center());
+            quarters[quarter].insert(circle, max_items_per_node);
+        }
+
+        self.quarters = Some(quarters);
+    }
+
+    /// Decides by the middle of the rectangle, so that every center belongs to exactly one quarter.
+    fn quarter_index(rectangle: &FiniteBoundingBox2D, center: FiniteCoordinate2D) -> usize {
+        let middle = rectangle.center();
+        let is_right = center.x >= middle.x;
+        let is_upper = center.y >= middle.y;
+
+        2 * usize::from(is_upper) + usize::from(is_right)
+    }
+
+    /// Remove and return a circle that is closer than `epsilon_distance` to the `query` circle.
+    pub fn remove_overlapping(
         &mut self,
-        circle: CircleOfPoints,
-        epsilon_distance: f64,
-        max_items_per_node: usize,
-    ) {
-        if let Some(ref mut link) = self.link {
-            // node is splitted
-
-            for section in link.iter_mut() {
-                if section
-                    .rectangle
-                    .contains(&circle.circle.buffer(epsilon_distance))
-                {
-                    // should not be reached, but just in case
-                    section.add(circle, epsilon_distance, max_items_per_node);
-                    return;
-                }
-            }
-
-            self.circles.push(circle);
-        } else {
-            // node is unsplitted
-
-            self.circles.push(circle);
-
-            // handle overflow
-            if self.circles.len() > max_items_per_node {
-                let (top_left_rect, top_right_rect, bottom_left_rect, bottom_right_rect) =
-                    self.rectangle.split_into_quarters();
-
-                let mut link = Box::new([
-                    Node::new(top_left_rect),
-                    Node::new(top_right_rect),
-                    Node::new(bottom_left_rect),
-                    Node::new(bottom_right_rect),
-                ]);
-
-                'circle: for circle in std::mem::take(&mut self.circles) {
-                    for section in &mut *link {
-                        if section
-                            .rectangle
-                            .contains(&circle.circle.buffer(epsilon_distance))
-                        {
-                            section.add(circle, epsilon_distance, max_items_per_node);
-                            continue 'circle;
-                        }
-                    }
-
-                    self.circles.push(circle);
-                }
-
-                self.link = Some(link);
-            }
-        }
-    }
-
-    pub fn try_insert(
-        &mut self,
-        mut new_circle: CircleOfPoints,
-        epsilon_distance: f64,
-        max_items_per_node: usize,
-    ) -> TryResult {
-        // overlap with a contained circle
-        if let Some(circle) = self.remove_intersecting_circle(&new_circle, epsilon_distance) {
-            return Err((new_circle, circle));
-        }
-
-        // try to insert in children
-        if let Some(ref mut quad) = self.link {
-            let result =
-                Node::try_insert_children(quad, new_circle, epsilon_distance, max_items_per_node);
-
-            match result {
-                Ok(try_result) => {
-                    return try_result;
-                }
-                Err(returned_new_circle) => {
-                    new_circle = returned_new_circle;
-
-                    // try to find overlap in intersecting child nodes
-                    for section in quad.iter_mut() {
-                        if section
-                            .rectangle
-                            .intersects(&new_circle.circle.buffer(epsilon_distance))
-                            && let Some(circle) = section.try_partial(&new_circle, epsilon_distance)
-                        {
-                            return Err((new_circle, circle));
-                        }
-                    }
-                }
-            }
-        }
-
-        self.add(new_circle, epsilon_distance, max_items_per_node);
-        Ok(())
-    }
-
-    #[inline]
-    fn try_insert_children(
-        quad: &mut QuadReference,
-        new_circle: CircleOfPoints,
-        epsilon_distance: f64,
-        max_items_per_node: usize,
-    ) -> Result<TryResult, CircleOfPoints> {
-        for section in quad {
-            if section
-                .rectangle
-                .contains(&new_circle.circle.buffer(epsilon_distance))
-            {
-                return Ok(section.try_insert(new_circle, epsilon_distance, max_items_per_node));
-            }
-        }
-        Err(new_circle)
-    }
-
-    fn try_partial(
-        &mut self,
-        new_circle: &CircleOfPoints,
-        epsilon_distance: f64,
-    ) -> PartialTryResult {
-        if let Some(circle) = self.remove_intersecting_circle(new_circle, epsilon_distance) {
-            return Some(circle);
-        }
-
-        if let Some(quad) = self.link.as_mut() {
-            for section in quad.iter_mut() {
-                if section
-                    .rectangle
-                    .intersects(&new_circle.circle.buffer(epsilon_distance))
-                    && let Some(circle) = section.try_partial(new_circle, epsilon_distance)
-                {
-                    return Some(circle);
-                }
-            }
-        }
-
-        None
-    }
-
-    fn remove_intersecting_circle(
-        &mut self,
-        test_circle: &CircleOfPoints,
-        epsilon_distance: f64,
+        query: &CircleOfPoints,
+        epsilon_distance: NonNegativeFiniteF64,
     ) -> Option<CircleOfPoints> {
-        let mut remove_index = None;
-        for (i, circle) in self.circles.iter().enumerate() {
-            if circle
-                .circle
-                .intersects_with_epsilon(&test_circle.circle, epsilon_distance)
-            {
-                remove_index = Some(i);
-                break;
-            }
+        if !self.can_overlap(query, epsilon_distance) {
+            return None;
         }
 
-        remove_index.map(|i| self.circles.remove(i))
-    }
-}
+        if let Some(quarters) = &mut self.quarters {
+            return quarters
+                .iter_mut()
+                .find_map(|quarter| quarter.remove_overlapping(query, epsilon_distance));
+        }
 
-impl PartialEq for Node {
-    fn eq(&self, other: &Self) -> bool {
-        self.rectangle == other.rectangle
+        let index = self.circles.iter().position(|circle| {
+            circle
+                .circle
+                .intersects_with_epsilon(&query.circle, epsilon_distance)
+        })?;
+
+        Some(self.circles.swap_remove(index))
+    }
+
+    /// Whether a circle with its center in this node can be close enough to the `query` circle
+    fn can_overlap(&self, query: &CircleOfPoints, epsilon_distance: NonNegativeFiniteF64) -> bool {
+        let center = Coordinate2D::from(query.circle.center());
+        let lower_left = Coordinate2D::from(self.rectangle.lower_left());
+        let upper_right = Coordinate2D::from(self.rectangle.upper_right());
+
+        let distance_x = (lower_left.x - center.x)
+            .max(center.x - upper_right.x)
+            .max(0.);
+        let distance_y = (lower_left.y - center.y)
+            .max(center.y - upper_right.y)
+            .max(0.);
+        let reach = *query.circle.radius() + *self.max_radius + *epsilon_distance;
+
+        distance_x * distance_x + distance_y * distance_y <= reach * reach
     }
 }
