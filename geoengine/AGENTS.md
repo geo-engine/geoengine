@@ -151,6 +151,9 @@ It is PostgreSQL and is linted with sqlfluff (`.sqlfluff`, jinja templater):
 - Workspace clippy is `pedantic` plus `unwrap_used`, `print_stdout`/`print_stderr` and `dbg_macro` warnings.
   No `unwrap()`/`expect()` in production code: functions that can fail return `Result` and propagate with `?`.
   Errors use `snafu` underneath `#[classified_error]` (see "Errors").
+- Do not hold a guard across an `await`, neither of a lock nor of a span: use `.instrument(span)` or `#[tracing::instrument]` instead of `span.enter()` in async code.
+  Clippy does not recognize guards inside of other types, e.g. an `Option`.
+  When a dependency brings a new guard type, add it to `await-holding-invalid-types` in `clippy.toml`.
 - `expect` is for tests, or where an error is truly impossible.
   Its message says why the value should be Ok, e.g. `.expect("env variable IMPORTANT_PATH should be set by wrapper_script.sh")`.
 - Test function names start with `it_`.
