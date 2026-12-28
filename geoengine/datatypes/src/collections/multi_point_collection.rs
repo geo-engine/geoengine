@@ -86,9 +86,10 @@ impl<'l> Iterator for MultiPointIterator<'l> {
 
         let number_of_points = multi_point_array.len();
 
-        let floats_ref = multi_point_array.value(0);
-        let floats: &Float64Array = downcast_array(&floats_ref);
+        let floats: &Float64Array = downcast_array(multi_point_array.values());
 
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+        // The column owns the buffer, which is shared with `multi_point_array` and lives as long as the column.
         let multi_point = MultiPointRef::new_unchecked(unsafe {
             slice::from_raw_parts(
                 floats.values().as_ptr().cast::<Coordinate2D>(),
@@ -122,9 +123,10 @@ impl DoubleEndedIterator for MultiPointIterator<'_> {
 
         let number_of_points = multi_point_array.len();
 
-        let floats_ref = multi_point_array.value(0);
-        let floats: &Float64Array = downcast_array(&floats_ref);
+        let floats: &Float64Array = downcast_array(multi_point_array.values());
 
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+        // The column owns the buffer, which is shared with `multi_point_array` and lives as long as the column.
         let multi_point = MultiPointRef::new_unchecked(unsafe {
             slice::from_raw_parts(
                 floats.values().as_ptr().cast::<Coordinate2D>(),
@@ -240,9 +242,10 @@ impl<'l> GeometryRandomAccess<'l> for MultiPointCollection {
 
         let number_of_points = multi_point_array.len();
 
-        let floats_ref = multi_point_array.value(0);
-        let floats: &Float64Array = downcast_array(&floats_ref);
+        let floats: &Float64Array = downcast_array(multi_point_array.values());
 
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+        // The column owns the buffer, which is shared with `multi_point_array` and lives as long as the column.
         let multi_point = MultiPointRef::new_unchecked(unsafe {
             slice::from_raw_parts(
                 floats.values().as_ptr().cast::<Coordinate2D>(),
@@ -288,6 +291,8 @@ impl GeometryCollection for MultiPointCollection {
         let floats_ref = coordinates.values();
         let floats: &Float64Array = downcast_array(floats_ref);
 
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
+        // The collection owns the buffer, so it lives as long as `&self`.
         unsafe {
             slice::from_raw_parts(
                 floats.values().as_ptr().cast::<Coordinate2D>(),

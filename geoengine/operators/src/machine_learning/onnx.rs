@@ -10,22 +10,24 @@ use crate::{
         MachineLearningError, MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelLoadingInfo,
         MlModelMetadata,
         error::InputTypeMismatch,
-        inference::InferenceEnvironment,
+        inference::{InferenceEnvironment, pod_bytes},
         model_checks::{check_model_input_features, check_model_shape},
     },
     optimization::OptimizationError,
     util::Result,
 };
 use async_trait::async_trait;
+use bytes::Bytes;
 use float_cmp::approx_eq;
-use futures::StreamExt;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use futures::{FutureExt, StreamExt};
 use geoengine_datatypes::primitives::{
-    BandSelection, RasterQueryRectangle, SpatialResolution, TimeInterval,
+    BandSelection, CacheHint, RasterQueryRectangle, SpatialResolution, TimeInterval,
 };
 use geoengine_datatypes::raster::{
-    EmptyGrid2D, Grid2D, GridIdx2D, GridIndexAccess, GridOrEmpty2D, GridShape2D, GridShapeAccess,
-    GridSize, MaskedGrid, Pixel, RasterTile2D, UpdateIndexedElements,
+    EmptyGrid2D, GeoTransform, Grid2D, GridIdx2D, GridIndexAccess, GridOrEmpty2D, GridShape2D,
+    GridShapeAccess, GridSize, MaskedGrid, Pixel, RasterTile2D, TileIdx, UpdateIndexedElements,
 };
 use geoengine_datatypes::{machine_learning::MlModelName, raster::GridBoundingBox2D};
 use serde::{Deserialize, Serialize};
@@ -141,20 +143,24 @@ impl InitializedRasterOperator for InitializedOnnx {
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let source = self.source.query_processor()?;
 
-        Ok(call_on_generic_raster_processor!(
-            source, input => {
-                call_generic_raster_processor!(
-                    self.model_loading_info.metadata.output_type,
-                    OnnxProcessor::new(
-                        input,
-                        self.result_descriptor.clone(),
-                        self.model_loading_info.clone(),
-                        self.tile_shape,
-                        self.inference_environment.clone(),
-                    )
-                    .boxed()
-                )
-            }
+        let input = call_on_generic_raster_processor!(
+            source, input => Box::new(ModelInputProcessor {
+                source: input,
+                metadata: self.model_loading_info.metadata.clone(),
+                tile_shape: self.tile_shape,
+            }) as Box<dyn ModelInputSource>
+        );
+
+        Ok(call_generic_raster_processor!(
+            self.model_loading_info.metadata.output_type,
+            OnnxProcessor::new(
+                input,
+                self.result_descriptor.clone(),
+                self.model_loading_info.clone(),
+                self.tile_shape,
+                self.inference_environment.clone(),
+            )
+            .boxed()
         ))
     }
 
@@ -186,75 +192,70 @@ impl InitializedRasterOperator for InitializedOnnx {
     }
 }
 
-pub(crate) struct OnnxProcessor<TIn, TOut> {
-    source: BoxRasterQueryProcessor<TIn>, // as most ml algorithms work on f32 we use this as input type
-    result_descriptor: RasterResultDescriptor,
-    model_loading_info: MlModelLoadingInfo,
-    phantom: std::marker::PhantomData<TOut>,
-    tile_shape: GridShape2D,
-    inference_environment: InferenceEnvironment,
+/// The model input of one tile, as bytes, with what the output tile needs from the input.
+struct PreparedTile {
+    time: TimeInterval,
+    tile_position: TileIdx,
+    global_geo_transform: GeoTransform,
+    cache_hint: CacheHint,
+    /// `None` if the tile is skipped
+    input: Option<PreparedInput>,
 }
 
-impl<TIn, TOut> OnnxProcessor<TIn, TOut> {
-    pub fn new(
-        source: BoxRasterQueryProcessor<TIn>,
-        result_descriptor: RasterResultDescriptor,
-        model_loading_info: MlModelLoadingInfo,
-        tile_shape: GridShape2D,
-        inference_environment: InferenceEnvironment,
-    ) -> Self {
-        Self {
-            source,
-            result_descriptor,
-            model_loading_info,
-            phantom: Default::default(),
-            tile_shape,
-            inference_environment,
-        }
-    }
+struct PreparedInput {
+    shape: Vec<i64>,
+    data: Bytes,
+    output_mask: Grid2D<bool>,
 }
 
+/// The input side of the model, generic over the input pixel type only, behind a trait object.
+/// So the processor is compiled once per input and once per output type, not once per pair.
 #[async_trait]
-impl<TIn, TOut> QueryProcessor for OnnxProcessor<TIn, TOut>
-where
-    TIn: Pixel + NoDataValueIn,
-    TOut: Pixel + NoDataValueOut,
-{
-    type Output = RasterTile2D<TOut>;
-    type SpatialBounds = GridBoundingBox2D;
-    type Selection = BandSelection;
-    type ResultDescription = RasterResultDescriptor;
-
-    #[allow(clippy::too_many_lines)]
-    async fn _query<'a>(
+trait ModelInputSource: Send + Sync {
+    /// The prepared tiles of a query, as futures not yet polled, so that the consumer decides how many run at once.
+    async fn prepared_tiles<'a>(
         &'a self,
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
-    ) -> Result<BoxStream<'a, Result<RasterTile2D<TOut>>>> {
+    ) -> Result<BoxStream<'a, BoxFuture<'a, Result<PreparedTile>>>>;
+
+    async fn time_query<'a>(
+        &'a self,
+        query: TimeInterval,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<TimeInterval>>>;
+
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>>;
+}
+
+struct ModelInputProcessor<TIn> {
+    source: BoxRasterQueryProcessor<TIn>,
+    metadata: MlModelMetadata,
+    tile_shape: GridShape2D,
+}
+
+#[async_trait]
+impl<TIn> ModelInputSource for ModelInputProcessor<TIn>
+where
+    TIn: Pixel + NoDataValueIn,
+{
+    async fn prepared_tiles<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, BoxFuture<'a, Result<PreparedTile>>>> {
         let num_bands = self.source.raster_result_descriptor().bands.count() as usize;
 
         let in_no_data_value = self
-            .model_loading_info
             .metadata
             .input_no_data_handling
             .no_data_value_encoding()
             .map_or(TIn::NO_DATA_IN_FALLBACK, |v| TIn::from_(v));
-
-        let out_no_data_value = self
-            .model_loading_info
-            .metadata
-            .output_no_data_handling
-            .no_data_value_encoding()
-            .map(|v| TOut::from_(v))
-            .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
-
-        // pushes the model to the worker, if it does not have it yet; not at initialization, so that a graph's
-        // metadata is available while the worker is down
-        let remote_model = Arc::new(
-            self.inference_environment
-                .model(&self.model_loading_info)
-                .await?,
-        );
 
         let source_query =
             query.select_attributes((0..num_bands as u32).collect::<Vec<u32>>().try_into()?);
@@ -268,7 +269,6 @@ where
             //       In that case we would need to collect only a fixed number of pixel from each each,
             //       and repeat the process until the whole tile is finished
             .map(move |chunk| {
-                let remote_model = remote_model.clone();
                 async move {
                     if chunk.len() != num_bands {
                         // if there are not exactly N tiles, it should mean the last tile was an error and the chunker ended prematurely
@@ -291,17 +291,136 @@ where
                     let cache_hint = first_tile.cache_hint;
                     let tile_shape = self.tile_shape;
 
-                    // the pixel loops take tens of milliseconds per tile; outside the query's task,
-                    // the tiles that `buffered` keeps in flight are prepared at the same time
-                    let metadata = self.model_loading_info.metadata.clone();
-                    let valid_pixels_only = metadata.input_is_single_pixel();
+                    // the pixel loops take tens of milliseconds per tile; outside the query's task, the tiles that
+                    // the consumer keeps in flight (`buffered` in `OnnxProcessor`) are prepared at the same time
+                    let metadata = self.metadata.clone();
                     let input = crate::util::spawn_blocking(move || {
                         model_input(&tiles, &metadata, tile_shape, in_no_data_value)
                     })
                     .await??;
-                    let Some(ModelInput {
+
+                    Ok(PreparedTile {
+                        time,
+                        tile_position,
+                        global_geo_transform,
+                        cache_hint,
+                        input: input.map(
+                            |ModelInput {
+                                 shape,
+                                 pixels,
+                                 output_mask,
+                             }| PreparedInput {
+                                shape,
+                                data: pod_bytes(pixels),
+                                output_mask,
+                            },
+                        ),
+                    })
+                }
+                .boxed()
+            });
+
+        Ok(stream.boxed())
+    }
+
+    async fn time_query<'a>(
+        &'a self,
+        query: TimeInterval,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
+        self.source.time_query(query, ctx).await
+    }
+
+    async fn footprint_query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        detail: crate::engine::FootprintDetail,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<crate::engine::Footprint>>> {
+        self.source.footprint_query(query, detail, ctx).await
+    }
+}
+
+pub(crate) struct OnnxProcessor<TOut> {
+    input: Box<dyn ModelInputSource>,
+    result_descriptor: RasterResultDescriptor,
+    model_loading_info: MlModelLoadingInfo,
+    phantom: std::marker::PhantomData<TOut>,
+    tile_shape: GridShape2D,
+    inference_environment: InferenceEnvironment,
+}
+
+impl<TOut> OnnxProcessor<TOut> {
+    fn new(
+        input: Box<dyn ModelInputSource>,
+        result_descriptor: RasterResultDescriptor,
+        model_loading_info: MlModelLoadingInfo,
+        tile_shape: GridShape2D,
+        inference_environment: InferenceEnvironment,
+    ) -> Self {
+        Self {
+            input,
+            result_descriptor,
+            model_loading_info,
+            phantom: Default::default(),
+            tile_shape,
+            inference_environment,
+        }
+    }
+}
+
+#[async_trait]
+impl<TOut> QueryProcessor for OnnxProcessor<TOut>
+where
+    TOut: Pixel + NoDataValueOut,
+{
+    type Output = RasterTile2D<TOut>;
+    type SpatialBounds = GridBoundingBox2D;
+    type Selection = BandSelection;
+    type ResultDescription = RasterResultDescriptor;
+
+    async fn _query<'a>(
+        &'a self,
+        query: RasterQueryRectangle,
+        ctx: &'a dyn QueryContext,
+    ) -> Result<BoxStream<'a, Result<RasterTile2D<TOut>>>> {
+        let out_no_data_value = self
+            .model_loading_info
+            .metadata
+            .output_no_data_handling
+            .no_data_value_encoding()
+            .map(|v| TOut::from_(v))
+            .or(TOut::NO_DATA_OUT_FALLBACK); // Int types return Some or None while float types fallback to Some(NaN)
+
+        // pushes the model to the worker, if it does not have it yet; not at initialization, so that a graph's
+        // metadata is available while the worker is down
+        let remote_model = Arc::new(
+            self.inference_environment
+                .model(&self.model_loading_info)
+                .await?,
+        );
+
+        let valid_pixels_only = self.model_loading_info.metadata.input_is_single_pixel();
+        let tile_shape = self.tile_shape;
+
+        let stream = self
+            .input
+            .prepared_tiles(query, ctx)
+            .await?
+            .map(move |prepared| {
+                let remote_model = remote_model.clone();
+                async move {
+                    let PreparedTile {
+                        time,
+                        tile_position,
+                        global_geo_transform,
+                        cache_hint,
+                        input,
+                    } = prepared.await?;
+
+                    let Some(PreparedInput {
                         shape,
-                        pixels,
+                        data,
                         output_mask,
                     }) = input
                     else {
@@ -319,7 +438,7 @@ where
                     // the worker returns the first output, which is the prediction (e.g. not the probabilities of a classification)
                     let out_tensor_data: Vec<TOut> = self
                         .inference_environment
-                        .infer(&remote_model, &self.model_loading_info, &shape, pixels)
+                        .infer_bytes(&remote_model, &self.model_loading_info, &shape, data)
                         .await?;
 
                     let final_grid = crate::util::spawn_blocking(move || {
@@ -356,9 +475,8 @@ where
 }
 
 #[async_trait]
-impl<TIn, TOut> RasterQueryProcessor for OnnxProcessor<TIn, TOut>
+impl<TOut> RasterQueryProcessor for OnnxProcessor<TOut>
 where
-    TIn: Pixel + NoDataValueIn,
     TOut: Pixel + NoDataValueOut,
 {
     type RasterType = TOut;
@@ -368,7 +486,7 @@ where
         query: TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
-        self.source.time_query(query, ctx).await
+        self.input.time_query(query, ctx).await
     }
 
     async fn _footprint_query<'a>(
@@ -381,7 +499,7 @@ where
             == MlModelInputNoDataHandling::SkipIfNoData
         {
             // assume that the footprint of the output is the same as the footprint of the input, since we skip tiles with no data
-            return self.source.footprint_query(query, detail, ctx).await;
+            return self.input.footprint_query(query, detail, ctx).await;
         }
         // no matter what the input footprint is, the model might produce valid pixels even if the input is empty. However thats a really unreasoable. So better log a warning and return an unknown footprint.
         tracing::debug!(

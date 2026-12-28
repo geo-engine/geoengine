@@ -33,7 +33,6 @@ use geoengine_datatypes::{primitives::TimeStep, raster::TilingSpecification};
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::marker::PhantomData;
-use std::sync::Arc;
 use tracing::debug;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -262,12 +261,8 @@ where
     fn create_subquery<A: PixelAggregator<P> + 'static, FoldFn>(
         aggregator: A,
         fold_fn: FoldFn,
-    ) -> TemporalRasterAggregationSubQuery<FoldFn, P, A> {
-        TemporalRasterAggregationSubQuery {
-            aggregator: Arc::new(aggregator),
-            fold_fn,
-            _phantom_pixel_type: PhantomData,
-        }
+    ) -> TemporalRasterAggregationSubQuery<FoldFn, P> {
+        TemporalRasterAggregationSubQuery::new(aggregator, fold_fn)
     }
 
     fn create_subquery_first<F>(fold_fn: F) -> TemporalRasterAggregationSubQueryNoDataOnly<F, P> {
