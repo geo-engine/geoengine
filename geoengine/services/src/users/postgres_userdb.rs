@@ -51,7 +51,7 @@ where
         let user = User::from(user);
 
         let stmt = tx
-            .prepare("INSERT INTO roles (id, name) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO roles (id, name) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user.id, &user.email])
             .await
@@ -60,7 +60,7 @@ where
             })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "INSERT INTO users (id, email, password_hash, real_name, quota_available, active) VALUES ($1, $2, $3, $4, $5, $6);",
             )
             .await?;
@@ -82,12 +82,12 @@ where
         .await?;
 
         let stmt = tx
-            .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user.id, &user.id]).await?;
 
         let stmt = tx
-            .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user.id, &Role::registered_user_role_id()])
             .await?;
@@ -105,7 +105,7 @@ where
         let user_id = UserId::new();
 
         let stmt = tx
-            .prepare("INSERT INTO roles (id, name) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO roles (id, name) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user_id, &format!("anonymous_user_{user_id}")])
             .await?;
@@ -114,18 +114,20 @@ where
             crate::config::get_config_element::<crate::config::Quota>()?.initial_credits;
 
         let stmt = tx
-            .prepare("INSERT INTO users (id, quota_available, active) VALUES ($1, $2, TRUE);")
+            .prepare_cached(
+                "INSERT INTO users (id, quota_available, active) VALUES ($1, $2, TRUE);",
+            )
             .await?;
 
         tx.execute(&stmt, &[&user_id, &quota_available]).await?;
 
         let stmt = tx
-            .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user_id, &user_id]).await?;
 
         let stmt = tx
-            .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+            .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
             .await?;
         tx.execute(&stmt, &[&user_id, &Role::anonymous_role_id()])
             .await?;
@@ -176,7 +178,9 @@ where
         let tx = conn.build_transaction().start().await?;
 
         let stmt = tx
-            .prepare("SELECT id, password_hash, email, real_name FROM users WHERE email = $1;")
+            .prepare_cached(
+                "SELECT id, password_hash, email, real_name FROM users WHERE email = $1;",
+            )
             .await?;
 
         let row = tx
@@ -214,7 +218,7 @@ where
                 .await?;
 
             let stmt = tx
-                .prepare("SELECT role_id FROM user_roles WHERE user_id = $1;")
+                .prepare_cached("SELECT role_id FROM user_roles WHERE user_id = $1;")
                 .await?;
 
             let rows = tx
@@ -254,7 +258,7 @@ where
         let tx = conn.build_transaction().start().await?;
 
         let stmt = tx
-            .prepare("SELECT id, external_id, email, real_name FROM external_users WHERE external_id = $1;")
+            .prepare_cached("SELECT id, external_id, email, real_name FROM external_users WHERE external_id = $1;")
             .await?;
 
         let row = tx
@@ -268,7 +272,7 @@ where
                 let user_id = UserId::new();
 
                 let stmt = tx
-                    .prepare("INSERT INTO roles (id, name) VALUES ($1, $2);")
+                    .prepare_cached("INSERT INTO roles (id, name) VALUES ($1, $2);")
                     .await?;
                 tx.execute(&stmt, &[&user_id, &user.email]).await?;
 
@@ -277,14 +281,14 @@ where
 
                 //TODO: A user might be able to login without external login using this (internal) id. Would be a problem with anonymous users as well.
                 let stmt = tx
-                    .prepare(
+                    .prepare_cached(
                         "INSERT INTO users (id, quota_available, active) VALUES ($1, $2, TRUE);",
                     )
                     .await?;
                 tx.execute(&stmt, &[&user_id, &quota_available]).await?;
 
                 let stmt = tx
-                    .prepare(
+                    .prepare_cached(
                         "INSERT INTO external_users (id, external_id, email, real_name, active) VALUES ($1, $2, $3, $4, $5);",
                     )
                     .await?;
@@ -302,12 +306,12 @@ where
                 .await?;
 
                 let stmt = tx
-                    .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+                    .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
                     .await?;
                 tx.execute(&stmt, &[&user_id, &user_id]).await?;
 
                 let stmt = tx
-                    .prepare("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
+                    .prepare_cached("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2);")
                     .await?;
                 tx.execute(&stmt, &[&user_id, &Role::registered_user_role_id()])
                     .await?;
@@ -340,7 +344,7 @@ where
             .await?;
 
         let stmt = tx
-            .prepare("SELECT role_id FROM user_roles WHERE user_id = $1;")
+            .prepare_cached("SELECT role_id FROM user_roles WHERE user_id = $1;")
             .await?;
 
         let rows = tx
@@ -373,7 +377,7 @@ where
         let tx = conn.build_transaction().start().await?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT 
                 u.id,   
@@ -431,7 +435,7 @@ where
         };
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT role_id FROM user_roles WHERE user_id = $1;
             ",
@@ -468,7 +472,7 @@ where
             .into();
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
                 INSERT INTO oidc_session_tokens
                     (session_id, access_token, access_token_encryption_nonce, access_token_valid_until, refresh_token, refresh_token_encryption_nonce)
@@ -523,7 +527,7 @@ pub(crate) async fn refresh_oidc_session_tokens(
     tx: &Transaction<'_>,
 ) -> Result<StoredOidcTokens> {
     let stmt = tx
-        .prepare(
+        .prepare_cached(
             "
         SELECT
             refresh_token,
@@ -553,7 +557,7 @@ pub(crate) async fn refresh_oidc_session_tokens(
         let flat_tokens: FlatMaybeEncryptedOidcTokens =
             oidc_manager.maybe_encrypt_tokens(&oidc_tokens)?.into();
 
-        let update_session_tokens = tx.prepare("
+        let update_session_tokens = tx.prepare_cached("
             UPDATE
                 oidc_session_tokens
             SET
@@ -683,7 +687,7 @@ where
     async fn logout(&self) -> Result<()> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("DELETE FROM sessions WHERE id = $1;") // TODO: only invalidate session?
+            .prepare_cached("DELETE FROM sessions WHERE id = $1;") // TODO: only invalidate session?
             .await?;
 
         conn.execute(&stmt, &[&self.session.id])
@@ -714,7 +718,7 @@ where
     async fn set_session_view(&self, view: STRectangle) -> Result<()> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("UPDATE sessions SET view = $1 WHERE id = $2;")
+            .prepare_cached("UPDATE sessions SET view = $1 WHERE id = $2;")
             .await?;
 
         conn.execute(&stmt, &[&view, &self.session.id]).await?;
@@ -727,7 +731,7 @@ where
 
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             UPDATE users SET 
                 quota_available = quota_available - $1, 
@@ -772,7 +776,7 @@ where
     async fn quota_used(&self) -> Result<u64> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("SELECT quota_used FROM users WHERE id = $1;")
+            .prepare_cached("SELECT quota_used FROM users WHERE id = $1;")
             .await?;
 
         let row = conn
@@ -791,7 +795,7 @@ where
 
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("SELECT quota_used FROM users WHERE id = $1;")
+            .prepare_cached("SELECT quota_used FROM users WHERE id = $1;")
             .await?;
 
         let row = conn
@@ -805,7 +809,7 @@ where
     async fn quota_available(&self) -> Result<i64> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("SELECT quota_available FROM users WHERE id = $1;")
+            .prepare_cached("SELECT quota_available FROM users WHERE id = $1;")
             .await?;
 
         let row = conn
@@ -824,7 +828,7 @@ where
 
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("SELECT quota_available FROM users WHERE id = $1;")
+            .prepare_cached("SELECT quota_available FROM users WHERE id = $1;")
             .await?;
 
         let row = conn
@@ -1096,7 +1100,7 @@ where
 
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             UPDATE users SET 
                 quota_available = $1
@@ -1240,7 +1244,7 @@ where
         let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT roles.id, roles.name \
                 FROM roles JOIN user_roles ON (roles.id=user_roles.role_id) \
                 WHERE user_roles.user_id=$1 \

@@ -459,7 +459,7 @@ pub(crate) async fn insert_projects(
     projects: &[ProjectFeature],
 ) -> Result<()> {
     let insert_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             "INSERT INTO
                 wildlive_projects (
                     provider_id,
@@ -521,7 +521,7 @@ pub(crate) async fn insert_stations(
     stations: &[StationFeature],
 ) -> Result<()> {
     let insert_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             "INSERT INTO
                 wildlive_stations (
                     provider_id,
@@ -591,7 +591,7 @@ pub(crate) async fn insert_captures(
     captures: &[CaptureFeature],
 ) -> Result<()> {
     let insert_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             "INSERT INTO
                 wildlive_captures (
                     provider_id,

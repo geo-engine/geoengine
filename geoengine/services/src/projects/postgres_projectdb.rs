@@ -47,7 +47,7 @@ where
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         let stmt = trans
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
         SELECT p.id, p.project_id, p.name, p.description, p.changed 
         FROM user_permitted_projects u JOIN project_versions p ON (u.project_id = p.project_id)
@@ -90,7 +90,7 @@ where
         let version_id = insert_project(&trans, &project).await?;
 
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "INSERT INTO 
                     project_version_authors (project_version_id, user_id) 
                 VALUES 
@@ -105,7 +105,7 @@ where
             .context(Postgres)?;
 
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "INSERT INTO permissions (role_id, permission, project_id) VALUES ($1, $2, $3);",
             )
             .await
@@ -144,7 +144,7 @@ where
         let project = update_project(&trans, &project, update).await?;
 
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "INSERT INTO 
                     project_version_authors (project_version_id, user_id) 
                 VALUES 
@@ -172,7 +172,7 @@ where
             .boxed_context(AccessFailed { project })?;
 
         let stmt = trans
-            .prepare("DELETE FROM projects WHERE id = $1;")
+            .prepare_cached("DELETE FROM projects WHERE id = $1;")
             .await
             .context(Postgres)?;
 
@@ -200,7 +200,7 @@ where
 
         let rows = if let LoadVersion::Version(version) = version {
             let stmt = trans
-                .prepare(
+                .prepare_cached(
                     "
             SELECT 
                 p.project_id, 
@@ -230,7 +230,7 @@ where
             rows
         } else {
             let stmt = trans
-                .prepare(
+                .prepare_cached(
                     "
             SELECT  
                 p.project_id, 
@@ -328,7 +328,7 @@ where
             .boxed_context(AccessFailed { project })?;
 
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "
                 SELECT 
                     p.id, p.changed, a.user_id
@@ -360,7 +360,7 @@ pub async fn list_plots(
     project_version_id: &ProjectVersionId,
 ) -> Result<Vec<String>, ProjectDbError> {
     let stmt: tokio_postgres::Statement = trans
-        .prepare(
+        .prepare_cached(
             "
                     SELECT name
                     FROM project_version_plots
@@ -454,7 +454,7 @@ pub async fn load_layers(
     project_version_id: &ProjectVersionId,
 ) -> Result<Vec<ProjectLayer>, ProjectDbError> {
     let stmt = trans
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "
             SELECT {columns}
             FROM {table} l JOIN processing_graphs g ON (l.processing_graph_id = g.id)
@@ -488,7 +488,7 @@ pub async fn load_latest_project_layer(
 
     for table in [LayerTable::Layers, LayerTable::Plots] {
         let stmt = trans
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
                 SELECT l.project_id, {columns}
                 FROM {table} l JOIN processing_graphs g ON (l.processing_graph_id = g.id)
@@ -534,7 +534,7 @@ pub async fn insert_layers(
     };
 
     let stmt = trans
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "
             INSERT INTO {table} (
                 project_id,
@@ -560,7 +560,7 @@ pub async fn insert_layers(
     // The id of a processing graph is its hash. Older processing graphs may be stored under
     // another id, so make sure that the graph is also registered under its hash.
     let register_stmt = trans
-        .prepare(
+        .prepare_cached(
             "INSERT INTO processing_graphs (id, processing_graph) VALUES ($1, $2)
             ON CONFLICT DO NOTHING;",
         )
@@ -635,7 +635,7 @@ async fn load_update_processing_graphs(
     }
 
     let stmt = trans
-        .prepare("SELECT id, processing_graph FROM processing_graphs WHERE id = ANY($1);")
+        .prepare_cached("SELECT id, processing_graph FROM processing_graphs WHERE id = ANY($1);")
         .await
         .context(Postgres)?;
 
@@ -663,7 +663,7 @@ pub async fn project_listings_from_rows(
         let changed = project_row.get(4);
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
                 SELECT name
                 FROM project_version_layers
@@ -695,7 +695,7 @@ pub async fn insert_project(
     project: &Project,
 ) -> Result<ProjectVersionId, ProjectDbError> {
     let stmt = trans
-        .prepare("INSERT INTO projects (id) VALUES ($1);")
+        .prepare_cached("INSERT INTO projects (id) VALUES ($1);")
         .await
         .context(Postgres)?;
 
@@ -705,7 +705,7 @@ pub async fn insert_project(
         .context(Postgres)?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "INSERT INTO project_versions (
                     id,
                     project_id,
@@ -749,7 +749,7 @@ pub async fn update_project(
     let project = project.update_project(update, &processing_graphs)?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "
             INSERT INTO project_versions (
                 id,

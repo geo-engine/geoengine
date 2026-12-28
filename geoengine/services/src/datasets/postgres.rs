@@ -199,7 +199,7 @@ where
         };
 
         let stmt = conn
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             SELECT 
                 d.id,
@@ -300,7 +300,7 @@ where
     async fn load_dataset(&self, dataset: &DatasetId) -> Result<Dataset> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 d.id,
@@ -347,7 +347,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT 
                 d.provenance 
@@ -377,7 +377,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT 
                 meta_data 
@@ -406,7 +406,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 d.id
@@ -454,7 +454,7 @@ where
         };
 
         let stmt = connection
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             SELECT 
                 display_name
@@ -544,7 +544,7 @@ where
         }
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 d.meta_data
@@ -633,7 +633,7 @@ where
         }
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 d.meta_data
@@ -709,7 +709,7 @@ where
         }
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 d.meta_data, d.data_path
@@ -1311,7 +1311,7 @@ where
         .map_unique_violation("datasets", "name", || error::Error::InvalidDatasetName)?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             INSERT INTO permissions (
                 role_id,
@@ -1450,7 +1450,7 @@ where
             .boxed_context(crate::error::PermissionDb)?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
         SELECT 
             TRUE
@@ -1470,7 +1470,9 @@ where
             return Err(Error::OperationRequiresOwnerPermission);
         }
 
-        let stmt = tx.prepare("DELETE FROM datasets WHERE id = $1;").await?;
+        let stmt = tx
+            .prepare_cached("DELETE FROM datasets WHERE id = $1;")
+            .await?;
 
         tx.execute(&stmt, &[&dataset_id]).await?;
 
@@ -1728,7 +1730,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT u.id, u.files 
             FROM uploads u JOIN user_uploads uu ON(u.id = uu.upload_id)
@@ -1756,7 +1758,7 @@ where
         let tx = conn.build_transaction().start().await?;
 
         let stmt = tx
-            .prepare("INSERT INTO uploads (id, files) VALUES ($1, $2)")
+            .prepare_cached("INSERT INTO uploads (id, files) VALUES ($1, $2)")
             .await?;
 
         tx.execute(
@@ -1773,7 +1775,7 @@ where
         .await?;
 
         let stmt = tx
-            .prepare("INSERT INTO user_uploads (user_id, upload_id) VALUES ($1, $2)")
+            .prepare_cached("INSERT INTO user_uploads (user_id, upload_id) VALUES ($1, $2)")
             .await?;
 
         tx.execute(&stmt, &[&self.session.user.id, &upload.id])

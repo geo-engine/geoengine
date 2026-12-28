@@ -141,7 +141,7 @@ where
         //       Do we want that, or should we report an error and let the caller decide whether to ignore it?
         //       We should decide that and adjust all places where `ON CONFLICT DO NOTHING` is used.
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "
             INSERT INTO permissions (role_id, permission, layer_id)
             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;",
@@ -187,7 +187,7 @@ where
             })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             INSERT INTO collection_layers (collection, layer)
             VALUES ($1, $2) ON CONFLICT DO NOTHING;",
@@ -235,7 +235,7 @@ where
         let collection_id = insert_layer_collection_with_id(&trans, id, collection, parent).await?;
 
         let stmt = trans
-            .prepare(
+            .prepare_cached(
                 "
             INSERT INTO permissions (role_id, permission, layer_collection_id)
             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;",
@@ -442,7 +442,7 @@ where
         })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
         SELECT name, description, properties
         FROM user_permitted_layer_collections p
@@ -460,7 +460,7 @@ where
         let properties: Vec<Property> = row.get(2);
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
         SELECT * FROM (
         SELECT DISTINCT id, name, description, properties, is_layer
@@ -572,7 +572,7 @@ where
         })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
         SELECT name, description, properties
         FROM user_permitted_layer_collections p
@@ -598,7 +598,7 @@ where
             }
         };
 
-        let stmt = tx.prepare(&create_search_query(true)).await?;
+        let stmt = tx.prepare_cached(&create_search_query(true)).await?;
 
         let rows = tx
             .query(
@@ -687,7 +687,7 @@ where
             }
         };
 
-        let stmt = tx.prepare(&create_search_query(false)).await?;
+        let stmt = tx.prepare_cached(&create_search_query(false)).await?;
 
         let rows = tx
             .query(
@@ -732,7 +732,7 @@ where
             })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             SELECT 
                 l.name,
@@ -800,7 +800,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
                 SELECT 1
                 FROM
@@ -872,7 +872,7 @@ where
         let provider = DataProviderDefinition::<Self>::update(&provider, provider.clone()).await?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
               INSERT INTO layer_providers (
                   id,
@@ -898,7 +898,7 @@ where
         .await?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
             INSERT INTO permissions (role_id, permission, provider_id)
             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;",
@@ -923,7 +923,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
                 SELECT
                     id,
@@ -1003,7 +1003,7 @@ where
         let conn = self.conn_pool.get().await?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
                 SELECT
                     definition
@@ -1060,7 +1060,7 @@ where
         let clamp_prio = Self::clamp_prio(&provider, prio);
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
               UPDATE layer_providers
               SET
@@ -1099,7 +1099,7 @@ where
             .boxed_context(crate::error::PermissionDb)?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "
               DELETE FROM layer_providers
               WHERE id = $1
@@ -1125,7 +1125,7 @@ async fn _remove_collections_without_parent_collection(
     //       because you have a graph with potential loops
 
     let remove_layer_collections_without_parents_stmt = transaction
-        .prepare(
+        .prepare_cached(
             "DELETE FROM layer_collections
                  WHERE  id <> $1 -- do not delete root collection
                  AND    id NOT IN (
@@ -1151,7 +1151,7 @@ async fn _remove_collections_without_parent_collection(
 #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
 async fn _remove_layers_without_parent_collection(transaction: &Transaction<'_>) -> Result<()> {
     let remove_layers_without_parents_stmt = transaction
-        .prepare(
+        .prepare_cached(
             "DELETE FROM layers
                  WHERE id NOT IN (
                     SELECT layer FROM collection_layers
@@ -1186,7 +1186,7 @@ pub async fn insert_layer<W: TxProcessingGraphRegistry>(
         .await?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "
             INSERT INTO layers (id, name, description, processing_graph_id, symbology, properties, metadata)
             VALUES ($1, $2, $3, $4, $5, $6, $7);",
@@ -1209,7 +1209,7 @@ pub async fn insert_layer<W: TxProcessingGraphRegistry>(
         .await?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "
             INSERT INTO collection_layers (collection, layer)
             VALUES ($1, $2) ON CONFLICT DO NOTHING;",
@@ -1238,7 +1238,7 @@ pub async fn insert_layer_collection_with_id(
         })?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "
         INSERT INTO layer_collections (id, name, description, properties)
         VALUES ($1, $2, $3, $4);",
@@ -1258,7 +1258,7 @@ pub async fn insert_layer_collection_with_id(
         .await?;
 
     let stmt = trans
-        .prepare(
+        .prepare_cached(
             "
         INSERT INTO collection_children (parent, child)
         VALUES ($1, $2) ON CONFLICT DO NOTHING;",
@@ -1286,7 +1286,7 @@ pub async fn insert_collection_parent(
         })?;
 
     let stmt = conn
-        .prepare(
+        .prepare_cached(
             "
         INSERT INTO collection_children (parent, child)
         VALUES ($1, $2) ON CONFLICT DO NOTHING;",
@@ -1331,7 +1331,7 @@ pub async fn delete_layer_collection(
     // on delete cascade removes all entries from `collection_children` and `collection_layers`
 
     let remove_layer_collection_stmt = transaction
-        .prepare(
+        .prepare_cached(
             "DELETE FROM layer_collections
              WHERE id = $1;",
         )
@@ -1365,7 +1365,7 @@ pub async fn delete_layer_from_collection(
         })?;
 
     let remove_layer_collection_stmt = transaction
-        .prepare(
+        .prepare_cached(
             "DELETE FROM collection_layers
              WHERE collection = $1
              AND layer = $2;",
@@ -1408,7 +1408,7 @@ pub async fn delete_layer_collection_from_parent(
         })?;
 
     let remove_layer_collection_stmt = transaction
-        .prepare(
+        .prepare_cached(
             "DELETE FROM collection_children
              WHERE child = $1
              AND parent = $2;",

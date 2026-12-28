@@ -67,7 +67,7 @@ where
         // TODO: add authorization beyond the fact that you can only access processing graphs if you happen to know the id.
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare("SELECT processing_graph FROM processing_graphs WHERE id = $1")
+            .prepare_cached("SELECT processing_graph FROM processing_graphs WHERE id = $1")
             .await?;
 
         let row = conn.query(&stmt, &[&id]).await?;

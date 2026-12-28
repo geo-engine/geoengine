@@ -851,7 +851,7 @@ async fn insert_groups(
     groups: &[NetCdfGroup],
 ) -> Result<()> {
     let group_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             "INSERT INTO ebv_provider_groups (
                 provider_id,
                 file_name,
@@ -925,7 +925,7 @@ async fn insert_entities(
     entities: &[NetCdfEntity],
 ) -> Result<()> {
     let entity_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             "INSERT INTO
                 ebv_provider_entities (
                     provider_id,
@@ -968,7 +968,7 @@ async fn insert_timestamps(
     time_steps: &[TimeInstance],
 ) -> Result<()> {
     let timestamp_statement = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             r#"INSERT INTO
                 ebv_provider_timestamps (
                     provider_id,
@@ -1008,7 +1008,7 @@ async fn insert_loading_infos(
     loading_infos: &[LoadingInfoMetadata],
 ) -> Result<()> {
     let loading_info_stmt = transaction
-        .prepare_typed(
+        .prepare_typed_cached(
             r#"
             INSERT INTO ebv_provider_loading_infos (
                 provider_id,

@@ -149,7 +149,7 @@ where
         })?;
 
         let stmt = tx
-            .prepare(
+            .prepare_cached(
                 "INSERT INTO permissions (role_id, permission, ml_model_id) VALUES ($1, $2, $3);",
             )
             .await
@@ -174,7 +174,7 @@ where
         let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let stmt = conn
-            .prepare(
+            .prepare_cached(
                 "
             SELECT
                 m.id

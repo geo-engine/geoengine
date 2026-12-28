@@ -213,3 +213,23 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Postgres, get_config_element};
+    use tokio_postgres::NoTls;
+
+    #[tokio::test]
+    async fn it_keeps_a_prepared_statement_for_the_next_checkout() {
+        let config = DatabaseConnectionConfig::from(get_config_element::<Postgres>().unwrap());
+        let pool = create_pool(config.pg_config(), NoTls, 1);
+
+        for _ in 0..2 {
+            let conn = pool.get().await.unwrap();
+            let statement = conn.prepare_cached("SELECT 1").await.unwrap();
+            conn.query_one(&statement, &[]).await.unwrap();
+            assert_eq!(conn.statement_cache.size(), 1);
+        }
+    }
+}

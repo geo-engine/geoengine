@@ -135,7 +135,7 @@ async fn resource_exists_in_tx(
     tx: &deadpool_postgres::Transaction<'_>,
 ) -> Result<bool, PermissionDbError> {
     let stmt = tx
-        .prepare(&format!(
+        .prepare_cached(&format!(
             "SELECT EXISTS(SELECT 1 FROM permissions WHERE {resource_type} = $1);",
             resource_type = resource.resource_type_name()
         ))
@@ -165,7 +165,7 @@ where
         let resource: ResourceId = resource.into();
 
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             INSERT INTO permissions (role_id, permission, {resource_type})
             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;",
@@ -198,7 +198,7 @@ where
 
         // TODO: perform join to get all roles of a user instead of using the roles from the session object?
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             SELECT COUNT(*) FROM permissions WHERE role_id = ANY($1) AND permission = ANY($2) AND {resource_type} = $3;",
                 resource_type = resource.resource_type_name()
@@ -293,7 +293,7 @@ where
             .await?;
 
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             INSERT INTO permissions (role_id, permission, {resource_type})
             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING;",
@@ -333,7 +333,7 @@ where
         );
 
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             DELETE FROM permissions WHERE role_id = $1 AND permission = $2 AND {resource_type} = $3;",
                 resource_type = resource.resource_type_name()
@@ -358,7 +358,7 @@ where
             .await?;
 
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             DELETE FROM permissions WHERE {resource_type} = $3;",
                 resource_type = resource.resource_type_name()
@@ -393,7 +393,7 @@ where
             .await?;
 
         let stmt = tx
-            .prepare(&format!(
+            .prepare_cached(&format!(
                 "
             SELECT
                 r.id, r.name, p.permission
