@@ -1,17 +1,20 @@
+use crate::source::level_reader::{LevelRead, LevelReadError, Workers};
 use gdal::raster::GdalType;
-use geoengine_datatypes::primitives::CacheHint;
-use geoengine_datatypes::raster::{GridBoundingBox2D, GridOrEmpty, MaskedGrid, Pixel};
+use geoengine_datatypes::raster::{
+    GridBoundingBox2D, GridBounds, GridOrEmpty, GridShapeAccess, MaskedGrid, Pixel,
+};
 use num::FromPrimitive;
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use tracing::Instrument;
 
 use crate::source::gdal_worker_process::{
     FileNotFoundHandling, GdalDatasetParameters, GdalPoolDispatcher, GdalProcessPoolError,
-    GridAndProperties,
+    GridAndProperties, ReadStatusListener,
     process_common::{
-        GdalReadAdvise, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload, IpcProcessError,
-        IpcProcessGdalErrorKind, RasterInfo,
+        GdalReadAdvise, GdalReadWindow, GdalRequest, IpcChannelMessage, IpcChannelMessagePayload,
+        IpcProcessError, IpcProcessGdalErrorKind, RasterInfo,
     },
 };
 
@@ -59,9 +62,61 @@ impl From<GdalPoolDispatcher> for GdalPoolReader {
 }
 
 impl GdalPoolReader {
+    /// The file's header, read in a worker so the server never opens the file itself; `None` if
+    /// the file is missing and its dataset counts that as no data.
+    ///
+    /// # Errors
+    /// Fails if the workers fail to read the file.
+    pub async fn raster_info(
+        &self,
+        file: &GdalDatasetParameters,
+    ) -> Result<Option<RasterInfo>, LevelReadError> {
+        let no_data = file.file_not_found_handling == FileNotFoundHandling::NoData;
+        read_result_or_no_data(self.read_header(file.clone()).await, no_data).context(Workers)
+    }
+
+    /// The pixels `window` of the level `factor` times coarser than the full resolution, at
+    /// native size and without resampling. `window` is in the level's pixels, in stored row order.
+    ///
+    /// # Errors
+    /// Fails if the workers fail to read the file.
+    pub async fn read_level<T: Pixel + GdalType + FromPrimitive>(
+        &self,
+        file: &GdalDatasetParameters,
+        factor: NonZeroUsize,
+        window: GridBoundingBox2D,
+    ) -> Result<LevelRead<T>, LevelReadError> {
+        let read_advise = GdalReadAdvise {
+            gdal_read_widow: GdalReadWindow::new(window.min_index(), window.grid_shape()),
+            read_window_bounds: window,
+            bounds_of_target: window,
+            flip_y: false,
+        };
+        match self
+            .read_level_data(file.clone(), factor, read_advise)
+            .await
+            .context(Workers)?
+        {
+            GdalProcessReadResult::Grid(data) => Ok(Some(*data)),
+            GdalProcessReadResult::FileNotFoundAsNoData => Ok(None),
+        }
+    }
+}
+
+impl GdalPoolReader {
     #[inline]
     fn dispatcher(&self) -> &GdalPoolDispatcher {
         &self.0
+    }
+
+    /// Who hears of the rate limited reads of this reader.
+    pub fn read_status_listener(&self) -> &Arc<dyn ReadStatusListener> {
+        self.0.read_status_listener()
+    }
+
+    /// See [`GdalPoolDispatcher::has_workers`].
+    pub fn has_workers(&self) -> bool {
+        self.0.has_workers()
     }
 
     /// Reads a tile via the worker process and applies the required post-processing
@@ -144,45 +199,6 @@ impl GdalPoolReader {
             grid,
             properties,
         })))
-    }
-
-    /// Reads the data type of the `rasterband_channel` band and the CRS of a raster in a worker,
-    /// so the server never opens the file itself. A missing file is an error here, whatever
-    /// `file_not_found_handling` says: there is no header to report.
-    ///
-    /// # Errors
-    /// Returns a `GdalProcessPoolError` if the file or band cannot be opened or the data type is
-    /// not supported.
-    pub async fn read_raster_info(
-        &self,
-        dataset_params: GdalDatasetParameters,
-    ) -> Result<RasterInfo, GdalProcessPoolError> {
-        self.read_header(dataset_params).await
-    }
-
-    /// Like [`Self::read_raster_info`], but `None` if the file is missing and its parameters say
-    /// to treat that as no data.
-    pub async fn read_raster_info_or_no_data(
-        &self,
-        dataset_params: GdalDatasetParameters,
-    ) -> Result<Option<RasterInfo>, GdalProcessPoolError> {
-        let file_not_found_as_no_data =
-            dataset_params.file_not_found_handling == FileNotFoundHandling::NoData;
-        read_result_or_no_data(
-            self.read_header(dataset_params).await,
-            file_not_found_as_no_data,
-        )
-    }
-
-    /// The header of `file` if it is cached and still valid.
-    pub fn cached_header(&self, file: &str) -> Option<RasterInfo> {
-        self.dispatcher().cached_header(file)
-    }
-
-    /// Caches the header of `file` until `cache_hint` expires. Returns whether no valid header
-    /// of `file` was cached before.
-    pub fn cache_header(&self, file: Arc<str>, info: RasterInfo, cache_hint: CacheHint) -> bool {
-        self.dispatcher().cache_header(file, info, cache_hint)
     }
 
     async fn read_header(

@@ -185,25 +185,18 @@ where
             counted_failures += 1;
         }
 
-        let give_up = if is_permanent(&error) {
-            Some(GiveUpReason::Permanent)
-        } else if counts && counted_failures > limits.max_retries {
-            Some(GiveUpReason::RetriesExhausted)
-        } else if limits
-            .max_duration
-            .is_some_and(|max_duration| elapsed().saturating_add(delay) > max_duration)
-        {
-            Some(GiveUpReason::DurationExhausted)
-        } else {
-            None
-        };
-
-        if let Some(reason) = give_up {
-            on_failure(&error, RetryDecision::GiveUp { attempt, reason });
+        let decision = limits.decide(
+            attempt,
+            delay,
+            is_permanent(&error),
+            counts && counted_failures > limits.max_retries,
+            elapsed(),
+        );
+        on_failure(&error, decision);
+        if let RetryDecision::GiveUp { .. } = decision {
             return RetryOutcome::Done(Err(error));
         }
 
-        on_failure(&error, RetryDecision::RetryAfter { attempt, delay });
         if defer(&error, delay) {
             return RetryOutcome::Deferred {
                 error,
@@ -221,7 +214,94 @@ where
     }
 }
 
+/// Calls `f` until it succeeds, it fails with an error for which `is_permanent` is true, or the
+/// `limits` are reached, as [`retry_sync`] decides, but without blocking the thread. Without
+/// jitter: reads that failed on the same request retry together and share their requests again.
+pub async fn retry_async<F, Fut, T, E, P, L>(
+    limits: &SyncRetryLimits,
+    mut f: F,
+    is_permanent: P,
+    mut on_failure: L,
+) -> std::result::Result<T, E>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = std::result::Result<T, E>>,
+    P: Fn(&E) -> bool,
+    L: FnMut(&E, RetryDecision),
+{
+    // tokio's clock, which tests can pause
+    let started = tokio::time::Instant::now();
+    let mut attempt = 1;
+    loop {
+        let error = match f().await {
+            Ok(value) => return Ok(value),
+            Err(error) => error,
+        };
+        let delay = limits.delay_before_retry(attempt);
+        let decision = limits.decide(
+            attempt,
+            delay,
+            is_permanent(&error),
+            attempt > limits.max_retries,
+            started.elapsed(),
+        );
+        on_failure(&error, decision);
+        if let RetryDecision::GiveUp { .. } = decision {
+            return Err(error);
+        }
+        tokio::time::sleep(delay).await;
+        attempt += 1;
+    }
+}
+
+/// The pauses and time limit of retries, whatever their number: [`SyncRetryLimits`] without
+/// `max_retries`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Backoff {
+    pub initial_delay: Duration,
+    pub factor: f64,
+    pub max_delay: Option<Duration>,
+    pub max_duration: Option<Duration>,
+}
+
+impl Backoff {
+    pub fn with_retries(self, max_retries: usize) -> SyncRetryLimits {
+        SyncRetryLimits {
+            max_retries,
+            initial_delay: self.initial_delay,
+            backoff_factor: self.factor,
+            max_delay: self.max_delay,
+            max_duration: self.max_duration,
+        }
+    }
+}
+
 impl SyncRetryLimits {
+    /// What happens after the failed `attempt` whose retry would pause for `delay`, `elapsed`
+    /// after the first attempt.
+    fn decide(
+        &self,
+        attempt: usize,
+        delay: Duration,
+        permanent: bool,
+        retries_exhausted: bool,
+        elapsed: Duration,
+    ) -> RetryDecision {
+        let reason = if permanent {
+            GiveUpReason::Permanent
+        } else if retries_exhausted {
+            GiveUpReason::RetriesExhausted
+        } else if self
+            .max_duration
+            .is_some_and(|max_duration| elapsed.saturating_add(delay) > max_duration)
+        {
+            GiveUpReason::DurationExhausted
+        } else {
+            return RetryDecision::RetryAfter { attempt, delay };
+        };
+        RetryDecision::GiveUp { attempt, reason }
+    }
+
     /// The pause after the failed `attempt`, counted from 1.
     pub fn delay_before_retry(&self, attempt: usize) -> Duration {
         let exponent = i32::try_from(attempt.saturating_sub(1)).unwrap_or(i32::MAX);
@@ -570,6 +650,89 @@ mod tests {
         );
 
         assert_eq!(outcome, RetryOutcome::Done(Err(TestError::Transient)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_stops_retrying_at_the_time_cap() {
+        let limits = SyncRetryLimits {
+            max_retries: 99,
+            initial_delay: Duration::from_secs(1),
+            backoff_factor: 2.,
+            max_delay: Some(Duration::from_secs(8)),
+            max_duration: Some(Duration::from_secs(20)),
+        };
+        let started = tokio::time::Instant::now();
+        let mut calls = 0;
+        let mut decisions = Vec::new();
+
+        let result: Result<(), _> = retry_async(
+            &limits,
+            || {
+                calls += 1;
+                err(TestError::Transient)
+            },
+            |e| *e == TestError::Permanent,
+            |_, decision| decisions.push(decision),
+        )
+        .await;
+
+        assert_eq!(result, Err(TestError::Transient));
+        // pauses of 1, 2, 4 and 8 s end at 15 s, the next one of 8 s would end at 23 s
+        assert_eq!(calls, 5);
+        assert_eq!(started.elapsed(), Duration::from_secs(15));
+        assert_eq!(
+            decisions.last(),
+            Some(&RetryDecision::GiveUp {
+                attempt: 5,
+                reason: GiveUpReason::DurationExhausted
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_retries_asynchronously_until_success_or_a_permanent_error() {
+        let mut calls = 0;
+        let result = retry_async(
+            &sync_limits(5),
+            || {
+                calls += 1;
+                futures::future::ready(if calls < 3 {
+                    Err(TestError::Transient)
+                } else {
+                    Ok(calls)
+                })
+            },
+            |e| *e == TestError::Permanent,
+            |_, _| {},
+        )
+        .await;
+        assert_eq!(result, Ok(3));
+
+        let mut calls = 0;
+        let result: Result<(), _> = retry_async(
+            &sync_limits(5),
+            || {
+                calls += 1;
+                err(TestError::Permanent)
+            },
+            |e| *e == TestError::Permanent,
+            |_, _| {},
+        )
+        .await;
+        assert_eq!((result, calls), (Err(TestError::Permanent), 1));
+
+        let mut calls = 0;
+        let result: Result<(), _> = retry_async(
+            &sync_limits(2),
+            || {
+                calls += 1;
+                err(TestError::Transient)
+            },
+            |e| *e == TestError::Permanent,
+            |_, _| {},
+        )
+        .await;
+        assert_eq!((result, calls), (Err(TestError::Transient), 3));
     }
 
     #[test]

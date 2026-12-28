@@ -413,7 +413,7 @@ async fn render_tile(
     let query = RasterQueryRectangle::new(grid_bounds, time, colorizer.band_selection());
 
     let mut query_ctx = env.new_query_ctx();
-    query_ctx.new_raster_cache = cache;
+    query_ctx.raster_io.raster_cache = cache;
 
     let (png, _) = call_on_generic_raster_processor!(
         wrapped.initialized_operator.query_processor().unwrap(),

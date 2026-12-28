@@ -1,0 +1,449 @@
+//! The reader on test files of GDAL's own tests, which lie in `test_data/gdal_autotest/files` of
+//! this crate (see the README there for where they come from and which were left out).
+//!
+//! The rule for every file: either the reader gives what GDAL gives (levels, the block sizes of
+//! TIFFs, bands, the pixels and masks of every level, and the georeference and nodata where it
+//! reports them), or it refuses the file with an error that leaves it to GDAL. Never other
+//! pixels, never a panic, never a hang. Levels of up to [`WHOLE_LEVEL_PIXELS`] pixels are compared
+//! whole, larger ones at their first, middle and last block. Both read the files twice, without
+//! sidecar files: over HTTP from the same range server, as the workers read remote files, and
+//! from the disk.
+//!
+//! `test_data/gdal_autotest/expected.tsv` says for every file what becomes of it: `same` (read as
+//! GDAL reads it), `unreferenced` (the same without the georeference or the parts of it that are
+//! not read), `refused` with the reason, or `no-gdal` (GDAL does not read it either). The
+//! test fails if a file fares otherwise, also if it fares better: then the list is out of date.
+//! After a change that is meant to move files, write the list anew and review its diff:
+//! `GDAL_CORPUS_BLESS=1 cargo test -p geoengine-raster-reader --lib gdal_corpus`
+//!
+//! Which files GDAL itself reads depends on its version and build, so a file that is `no-gdal`
+//! in the list or in the run is not compared.
+
+use crate::bytes::{ByteSourceConfig, Fetch};
+use crate::bytes::{Location, StoreOptions};
+use crate::raster::{Block, HeaderLimits, Level};
+use crate::test_data::{difference, gdal_levels, gdal_window, location, pool};
+use crate::test_server::RangeServer;
+use crate::{BlockGrid, BlockRead, Error, Jp2, RasterFile, RasterStore, RasterStoreConfig, Tiff};
+use futures::StreamExt;
+use gdal::{Dataset, DatasetOptions};
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What became of a file.
+#[derive(Debug)]
+#[expect(dead_code, reason = "a failure shows what differs and GDAL's error")]
+enum Outcome {
+    /// read, and equal to GDAL
+    Same,
+    /// read, and equal to GDAL but for a georeference that is not read
+    Unreferenced,
+    /// refused with an error that leaves it to GDAL
+    Refused(String),
+    /// read, but not as GDAL reads it, or failed with an error that does not leave it to GDAL
+    Differs(String),
+    Panicked(String),
+    Hung,
+    /// GDAL does not open or read it either, with GDAL's error
+    NotForGdal(String),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Format {
+    Tiff,
+    Jp2,
+}
+
+impl Format {
+    /// By the first bytes, as GDAL's tests name some TIFFs `.jp2` (the fake Sentinel-2 folders).
+    fn of(path: &Path) -> Option<Self> {
+        let mut start = [0; 12];
+        std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut start).ok()?;
+        match start {
+            [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Some(Format::Tiff),
+            [0, 0, 0, 12, b'j', b'P', b' ', b' ', ..] | [0xff, 0x4f, 0xff, 0x51, ..] => {
+                Some(Format::Jp2)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The TIFF and JPEG 2000 files of `dir` and its subdirectories, whatever their names.
+fn files(dir: &Path) -> Vec<(PathBuf, Format)> {
+    let mut found = Vec::new();
+    let mut dirs = vec![dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if let Some(format) = Format::of(&path) {
+                found.push((path, format));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Chunks of 16 KiB, so that headers and blocks take several chunks; reads up to 16 MiB, so
+/// that the test stays quick: files with larger blocks count as refused.
+fn store() -> RasterStore {
+    RasterStore::new(RasterStoreConfig {
+        bytes: ByteSourceConfig {
+            chunk_size: std::num::NonZeroU64::new(16 * 1024).unwrap(),
+            ..ByteSourceConfig::default()
+        },
+        tiff: Fetch {
+            open_bytes: std::num::NonZeroU64::new(16 * 1024).unwrap(),
+            miss_bytes: 64 * 1024,
+        },
+        jp2: Fetch {
+            open_bytes: std::num::NonZeroU64::new(16 * 1024).unwrap(),
+            miss_bytes: 64 * 1024,
+        },
+        limits: HeaderLimits {
+            max_decoded_bytes_per_read: 16 * 1024 * 1024,
+            ..HeaderLimits::default()
+        },
+        ..RasterStoreConfig::default()
+    })
+}
+
+/// The file at `path` as GDAL opens it, with the driver and options of block reads, and alone:
+/// without the files next to it, as the workers read remote files.
+pub(crate) fn gdal_open(path: &str, format: Format) -> Result<Dataset, gdal::errors::GdalError> {
+    let (drivers, open_options): (&[&str], Option<&[&str]>) = match format {
+        Format::Tiff => (&["GTiff"], None),
+        Format::Jp2 => (&["JP2OpenJPEG"], Some(&["USE_TILE_AS_BLOCK=YES"])),
+    };
+    Dataset::open_ex(
+        path,
+        DatasetOptions {
+            allowed_drivers: Some(drivers),
+            open_options,
+            // an empty list: GDAL then looks for no others
+            sibling_files: Some(&[]),
+            ..DatasetOptions::default()
+        },
+    )
+}
+
+/// Whether the native reader leaves a file that fails with `error` to GDAL.
+fn leaves_to_gdal(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Unsupported { .. }
+            | Error::LimitExceeded { .. }
+            | Error::Invalid { .. }
+            | Error::Tiff { .. }
+    )
+}
+
+/// Reads the file at `location` as `F` and compares it with GDAL's reading of `gdal_path`.
+#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
+async fn compare<F: RasterFile>(
+    store: &RasterStore,
+    gdal_path: &str,
+    location: &Location,
+    format: Format,
+) -> Outcome {
+    let gdal = match gdal_open(gdal_path, format) {
+        Ok(gdal) => gdal,
+        Err(error) => return Outcome::NotForGdal(format!("open: {error}")),
+    };
+    let ours = match F::open(store, location).await {
+        Ok(file) => file,
+        Err(error) if leaves_to_gdal(&error) => return Outcome::Refused(error.to_string()),
+        Err(error) => return Outcome::Differs(format!("open failed: {error}")),
+    };
+    let header = ours.header();
+    let Some(levels) = gdal_levels(&gdal) else {
+        return Outcome::NotForGdal("no levels".to_string());
+    };
+    // a JPEG 2000 file's blocks are its tiles, not GDAL's blocks
+    let blocks = |(width, height, block_width, block_height)| match format {
+        Format::Tiff => (width, height, block_width, block_height),
+        Format::Jp2 => (width, height, 0, 0),
+    };
+    let levels: Vec<_> = levels.into_iter().map(blocks).collect();
+    let our_levels: Vec<_> = header
+        .levels
+        .iter()
+        .map(|l| blocks((l.width, l.height, l.block.width.get(), l.block.height.get())))
+        .collect();
+    if our_levels != levels {
+        return Outcome::Differs(format!("levels {our_levels:?}, GDAL {levels:?}"));
+    }
+    if usize::from(header.bands.get()) != gdal.raster_count() {
+        return Outcome::Differs(format!(
+            "{} bands, GDAL {}",
+            header.bands,
+            gdal.raster_count()
+        ));
+    }
+    // GDAL's georeference, also where it has none
+    let gdal_epsg = gdal
+        .spatial_ref()
+        .ok()
+        .and_then(|srs| srs.auth_code().ok())
+        .and_then(|code| u32::try_from(code).ok());
+    let gdal_transform = gdal.geo_transform().ok();
+    let same = header.geo_transform == gdal_transform && header.epsg == gdal_epsg;
+    // what the reader does not read is left out of the header, never other numbers
+    let left_out = header
+        .geo_transform
+        .is_none_or(|t| Some(t) == gdal_transform)
+        && header.epsg.is_none_or(|e| Some(e) == gdal_epsg);
+    if !left_out {
+        return Outcome::Differs(format!(
+            "georeference {:?} {:?}, GDAL {gdal_transform:?} {gdal_epsg:?}",
+            header.geo_transform, header.epsg,
+        ));
+    }
+    match compare_bands(store, &*ours, gdal, format).await {
+        Outcome::Same if !same => Outcome::Unreferenced,
+        outcome => outcome,
+    }
+}
+
+/// Every band and level of `ours` against GDAL, with the nodata of TIFF files.
+#[allow(clippy::float_cmp, reason = "the stored values, exactly")]
+async fn compare_bands<F: RasterFile>(
+    store: &RasterStore,
+    ours: &F,
+    gdal: Dataset,
+    format: Format,
+) -> Outcome {
+    let header = ours.header();
+    for band in 0..header.bands.get() {
+        if format == Format::Tiff {
+            let nodata = gdal
+                .rasterband(usize::from(band) + 1)
+                .ok()
+                .and_then(|b| b.no_data_value());
+            if header.nodata.map(f64::to_bits) != nodata.map(f64::to_bits) {
+                return Outcome::Differs(format!(
+                    "band {band}: nodata {:?}, GDAL {nodata:?}",
+                    header.nodata
+                ));
+            }
+        }
+        for (index, level) in header.levels.iter().enumerate() {
+            let BlockGrid { columns, rows } = level.blocks();
+            let block = |column: u64, row: u64| (column..column + 1, row..row + 1);
+            let last = block(columns - 1, rows - 1);
+            let windows = if level.width * level.height <= WHOLE_LEVEL_PIXELS {
+                // the last block also alone: it is cut at the level's edge, and readers take
+                // another path for a part of a level than for all of it
+                vec![(0..columns, 0..rows), last]
+            } else {
+                vec![block(0, 0), block(columns / 2, rows / 2), last]
+            };
+            for (n, (columns, rows)) in windows.into_iter().enumerate() {
+                let place = format!("band {band} level {index} blocks {columns:?} x {rows:?}");
+                let read = ours
+                    .read_blocks(store, pool(), band, index, columns.clone(), rows.clone())
+                    .await;
+                let compared = match read {
+                    Ok(BlockRead { block: read, .. }) => {
+                        compare_window(&read, &gdal, level, band, index, &columns, &rows)
+                    }
+                    Err(error) if leaves_to_gdal(&error) => {
+                        Err(Outcome::Refused(error.to_string()))
+                    }
+                    Err(error) => Err(Outcome::Differs(error.to_string())),
+                };
+                match compared {
+                    Ok(()) => {}
+                    // what is read at one place of a level must be read at the others
+                    Err(Outcome::Refused(reason)) if n > 0 => {
+                        return Outcome::Differs(format!("{place}: {reason}"));
+                    }
+                    Err(Outcome::Refused(reason)) => {
+                        return Outcome::Refused(format!("band {band} level {index}: {reason}"));
+                    }
+                    Err(Outcome::Differs(what)) => {
+                        return Outcome::Differs(format!("{place}: {what}"));
+                    }
+                    Err(outcome) => return outcome,
+                }
+            }
+        }
+    }
+    Outcome::Same
+}
+
+/// What was `read` of the blocks `columns` x `rows` of a level against the same pixels of GDAL.
+fn compare_window(
+    read: &Block,
+    gdal: &Dataset,
+    level: &Level,
+    band: u16,
+    index: usize,
+    columns: &Range<u64>,
+    rows: &Range<u64>,
+) -> Result<(), Outcome> {
+    let (left, top) = (
+        columns.start * level.block.width.get(),
+        rows.start * level.block.height.get(),
+    );
+    let size = (
+        ((columns.end * level.block.width.get()).min(level.width) - left) as usize,
+        ((rows.end * level.block.height.get()).min(level.height) - top) as usize,
+    );
+    let Some(gdal) = gdal_window(gdal, band, index, (left, top), size) else {
+        return Err(Outcome::NotForGdal(format!(
+            "band {band} level {index} unreadable"
+        )));
+    };
+    if let Some(difference) = difference(read, &gdal) {
+        return Err(Outcome::Differs(difference));
+    }
+    Ok(())
+}
+
+/// Levels of more pixels are not compared whole but by their first, middle and last block, so
+/// that the test stays quick.
+const WHOLE_LEVEL_PIXELS: u64 = 4 * 1024 * 1024;
+
+impl Outcome {
+    /// The outcome as the list of expectations states it, and the reason of a refusal; `None` for
+    /// what must never happen.
+    fn expectation(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Outcome::Same => Some(("same", "")),
+            Outcome::Unreferenced => Some(("unreferenced", "")),
+            Outcome::Refused(reason) => Some(("refused", reason)),
+            Outcome::NotForGdal(_) => Some((NO_GDAL, "")),
+            Outcome::Differs(_) | Outcome::Panicked(_) | Outcome::Hung => None,
+        }
+    }
+}
+
+const NO_GDAL: &str = "no-gdal";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
+#[allow(clippy::print_stdout, reason = "the test reports what it found")]
+async fn it_reads_the_files_of_gdals_tests_as_gdal_does_or_refuses_them() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("test_data/gdal_autotest");
+    let (files_dir, list) = (dir.join("files"), dir.join("expected.tsv"));
+    let server = Arc::new(RangeServer::start(files_dir.clone(), Duration::ZERO));
+    let bless = std::env::var_os("GDAL_CORPUS_BLESS").is_some();
+    // path -> (outcome, reason)
+    let expected: BTreeMap<String, (String, String)> = std::fs::read_to_string(&list)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t').map(str::to_string);
+            let mut field = || fields.next().unwrap_or_default();
+            (field(), (field(), field()))
+        })
+        .collect();
+
+    let mut problems = Vec::new();
+    for remote in [true, false] {
+        let how = if remote { "over HTTP" } else { "from the disk" };
+        let outcomes = run(&files_dir, &server, remote).await;
+        let count = |kind: &str| {
+            let is_kind = |o: &Outcome| o.expectation().is_some_and(|(k, _)| k == kind);
+            outcomes.iter().filter(|(_, o)| is_kind(o)).count()
+        };
+        let (same, refused, no_gdal) = (count("same"), count("refused"), count(NO_GDAL));
+        let unreferenced = count("unreferenced");
+        println!(
+            "{how}: {same} same as GDAL, {unreferenced} without georeference, {refused} refused, \
+             {no_gdal} not read by GDAL"
+        );
+
+        for (name, outcome) in &outcomes {
+            let Some((kind, reason)) = outcome.expectation() else {
+                problems.push(format!("{how}, {name}: {outcome:?}"));
+                continue;
+            };
+            let listed = expected.get(name).map(|(k, r)| (k.as_str(), stable(r)));
+            let compared = listed.is_none_or(|(k, _)| k != NO_GDAL) && kind != NO_GDAL;
+            let same = listed == Some((kind, stable(reason)));
+            if !bless && (listed.is_none() || (compared && !same)) {
+                problems.push(format!(
+                    "{how}, {name}: {kind} {reason}, but the list says {listed:?}"
+                ));
+            }
+        }
+        if !bless {
+            let read = |name: &&String| outcomes.iter().any(|(read, _)| read == *name);
+            let gone = expected.keys().filter(|name| !read(name));
+            problems.extend(gone.map(|name| format!("{how}, {name}: listed, but not a file")));
+        }
+        if bless && remote && problems.is_empty() {
+            let lines: Vec<String> = outcomes
+                .iter()
+                .filter_map(|(name, outcome)| Some((name, outcome.expectation()?)))
+                .map(|(name, (kind, reason))| format!("{name}\t{kind}\t{reason}\n"))
+                .collect();
+            std::fs::write(&list, lines.concat()).unwrap();
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "files that fare otherwise than {} says, are read otherwise than GDAL reads them, \
+         panicked or hung:\n{}",
+        list.display(),
+        problems.join("\n")
+    );
+}
+
+/// The part of a refusal's reason that is the same in every run. A file of several broken blocks
+/// is refused for the one that fails first, and they are decoded at the same time: the lengths in
+/// that message vary.
+fn stable(reason: &str) -> &str {
+    reason.split("Got data length").next().unwrap_or("")
+}
+
+/// What becomes of every file below `files_dir`, read over HTTP from `server` or from the disk,
+/// by the file's path below it. Reasons name no place, so that they are the same for both.
+async fn run(files_dir: &Path, server: &Arc<RangeServer>, remote: bool) -> Vec<(String, Outcome)> {
+    let store = Arc::new(store());
+    let compared = files(files_dir).into_iter().map(|(path, format)| {
+        let name = path.strip_prefix(files_dir).unwrap().to_str().unwrap();
+        let name = name.to_string();
+        let place = place(server, &path, &name, remote);
+        let store = store.clone();
+        async move { (name, outcome(&store, place, format).await) }
+    });
+    futures::stream::iter(compared).buffered(16).collect().await
+}
+
+/// GDAL's path and the reader's location of the file `name` at `path`, over HTTP from `server`
+/// or from the disk.
+fn place(server: &RangeServer, path: &Path, name: &str, remote: bool) -> (String, Location) {
+    if remote {
+        (server.vsicurl_path(name), location(server, name))
+    } else {
+        let path = path.to_str().unwrap().to_string();
+        let place = Location::parse(&path, StoreOptions::default()).unwrap();
+        (path, place)
+    }
+}
+
+/// What becomes of the file at `place`, with a refusal's reason naming no place.
+async fn outcome(store: &Arc<RasterStore>, place: (String, Location), format: Format) -> Outcome {
+    let (gdal_path, place) = place;
+    let (store, shown) = (store.clone(), place.to_string());
+    let task = tokio::spawn(async move {
+        match format {
+            Format::Tiff => compare::<Tiff>(&store, &gdal_path, &place, format).await,
+            Format::Jp2 => compare::<Jp2>(&store, &gdal_path, &place, format).await,
+        }
+    });
+    match tokio::time::timeout(Duration::from_secs(120), task).await {
+        Ok(Ok(Outcome::Refused(reason))) => Outcome::Refused(reason.replace(&shown, "the file")),
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(error)) => Outcome::Panicked(error.to_string()),
+        Err(_) => Outcome::Hung,
+    }
+}

@@ -94,8 +94,13 @@ pub trait QueryContext: Send + Sync + GdalProcessPoolAccess {
 
     fn cache(&self) -> Option<Arc<SharedCache>>;
 
+    /// What the server shares between all reads of raster files: the header cache, the native
+    /// reader and the raster cache. Required, so that a new query context states what its
+    /// queries share.
+    fn raster_io(&self) -> &crate::source::RasterIo;
+
     fn new_raster_cache(&self) -> Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>> {
-        None
+        self.raster_io().raster_cache.clone()
     }
 
     /// The runtime that runs query tasks, see [`crate::util::spawn_query`].
@@ -225,7 +230,9 @@ pub struct MockQueryContext {
     pub cache: Option<Arc<SharedCache>>,
     pub quota_tracking: Option<QuotaTracking>,
     pub quota_checker: Option<QuotaChecker>,
-    pub new_raster_cache: Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>>,
+    /// see [`QueryContext::raster_io`]; the constructors set a raster cache, a header cache of
+    /// its own and no native reader
+    pub raster_io: crate::source::RasterIo,
     /// see [`QueryContext::gdal_read_ahead`]; the server reads it from `[query_context]`
     pub gdal_read_ahead: GdalReadAhead,
 
@@ -257,9 +264,12 @@ impl MockQueryContext {
             cache: None,
             quota_checker: None,
             quota_tracking: None,
-            new_raster_cache: Some(Arc::new(
-                crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
-            )),
+            raster_io: crate::source::RasterIo {
+                raster_cache: Some(Arc::new(
+                    crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
+                )),
+                ..Default::default()
+            },
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -288,9 +298,12 @@ impl MockQueryContext {
             cache,
             quota_checker,
             quota_tracking,
-            new_raster_cache: Some(Arc::new(
-                crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
-            )),
+            raster_io: crate::source::RasterIo {
+                raster_cache: Some(Arc::new(
+                    crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
+                )),
+                ..Default::default()
+            },
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -318,9 +331,12 @@ impl MockQueryContext {
             cache: None,
             quota_checker: None,
             quota_tracking: None,
-            new_raster_cache: Some(Arc::new(
-                crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
-            )),
+            raster_io: crate::source::RasterIo {
+                raster_cache: Some(Arc::new(
+                    crate::cache::new_raster_cache::NewRasterCacheEnum::new_fifo(1_073_741_824),
+                )),
+                ..Default::default()
+            },
             gdal_read_ahead: GdalReadAhead::default(),
             abort_registration,
             abort_trigger: Some(abort_trigger),
@@ -384,8 +400,8 @@ impl QueryContext for MockQueryContext {
         self.cache.clone()
     }
 
-    fn new_raster_cache(&self) -> Option<Arc<crate::cache::new_raster_cache::NewRasterCacheEnum>> {
-        self.new_raster_cache.clone()
+    fn raster_io(&self) -> &crate::source::RasterIo {
+        &self.raster_io
     }
 }
 

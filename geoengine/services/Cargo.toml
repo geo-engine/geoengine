@@ -60,7 +60,7 @@ geoengine-datatypes = { path = "../datatypes" }
 geoengine-error = { path = "../error" }
 geoengine-expression = { path = "../expression" }
 geoengine-macros = { path = "../macros" }
-geoengine-operators = { path = "../operators" }
+geoengine-operators = { path = "../operators", default-features = false }
 geojson = { workspace = true }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true }

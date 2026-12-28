@@ -23,7 +23,8 @@ Inside this directory, drop the module prefix (`just test` instead of `just back
     Allow a new license or git source only if it is compatible, and ignore an advisory only with a `reason`.
 - Before committing: `just ci backend` runs the same install → lint → build → test sequence as CI.
 - Tests: `just backend test [filter]`.
-  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros` (lib tests only), `test-error` (`error` with the compile-fail tests of the derive, plus the lib tests of `macros`).
+  Per crate: `just backend test-services <filter>`, `test-operators`, `test-datatypes`, `test-macros`, `test-raster-reader` (lib tests only), `test-error` (`error` with the compile-fail tests of the derive, plus the lib tests of `macros`).
+  The raster reader's test in `src/gdal_corpus.rs` (filter `gdal_corpus`) compares it with GDAL on test files of GDAL's own tests (`raster-reader/test_data/gdal_autotest/`, with a list of what is expected of each file).
   Integration tests live in `server` and `operators`: `cargo test -p geoengine-server --test integration`.
   - Doctests: `just backend test-doc`.
   - Single test, e.g.: `cargo test -p geoengine-operators --lib -- processing::expression::tests::it_works --nocapture`
@@ -60,7 +61,7 @@ If port 3030 is taken, also set `GEOENGINE__WEB__BIND_ADDRESS=127.0.0.1:3031` (t
 
 Core layering: `server` depends on `services`, which depends on `operators`, which depends on `datatypes`; lower crates never depend on higher ones.
 `server` only holds the `geoengine-server` and `geoengine-cli` binaries, their integration tests and the build-info `build.rs`, so a new commit does not recompile `services`.
-Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services` and `error`), `crs-constants` (used by `datatypes`) and `error` (used by `datatypes`, `expression`, `operators`, `services` and `server`).
+Supporting crates: `expression` (used by `operators` and `services`), `macros` (used by `services` and `error`), `crs-constants` (used by `datatypes` and `raster-reader`), `raster-reader` (used by `operators`) and `error` (used by `datatypes`, `expression`, `operators`, `services` and `server`).
 
 - **`datatypes`**: primitives (time intervals, bounding boxes, spatial references), feature collections (Arrow-backed), raster tiles/grids, plots.
 - **`operators`**: the processing engine.
@@ -96,6 +97,15 @@ Supporting crates: `expression` (used by `operators` and `services`), `macros` (
   The server pushes models to it and sends tiles over a subset of the KServe v2 REST protocol (`[inference_worker]` settings).
   It depends on no other Geo Engine crate; `operators` and `services` use it only in tests (`test_worker`, feature `test-util`).
 - **`crs-constants`**: zero-dependency static CRS metadata (area of use, unit, axis order) for EPSG and ESRI codes, generated from PROJ's database by `scripts/generate_registry.py`.
+- **`raster-reader`** (`geoengine-raster-reader`): reads whole blocks of remote tiled TIFF (COG or not) and JPEG 2000 files without GDAL, in the server process.
+  Of the other Geo Engine crates it depends only on `crs-constants`, and not on GDAL (only its tests compare against GDAL).
+  A byte source on `object_store` downloads ranges once for concurrent reads, caches them in chunks and limits the connections per host; `async-tiff` reads TIFF files; JPEG 2000 tiles are cut out by the crate's own index and decoded by `j2k-native` (Rust); files it refuses (regions of interest, quantized 5/3, and the 9/7 wavelet unless `[raster.native_reader.jp2] wavelet_9_7`) go to GDAL.
+  Its modules follow the layers: `bytes/` (locations, stores, byte source), `tiff/` and `jpeg2000/` (one format each, index and decode), `raster/` (the header and pixels a read returns), `store.rs` (the entry point).
+  `operators` adapts it in `source/native_read/` (the reader; `routing.rs`: which files it reads; `conversion.rs`: grids and properties as the workers build them) as one of the two readers of block reads (their shared types: `source/level_reader.rs`); the other is the GDAL workers, and `gdal_read/level_readers.rs` picks one per file.
+  What both readers share is not owned by either: the header cache (in `RasterIo`, which the application context creates once, with the native reader and the raster cache, and hands out as `QueryContext::raster_io` and `GeoEngineDb::raster_io`; one `clear` for all three) and the read status listener (`source/read_status.rs`) are handed to `LevelReaders` when it is built from the query context, and block reads report `LevelReadError`, in which an error of the workers stays what it was (`Workers`).
+  It is off unless `[raster.native_reader] formats` lists a format.
+  Its rule: a file is read as GDAL reads it, or left to GDAL, never read differently.
+  So a change to what it reads needs a test that compares with the GDAL workers (`assert_reads_as_gdal` in `source/native_read/tests.rs`, or the crate's `assert_equal_to_gdal`), and a GDAL option it should follow is added to `followed` in `routing.rs`.
 - **`error`** (`geoengine-error`): the lowest crate, depending only on `macros` among the Geo Engine crates.
   It holds the classification of errors (`ClassifiedError`, `ErrorKind`, …), `ErrorReport` and `ErrorSource`, and re-exports the derive of `ClassifiedError` from `macros`.
 

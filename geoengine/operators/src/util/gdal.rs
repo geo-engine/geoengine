@@ -1,5 +1,5 @@
 use crate::source::gdal_worker_process::process_common::{
-    RasterLevelLayout, largest_overview_level,
+    RasterLevelLayout, largest_power_of_two_overview_level,
 };
 use crate::{
     engine::{
@@ -555,9 +555,9 @@ pub fn band_levels(band: &RasterBand) -> std::result::Result<Vec<RasterLevelLayo
     Ok(levels)
 }
 
-/// See [`largest_overview_level`].
+/// See [`largest_power_of_two_overview_level`].
 pub fn max_overview_level(band: &RasterBand) -> Result<std::num::NonZeroU32> {
-    Ok(largest_overview_level(&band_levels(band)?))
+    Ok(largest_power_of_two_overview_level(&band_levels(band)?))
 }
 
 pub fn measurement_from_rasterband(dataset: &Dataset, band: usize) -> Result<Measurement> {
