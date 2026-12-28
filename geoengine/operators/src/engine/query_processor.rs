@@ -1,14 +1,12 @@
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
 use super::footprint::Footprint;
+use super::owned_query_result_stream::OwnedQueryResultStream;
 use super::query::QueryContext;
 use super::{RasterResultDescriptor, ResultDescriptor, VectorResultDescriptor};
 use crate::processing::RasterTypeConversionQueryProcessor;
 use crate::util::Result;
 use async_trait::async_trait;
+use futures::StreamExt;
 use futures::stream::BoxStream;
-use futures::{Stream, StreamExt};
 use geoengine_datatypes::collections::{
     DataCollection, MultiLineStringCollection, MultiPolygonCollection,
 };
@@ -20,7 +18,6 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{DynamicRasterDataType, GridBoundingBox2D, Pixel};
 use geoengine_datatypes::{collections::MultiPointCollection, raster::RasterTile2D};
-use ouroboros::self_referencing;
 use tracing::debug;
 
 /// An instantiation of an operator that produces a stream of results for a query
@@ -72,12 +69,7 @@ pub trait QueryProcessorExt: QueryProcessor {
     where
         Self: Sized + 'static,
     {
-        Ok(
-            OwnedQueryResultStream::try_new_async_send(self, ctx, |processor, ctx| {
-                processor.query(query, ctx.as_ref())
-            })
-            .await?,
-        )
+        OwnedQueryResultStream::query(self, query, ctx).await
     }
 
     /// [`Self::query_into_owned_stream`], boxed. The returned future is boxed too, so awaiting it
@@ -940,41 +932,4 @@ macro_rules! map_typed_query_processor {
             )+
         }
     };
-}
-
-/// In the case that it is required to store a query stream in a struct with a static lifetime,
-///  one can use this struct.
-/// This struct owns the query processor and the query context and thus ensures that the query
-/// has the lifetime dependencies it needs.
-#[self_referencing]
-pub struct OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    processor: Q,
-    ctx: Box<dyn QueryContext>,
-    #[borrows(processor, ctx)]
-    #[covariant]
-    stream: BoxStream<'this, Result<Q::Output>>,
-}
-
-impl<Q> OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    /// Stop/drop the current stream and return the query processor.
-    pub fn into_query_processor(self) -> Q {
-        self.into_heads().processor
-    }
-}
-
-impl<Q> Stream for OwnedQueryResultStream<Q>
-where
-    Q: QueryProcessor + 'static,
-{
-    type Item = Result<Q::Output>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.with_stream_mut(|stream| Pin::new(stream).poll_next(cx))
-    }
 }
