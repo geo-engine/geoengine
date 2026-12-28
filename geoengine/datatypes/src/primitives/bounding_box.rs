@@ -405,7 +405,7 @@ impl BoundingBox2D {
     /// This method generates four new `BoundingBox2D`s by splitting the current one in four quadrants.
     pub fn split_into_quarters(&self) -> (Self, Self, Self, Self) {
         let half_width = self.size_x() / 2.;
-        let half_height = self.size_x() / 2.;
+        let half_height = self.size_y() / 2.;
 
         let upper_left = Self::new_unchecked(
             Coordinate2D::new(
@@ -1199,6 +1199,30 @@ mod tests {
         assert_eq!(
             lower_right,
             BoundingBox2D::new((0., -50.).into(), (50., 0.).into()).unwrap()
+        );
+    }
+
+    #[test]
+    fn it_splits_a_non_square_box_into_quarters() {
+        let bbox = BoundingBox2D::new((-180., -90.).into(), (180., 90.).into()).unwrap();
+
+        let (lower_left, lower_right, upper_left, upper_right) = bbox.split_into_quarters();
+
+        assert_eq!(
+            lower_left,
+            BoundingBox2D::new((-180., -90.).into(), (0., 0.).into()).unwrap()
+        );
+        assert_eq!(
+            lower_right,
+            BoundingBox2D::new((0., -90.).into(), (180., 0.).into()).unwrap()
+        );
+        assert_eq!(
+            upper_left,
+            BoundingBox2D::new((-180., 0.).into(), (0., 90.).into()).unwrap()
+        );
+        assert_eq!(
+            upper_right,
+            BoundingBox2D::new((0., 0.).into(), (180., 90.).into()).unwrap()
         );
     }
 
