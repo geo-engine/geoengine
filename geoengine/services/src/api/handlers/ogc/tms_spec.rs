@@ -715,7 +715,10 @@ impl WebMercatorQuadTMS {
     /// From <https://raw.githubusercontent.com/opengeospatial/2D-Tile-Matrix-Set/master/registry/json/WebMercatorQuad.json>
     ///
     /// `id`, `scaleDenominator`, `cellSize`, `matrixWidth`, `matrixHeight`
-    #[allow(clippy::unreadable_literal)]
+    #[expect(
+        clippy::unreadable_literal,
+        reason = "the values are written as in the specification"
+    )]
     const DATA: &[(u8, f64, f64, u64, u64)] = &[
         (0, 559082264.028717, 156543.033928041, 1, 1),
         (1, 279541132.014358, 78271.5169640204, 2, 2),
@@ -746,7 +749,10 @@ impl WebMercatorQuadTMS {
     /// From <https://raw.githubusercontent.com/opengeospatial/2D-Tile-Matrix-Set/master/registry/json/WebMercatorQuad.json>
     ///
     /// The origin of the Web Mercator Quad tile matrix set is at the top-left corner of the world in EPSG:3857 coordinates.
-    #[allow(clippy::unreadable_literal)]
+    #[expect(
+        clippy::unreadable_literal,
+        reason = "the values are written as in the specification"
+    )]
     const ORIGIN: [f64; 2] = [-20037508.3427892, 20037508.3427892];
     /// From <https://raw.githubusercontent.com/opengeospatial/2D-Tile-Matrix-Set/master/registry/json/WebMercatorQuad.json>
     ///

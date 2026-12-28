@@ -6,6 +6,11 @@
 //! operator and its source queries, not remote reads.
 //!
 //! `cargo bench -p geoengine-operators --bench raster_cache`
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
 
 mod common;

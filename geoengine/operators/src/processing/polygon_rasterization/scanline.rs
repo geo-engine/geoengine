@@ -72,7 +72,11 @@ fn index_range_within(from: f64, to: f64, len: usize) -> Range<usize> {
     clamp_index_range(from.ceil(), to.floor() + 1., len)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the values are clamped to `0..=len`"
+)]
 fn clamp_index_range(start: f64, end: f64, len: usize) -> Range<usize> {
     let len_f = len as f64;
     let start = start.clamp(0., len_f) as usize;

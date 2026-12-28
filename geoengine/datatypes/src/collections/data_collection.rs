@@ -102,7 +102,10 @@ mod par_iter {
     }
 }
 
-#[allow(clippy::into_iter_without_iter)] // we provide `.geometries()` instead
+#[expect(
+    clippy::into_iter_without_iter,
+    reason = "`.geometries()` is used instead of `iter`"
+)]
 impl<'a> IntoIterator for &'a DataCollection {
     type Item = FeatureCollectionRow<'a, NoGeometry>;
     type IntoIter = FeatureCollectionIterator<'a, std::iter::Repeat<NoGeometry>>;

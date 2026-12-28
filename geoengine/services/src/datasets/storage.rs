@@ -131,7 +131,6 @@ pub struct MetaDataSuggestion {
     pub meta_data: MetaDataDefinition,
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(PartialEq, Deserialize, Serialize, Debug, Clone)]
 #[serde(tag = "type")]
 pub enum MetaDataDefinition {
