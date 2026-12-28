@@ -339,7 +339,6 @@ where
     }
 }
 
-#[allow(clippy::large_enum_variant)] // TODO: Box instead?
 enum SourceStreamEvent<E: CacheElement> {
     Element(E),
     Abort,
@@ -506,7 +505,11 @@ mod tests {
         },
         util::{Identifier, test::TestDefault},
     };
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
+
+    /// Generous, so that only a cache that is never filled fails. Shorter than the TTL of the tiles.
+    const CACHE_FILL_TIMEOUT: Duration = Duration::from_secs(30);
+    const CACHE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
     /// Tiles are only cached with a cache TTL, which the NDVI test dataset has not
     fn add_cached_ndvi_dataset(exe_ctx: &mut MockExecutionContext) -> NamedData {
@@ -521,24 +524,37 @@ mod tests {
         name
     }
 
-    /// Fails unless the cache answers `query` on its own, without the source
-    async fn assert_cached(
+    /// Waits until the cache answers `query` on its own, without the source.
+    /// The cache is filled asynchronously, which takes longer on a busy machine.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the cache does not answer within [`CACHE_FILL_TIMEOUT`].
+    async fn wait_until_cached(
         query_ctx: &dyn QueryContext,
         operator: &InitializedCacheOperator<Box<dyn InitializedRasterOperator>>,
         query: RasterQueryRectangle,
     ) {
         let cache = query_ctx.cache().expect("the test sets a cache");
-        let hit = AsyncCache::<RasterTile2D<u8>>::query_cache(
-            cache.as_ref(),
-            &operator
-                .canonic_name()
-                .with_tile_size(operator.result_descriptor().spatial_grid.tile_size()),
-            &query,
-        )
-        .await;
+        let cache_key = operator
+            .canonic_name()
+            .with_tile_size(operator.result_descriptor().spatial_grid.tile_size());
+
+        let cache_hit = async {
+            while !matches!(
+                AsyncCache::<RasterTile2D<u8>>::query_cache(cache.as_ref(), &cache_key, &query)
+                    .await,
+                Ok(Some(_))
+            ) {
+                tokio::time::sleep(CACHE_POLL_INTERVAL).await;
+            }
+        };
+
         assert!(
-            matches!(hit, Ok(Some(_))),
-            "the cache should answer {query:?}"
+            tokio::time::timeout(CACHE_FILL_TIMEOUT, cache_hit)
+                .await
+                .is_ok(),
+            "the cache should answer {query:?} within {CACHE_FILL_TIMEOUT:?}"
         );
     }
 
@@ -584,11 +600,8 @@ mod tests {
         let tiles = stream.collect::<Vec<_>>().await;
         let tiles = tiles.into_iter().collect::<Result<Vec<_>>>().unwrap();
 
-        // wait for the cache to be filled, which happens asynchronously
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
         // the cache holds the result, so it does not come from the source
-        assert_cached(
+        wait_until_cached(
             &query_ctx,
             &cached_op,
             RasterQueryRectangle::new(
@@ -775,11 +788,8 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        // wait for the cache to be filled, which happens asynchronously
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
         // the cache holds the result, so it does not come from the source
-        assert_cached(
+        wait_until_cached(
             &query_ctx,
             &cached_op,
             RasterQueryRectangle::new(
@@ -871,11 +881,8 @@ mod tests {
             .await
             .unwrap();
 
-        // wait for the cache to be filled, which happens asynchronously
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
         // the cache holds the result, so it does not come from the source
-        assert_cached(
+        wait_until_cached(
             &query_ctx,
             &cached_op,
             RasterQueryRectangle::new(
@@ -987,11 +994,8 @@ mod tests {
             "Both bands should have the same number of tiles"
         );
 
-        // wait for the cache to be filled, which happens asynchronously
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-
         // the cache holds the result, so it does not come from the source
-        assert_cached(
+        wait_until_cached(
             &query_ctx,
             &cached_op,
             RasterQueryRectangle::new(
@@ -1001,7 +1005,7 @@ mod tests {
             ),
         )
         .await;
-        assert_cached(
+        wait_until_cached(
             &query_ctx,
             &cached_op,
             RasterQueryRectangle::new(

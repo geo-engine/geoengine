@@ -1,3 +1,8 @@
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::print_stdout)]
 
 use anyhow::{Context, Result};

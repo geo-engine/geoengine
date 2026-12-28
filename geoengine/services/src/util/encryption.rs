@@ -1,6 +1,7 @@
-// "warning: use of deprecated struct `sha2::digest::generic_array::GenericArray`: please upgrade to generic-array 1.x"
-// This warning appears because aes-gcm depends on an older version of generic-array.
-#![allow(deprecated)]
+#![expect(
+    deprecated,
+    reason = "aes-gcm depends on an older version of generic-array"
+)]
 
 use crate::error::Result;
 use aes_gcm::aead::array::Array;
@@ -149,26 +150,21 @@ impl OptionalStringEncryption {
         Ok(result)
     }
 
-    #[allow(clippy::unwrap_used, clippy::missing_panics_doc)]
     pub fn to_string(&self, field: MaybeEncryptedBytes) -> Result<String, EncryptionError> {
-        if self.string_encryption.is_none() && field.nonce.is_some() {
-            Err(EncryptionError::FailedOptionalDecryption {
+        match (&self.string_encryption, field.nonce) {
+            (None, Some(_)) => Err(EncryptionError::FailedOptionalDecryption {
                 some: "Nonce".to_string(),
                 none: "Encryption Key".to_string(),
-            })
-        } else if self.string_encryption.is_some() && field.nonce.is_none() {
-            Err(EncryptionError::FailedOptionalDecryption {
+            }),
+            (Some(_), None) => Err(EncryptionError::FailedOptionalDecryption {
                 some: "Encryption Key".to_string(),
                 none: "Nonce".to_string(),
-            })
-        } else if let Some(encryption) = &self.string_encryption {
-            Ok(encryption.decrypt(&EncryptedString {
+            }),
+            (Some(encryption), Some(nonce)) => Ok(encryption.decrypt(&EncryptedString {
                 ciphertext: field.value,
-                nonce: field.nonce.unwrap(),
-            })?)
-        } else {
-            let utf_conversion = String::from_utf8(field.value)?;
-            Ok(utf_conversion)
+                nonce,
+            })?),
+            (None, None) => Ok(String::from_utf8(field.value)?),
         }
     }
 }

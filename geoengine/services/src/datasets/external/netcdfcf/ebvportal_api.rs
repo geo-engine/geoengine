@@ -5,8 +5,7 @@
 use crate::datasets::external::netcdfcf::error;
 use crate::error::Result;
 use error::NetCdfCf4DProviderError;
-#[allow(unused_imports)]
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tracing::debug;
 use url::Url;
 
@@ -60,14 +59,20 @@ mod portal_responses {
 
     #[derive(Debug, Deserialize)]
     #[serde(untagged)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "describes the response, but the value is not used"
+    )]
     pub enum EbvDatasetsResponseEbvScenario {
         String(String),
         Value(EbvDatasetsResponseEbvScenarioValue),
     }
 
     #[derive(Debug, Deserialize)]
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "describes the response, but the value is not used"
+    )]
     pub struct EbvDatasetsResponseEbvScenarioValue {
         pub ebv_scenario_classification_name: String,
     }
@@ -78,13 +83,6 @@ mod portal_responses {
 pub struct EbvClass {
     pub name: String,
     pub ebv_names: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-struct EbvClasses {
-    classes: Vec<EbvClass>,
 }
 
 #[derive(Debug)]

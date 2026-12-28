@@ -199,7 +199,10 @@ pub struct SentinelS2L2aCogsDataProvider {
 }
 
 impl SentinelS2L2aCogsDataProvider {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the fields of the definition"
+    )]
     pub fn new(
         id: DataProviderId,
         name: String,
@@ -403,7 +406,7 @@ pub struct SentinelS2L2aCogsMetaData {
 }
 
 impl SentinelS2L2aCogsMetaData {
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     async fn create_loading_info(&self, query: RasterQueryRectangle) -> Result<GdalLoadingInfo> {
         // for reference: https://stacspec.org/STAC-ext-api.html#operation/getSearchSTAC
         debug!("create_loading_info with: {:?}", &query);

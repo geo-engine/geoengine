@@ -81,7 +81,10 @@ impl OperatorName for OnnxObjectDetection {
 
 #[async_trait]
 impl VectorOperator for OnnxObjectDetection {
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one check per requirement of the model and its parameters"
+    )]
     async fn _initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,

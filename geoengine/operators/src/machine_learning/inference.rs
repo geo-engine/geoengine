@@ -289,8 +289,20 @@ impl InferenceEnvironment {
         input: Vec<TIn>,
         outputs: &[&str],
     ) -> Result<Vec<InferenceOutput>, MachineLearningError> {
-        // header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free
-        let data = Bytes::from_owner(PodBytes(input));
+        self.infer_bytes(model, loading_info, shape, pod_bytes(input), outputs)
+            .await
+    }
+
+    /// Like `infer`, with the input already as bytes, so that the caller's input type is not a type parameter here.
+    /// Header and data are sent as two chunks, so the data is never copied; cloning them for a retry is free.
+    pub(crate) async fn infer_bytes(
+        &self,
+        model: &RemoteModel,
+        loading_info: &MlModelLoadingInfo,
+        shape: &[i64],
+        data: Bytes,
+        outputs: &[&str],
+    ) -> Result<Vec<InferenceOutput>, MachineLearningError> {
         let span = tracing::debug_span!(
             "inference_worker_infer",
             model = model.name,
@@ -494,6 +506,11 @@ struct LoadParameters {
     /// The model file in base64
     #[serde(rename = "file:1/model.onnx")]
     model: String,
+}
+
+/// The values as bytes without copying them.
+pub(crate) fn pod_bytes<T: bytemuck::Pod + Send>(values: Vec<T>) -> Bytes {
+    Bytes::from_owner(PodBytes(values))
 }
 
 /// The values as bytes, for a request body that borrows them.

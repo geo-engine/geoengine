@@ -63,7 +63,11 @@
 //! one thread that reads the stream, hashing every pixel would take most of the time.
 //!
 //! `cargo build --release --bin gdalsource-process && cargo bench -p geoengine-operators --bench block_reads`
-
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
