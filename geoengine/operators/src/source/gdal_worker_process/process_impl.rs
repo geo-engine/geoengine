@@ -472,6 +472,7 @@ pub struct GdalHandling;
 
 impl GdalHandling {
     fn clear_gdal_vsi_cache_for_path(file_path: &Path) {
+        // SAFETY: `c_string` is a valid C string that lives until the end of the call
         unsafe {
             if let Some(Some(c_string)) = file_path.to_str().map(|s| CString::new(s).ok()) {
                 VSICurlPartialClearCache(c_string.as_ptr());
@@ -890,6 +891,7 @@ impl GdalHandling {
         };
 
         // stops at the first block with data
+        // SAFETY: the band is open while it is borrowed, GDAL checks the window itself and allows null for the percentage
         let status = unsafe {
             GDALGetDataCoverageStatus(
                 band.c_rasterband(),

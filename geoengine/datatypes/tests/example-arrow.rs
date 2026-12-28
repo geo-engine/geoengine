@@ -237,7 +237,9 @@ fn fixed_size_list() {
 #[allow(clippy::cast_ptr_alignment, clippy::identity_op)]
 fn binary() {
     let t1 = TimeInterval::new(0, 1).unwrap();
+    // SAFETY: `TimeInterval` is `repr(C)` with two `i64`, so it has 16 bytes and no padding
     let t2_bytes: [u8; 16] = unsafe { mem::transmute(t1) };
+    // SAFETY: the bytes are those of a valid `TimeInterval`
     let t2: TimeInterval = unsafe { mem::transmute(t2_bytes) };
     assert_eq!(t1, t2);
 
@@ -250,6 +252,7 @@ fn binary() {
             TimeInterval::new(1, 2).unwrap(),
             TimeInterval::new(2, 3).unwrap(),
         ] {
+            // SAFETY: `TimeInterval` is `repr(C)` with two `i64`, so it has 16 bytes and no padding
             let t_bytes: [u8; 16] = unsafe { mem::transmute(t) };
             builder.append_value(t_bytes).unwrap();
         }
@@ -263,19 +266,22 @@ fn binary() {
     assert_eq!(2 * array.value_size(), 2 * mem::size_of::<TimeInterval>());
     assert_eq!(array.value_length(), mem::size_of::<TimeInterval>() as i32);
 
-    assert_eq!(
-        unsafe { &*array.value(0).as_ptr().cast::<TimeInterval>() },
-        &TimeInterval::new(0, 1).unwrap(),
-    );
+    let time_intervals: Vec<TimeInterval> = (0..array.len())
+        .map(|i| {
+            // SAFETY: each value has the 16 bytes of a valid `TimeInterval`, which need not be aligned
+            unsafe {
+                array
+                    .value(i)
+                    .as_ptr()
+                    .cast::<TimeInterval>()
+                    .read_unaligned()
+            }
+        })
+        .collect();
 
     assert_eq!(
-        unsafe {
-            slice::from_raw_parts(
-                array.value_data().as_ptr().cast::<TimeInterval>(),
-                array.len(),
-            )
-        },
-        &[
+        time_intervals,
+        [
             TimeInterval::new(0, 1).unwrap(),
             TimeInterval::new(1, 2).unwrap(),
             TimeInterval::new(2, 3).unwrap(),
@@ -484,9 +490,11 @@ fn multipoints() {
         .unwrap()
         .values();
     assert_eq!(floats.len(), 10);
+    // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so there is one for every two floats
     let coordinates: &[Coordinate2D] =
-        unsafe { slice::from_raw_parts(floats.as_ptr().cast::<Coordinate2D>(), floats.len()) };
+        unsafe { slice::from_raw_parts(floats.as_ptr().cast::<Coordinate2D>(), floats.len() / 2) };
 
+    assert_eq!(coordinates.len(), 5);
     assert_eq!(coordinates[4], Coordinate2D::new(41., 42.));
 }
 
@@ -550,6 +558,23 @@ fn multipoint_builder() {
     // );
 }
 
+fn read_coordinates(array: &arrow::array::FixedSizeBinaryArray) -> Vec<Coordinate2D> {
+    assert_eq!(array.value_length(), mem::size_of::<Coordinate2D>() as i32);
+
+    (0..array.len())
+        .map(|i| {
+            // SAFETY: each value has the 16 bytes of two `f64`, which need not be aligned
+            unsafe {
+                array
+                    .value(i)
+                    .as_ptr()
+                    .cast::<Coordinate2D>()
+                    .read_unaligned()
+            }
+        })
+        .collect()
+}
+
 #[test]
 #[allow(clippy::cast_ptr_alignment)]
 fn multipoint_builder_bytes() {
@@ -593,27 +618,17 @@ fn multipoint_builder_bytes() {
     let first_multi_point: &arrow::array::FixedSizeBinaryArray =
         first_multi_point_ref.as_any().downcast_ref().unwrap();
 
-    let floats: &[Coordinate2D] = unsafe {
-        std::slice::from_raw_parts(
-            first_multi_point.value(0).as_ptr().cast(),
-            first_multi_point.len(),
-        )
-    };
-    assert_eq!(floats, &[(0.0, 0.1).into(), (1.0, 1.1).into()]);
+    let coordinates = read_coordinates(first_multi_point);
+    assert_eq!(coordinates, [(0.0, 0.1).into(), (1.0, 1.1).into()]);
 
     let second_multi_point_ref = multi_point.value(1);
     let second_multi_point: &arrow::array::FixedSizeBinaryArray =
         second_multi_point_ref.as_any().downcast_ref().unwrap();
 
-    let floats: &[Coordinate2D] = unsafe {
-        std::slice::from_raw_parts(
-            second_multi_point.value(0).as_ptr().cast(),
-            second_multi_point.len(),
-        )
-    };
+    let coordinates = read_coordinates(second_multi_point);
     assert_eq!(
-        floats,
-        &[(2.0, 2.1).into(), (3.0, 3.1).into(), (4.0, 4.1).into()]
+        coordinates,
+        [(2.0, 2.1).into(), (3.0, 3.1).into(), (4.0, 4.1).into()]
     );
 }
 

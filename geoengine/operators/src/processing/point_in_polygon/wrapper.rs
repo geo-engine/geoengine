@@ -1,3 +1,8 @@
+#![expect(
+    clippy::mem_forget,
+    reason = "the generated code of `ouroboros` uses it"
+)]
+
 use geoengine_datatypes::collections::MultiPolygonCollection;
 use ouroboros::self_referencing;
 

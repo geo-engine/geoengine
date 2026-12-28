@@ -1488,6 +1488,7 @@ impl TryFromOgrGeometry for MultiPoint {
             OGRwkbGeometryType::wkbPoint => Ok(MultiPoint::new(vec![coordinate(geometry)])?),
             OGRwkbGeometryType::wkbMultiPoint => {
                 let coordinates = (0..geometry.geometry_count())
+                    // SAFETY: `i` is less than the number of geometries, and the result does not outlive `geometry`, which owns it
                     .map(|i| coordinate(&unsafe { geometry.get_unowned_geometry(i) }))
                     .collect();
 
@@ -1520,6 +1521,7 @@ impl TryFromOgrGeometry for MultiLineString {
             }
             OGRwkbGeometryType::wkbMultiLineString => Ok(MultiLineString::new(
                 (0..geometry.geometry_count())
+                    // SAFETY: `i` is less than the number of geometries, and the result does not outlive `geometry`, which owns it
                     .map(|i| coordinates(&unsafe { geometry.get_unowned_geometry(i) }))
                     .collect(),
             )?),
@@ -1544,6 +1546,7 @@ impl TryFromOgrGeometry for MultiPolygon {
         fn rings(geometry: &gdal::vector::Geometry) -> Vec<Vec<Coordinate2D>> {
             let ring_count = geometry.geometry_count();
             (0..ring_count)
+                // SAFETY: `i` is less than the number of geometries, and the result does not outlive `geometry`, which owns it
                 .map(|i| coordinates(&unsafe { geometry.get_unowned_geometry(i) }))
                 .collect()
         }
@@ -1554,6 +1557,7 @@ impl TryFromOgrGeometry for MultiPolygon {
             OGRwkbGeometryType::wkbPolygon => Ok(MultiPolygon::new(vec![rings(geometry)])?),
             OGRwkbGeometryType::wkbMultiPolygon => Ok(MultiPolygon::new(
                 (0..geometry.geometry_count())
+                    // SAFETY: `i` is less than the number of geometries, and the result does not outlive `geometry`, which owns it
                     .map(|i| rings(&unsafe { geometry.get_unowned_geometry(i) }))
                     .collect(),
             )?),
