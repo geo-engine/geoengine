@@ -752,10 +752,10 @@ mod tests {
     #[test]
     fn it_parses_the_escape_hatch() {
         assert_eq!(
-            parse(parse_quote!(#[classify(with = bb8_classification)]))
+            parse(parse_quote!(#[classify(with = pool_classification)]))
                 .expect("the attribute should parse"),
             Classify::With {
-                function: parse_quote!(bb8_classification),
+                function: parse_quote!(pool_classification),
                 arguments: None,
             }
         );

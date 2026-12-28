@@ -12,7 +12,7 @@ use crate::layers::{
     listing::LayerCollectionId,
 };
 use async_trait::async_trait;
-use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
+use deadpool_postgres::{Object, Transaction};
 use geoengine_datatypes::{
     dataset::{DataProviderId, LayerId},
     error::BoxedResultExt,
@@ -22,7 +22,7 @@ use geoengine_operators::source::GdalMetaDataList;
 use snafu::ResultExt;
 use std::sync::Arc;
 use tokio_postgres::{
-    Socket, Transaction,
+    Socket,
     tls::{MakeTlsConnect, TlsConnect},
 };
 
@@ -246,17 +246,11 @@ macro_rules! deferred_write_transaction {
 }
 pub(crate) use deferred_write_transaction;
 
-pub(crate) async fn lock_overview<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn lock_overview(
+    connection: Object,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<bool>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<bool> {
     let updated_rows = connection
         .execute(
             "
@@ -276,17 +270,11 @@ where
     Ok(updated_rows > 0)
 }
 
-pub(crate) async fn unlock_overview<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn unlock_overview(
+    connection: Object,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<()>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<()> {
     connection
         .execute(
             "
@@ -304,17 +292,11 @@ where
     Ok(())
 }
 
-pub(crate) async fn overviews_exist<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn overviews_exist(
+    connection: Object,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<bool>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<bool> {
     let exists = connection
         .query_one(
             "

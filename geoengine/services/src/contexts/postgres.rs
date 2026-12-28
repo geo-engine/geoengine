@@ -23,14 +23,10 @@ use crate::{
     quota::{ComputationId, QuotaTrackingFactory, initialize_quota_tracking},
     tasks::{SimpleTaskManagerContext, TypedTaskManagerBackend, UserTaskManager},
     users::{OidcManager, UserAuth, UserId, UserSession, oidc_access_token_of_session},
+    util::postgres::{POOL_MAX_SIZE, create_pool},
 };
 use async_trait::async_trait;
-use bb8_postgres::{
-    PostgresConnectionManager,
-    bb8::Pool,
-    bb8::PooledConnection,
-    tokio_postgres::{Config, Socket, tls::MakeTlsConnect, tls::TlsConnect},
-};
+use deadpool_postgres::{Object, Pool};
 use geoengine_datatypes::{
     machine_learning::MlModelName, primitives::CacheTtlSeconds, raster::TilingSpecification,
     util::test::TestDefault,
@@ -47,8 +43,12 @@ use geoengine_operators::{
 use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
-use std::{path::PathBuf, sync::Arc};
-use tokio_postgres::error::SqlState;
+use std::{marker::PhantomData, path::PathBuf, sync::Arc};
+use tokio_postgres::{
+    Config, Socket,
+    error::SqlState,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 use tracing::{info, instrument};
 
 // TODO: do not report postgres error details to user
@@ -70,7 +70,8 @@ where
     task_manager: Arc<TypedTaskManagerBackend>,
     oidc_manager: OidcManager,
     quota: QuotaTrackingFactory,
-    pub(crate) pool: Pool<PostgresConnectionManager<Tls>>,
+    pub(crate) pool: Pool,
+    tls: PhantomData<Tls>,
     volumes: Volumes,
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
@@ -110,7 +111,7 @@ impl<Tls> PostgresContext<Tls>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     /// Uses another inference worker, e.g. a test worker for tests that run models.
@@ -154,9 +155,7 @@ where
             expression_environment,
         }: ContextSpec<Tls>,
     ) -> Result<Self> {
-        let pg_mgr = PostgresConnectionManager::new(config, tls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
         Self::create_pro_database(pool.get().await?).await?;
 
@@ -170,7 +169,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::new(
+        let db = PostgresDb::<Tls>::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -202,6 +201,7 @@ where
             oidc_manager,
             quota,
             pool,
+            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(SharedCache::test_default()),
             new_raster_cache,
@@ -238,9 +238,7 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
-        let pg_mgr = PostgresConnectionManager::new(config, tls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
         Self::create_pro_database(pool.get().await?).await?;
 
@@ -254,7 +252,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::new(
+        let db = PostgresDb::<Tls>::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -283,6 +281,7 @@ where
             oidc_manager: oidc_db,
             quota,
             pool,
+            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(
                 SharedCache::new(
@@ -334,9 +333,7 @@ where
         expression_environment: ExpressionEnvironment,
     ) -> Result<Self> {
         cache_config.validate()?;
-        let pg_mgr = PostgresConnectionManager::new(config, tls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
         let created_schema = Self::create_pro_database(pool.get().await?).await?;
 
@@ -350,7 +347,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::new(
+        let db = PostgresDb::<Tls>::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -379,6 +376,7 @@ where
             oidc_manager: OidcManager::from(oidc_config),
             quota,
             pool,
+            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(
                 SharedCache::new(
@@ -443,9 +441,7 @@ where
 
     #[allow(clippy::too_many_lines)]
     /// Creates the database schema. Returns true if the schema was created, false if it already existed.
-    pub(crate) async fn create_pro_database(
-        mut conn: PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<bool> {
+    pub(crate) async fn create_pro_database(mut conn: Object) -> Result<bool> {
         Self::maybe_clear_database(&conn).await?;
 
         let migration = initialize_database(
@@ -459,9 +455,7 @@ where
     }
 
     /// Clears the database if the Settings demand and the database properties allows it.
-    pub(crate) async fn maybe_clear_database(
-        conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<()> {
+    pub(crate) async fn maybe_clear_database(conn: &Object) -> Result<()> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let database_status = Self::check_schema_status(conn).await?;
         let schema_name = postgres_config.schema;
@@ -485,9 +479,7 @@ where
         Ok(())
     }
 
-    async fn check_schema_status(
-        conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<DatabaseStatus> {
+    async fn check_schema_status(conn: &Object) -> Result<DatabaseStatus> {
         let stmt = match conn
             .prepare("SELECT clear_database_on_start from geoengine;")
             .await
@@ -722,7 +714,8 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
-    pub(crate) conn_pool: Pool<PostgresConnectionManager<Tls>>,
+    pub(crate) conn_pool: Pool,
+    pub(crate) tls: PhantomData<Tls>,
     pub(crate) session: UserSession,
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
@@ -738,7 +731,7 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     pub fn new(
-        conn_pool: Pool<PostgresConnectionManager<Tls>>,
+        conn_pool: Pool,
         session: UserSession,
         provider_registry: Arc<DataConnectorRegistry>,
         stac_request_registry: StacRequestRegistry,
@@ -747,6 +740,7 @@ where
     ) -> Self {
         Self {
             conn_pool,
+            tls: PhantomData,
             session,
             provider_registry,
             stac_request_registry,
@@ -864,7 +858,6 @@ mod tests {
             register_ndvi_processing_graph_helper,
         },
     };
-    use bb8_postgres::tokio_postgres::NoTls;
     use futures::join;
     use geoengine_datatypes::util::NonZeroFiniteF64;
     use geoengine_datatypes::{
@@ -904,6 +897,7 @@ mod tests {
     use openidconnect::SubjectIdentifier;
     use serde_json::json;
     use std::str::FromStr;
+    use tokio_postgres::NoTls;
 
     #[ge_context::test]
     async fn it_clears_operator_cache_even_if_gdal_clearance_fails(

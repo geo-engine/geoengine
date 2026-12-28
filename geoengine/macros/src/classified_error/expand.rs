@@ -397,8 +397,8 @@ mod tests {
                 Opaque { source: Box<dyn ErrorSource> },
                 #[classify(external, transience = reqwest_transience, internal_message)]
                 Reqwest { source: reqwest::Error },
-                #[classify(with = bb8_classification)]
-                Bb8 { source: bb8::RunError },
+                #[classify(with = pool_classification)]
+                PostgresPool { source: PoolError },
                 #[classify(with = gdal_classification(kind))]
                 Gdal { kind: GdalErrorKind, details: String },
             }
@@ -454,7 +454,7 @@ mod tests {
                                         .internal_message(),
                                 )
                             }
-                            Self::Bb8 { source, .. } => bb8_classification(source),
+                            Self::PostgresPool { source, .. } => pool_classification(source),
                             Self::Gdal { kind, .. } => gdal_classification(kind),
                         }
                     }
@@ -469,7 +469,7 @@ mod tests {
                             Self::Boxed { .. } => "Boxed",
                             Self::Opaque { .. } => "Opaque",
                             Self::Reqwest { .. } => "Reqwest",
-                            Self::Bb8 { .. } => "Bb8",
+                            Self::PostgresPool { .. } => "PostgresPool",
                             Self::Gdal { .. } => "Gdal",
                         }
                     }

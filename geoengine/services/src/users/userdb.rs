@@ -11,11 +11,11 @@ use crate::{
     },
 };
 use async_trait::async_trait;
+use deadpool_postgres::Transaction;
 use geoengine_datatypes::primitives::DateTime;
 use geoengine_error::classified_error;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
-use tokio_postgres::Transaction;
 
 #[async_trait]
 pub trait UserAuth {
@@ -214,9 +214,9 @@ pub enum RoleDbError {
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
     #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+    #[error(with = crate::error::pool_classification, "An unexpected database error occurred.")]
+    PostgresPool {
+        source: deadpool_postgres::PoolError,
     },
 }
 

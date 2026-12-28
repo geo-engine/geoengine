@@ -3,7 +3,7 @@ use crate::engine::SpatialGridDescriptor;
 use crate::optimization::OptimizationError;
 use crate::processing::BandNeighborhoodAggregateError;
 use crate::util::statistics::StatisticsError;
-use bb8_postgres::bb8;
+use deadpool_postgres::PoolError;
 use geoengine_datatypes::dataset::{DataId, NamedData};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{FeatureDataType, TimeInterval};
@@ -609,10 +609,8 @@ pub enum Error {
     #[error(internal, "PostgresError: {}", source)]
     Postgres { source: tokio_postgres::Error },
 
-    #[error(with = bb8_classification, "Bb8PostgresError: {}", source)]
-    Bb8Postgres {
-        source: bb8::RunError<tokio_postgres::Error>,
-    },
+    #[error(with = pool_classification, "PostgresPoolError: {}", source)]
+    PostgresPool { source: PoolError },
     #[error(label, no_context, "BandNeighborhoodAggregate: {source}")]
     BandNeighborhoodAggregate {
         source: BandNeighborhoodAggregateError,
@@ -655,7 +653,7 @@ fn recover_boxed_source<'e>(
 
 /// The classification of a boxed source (`Box<dyn Error + Send + Sync>`) of an [`Error`]:
 /// the classification of the recovered classified error (see [`recover_boxed_source`]), that of
-/// a database pool error like [`Error::Bb8Postgres`], and an internal error otherwise.
+/// a database pool error like [`Error::PostgresPool`], and an internal error otherwise.
 #[allow(
     clippy::borrowed_box,
     reason = "`with = ...` in `#[error(...)]` passes the boxed field by reference"
@@ -663,8 +661,8 @@ fn recover_boxed_source<'e>(
 fn boxed_source_classification(
     source: &Box<dyn std::error::Error + Send + Sync>,
 ) -> ErrorLevel<'_> {
-    if let Some(pool_error) = source.downcast_ref::<bb8::RunError<tokio_postgres::Error>>() {
-        return bb8_classification(pool_error);
+    if let Some(pool_error) = source.downcast_ref::<PoolError>() {
+        return pool_classification(pool_error);
     }
     ErrorLevel::wrapping_recovered(
         recover_boxed_source(source.as_ref()),
@@ -674,10 +672,10 @@ fn boxed_source_classification(
 
 /// The classification of a failure to get a database connection from the pool: only a timeout of
 /// the pool is transient.
-fn bb8_classification(source: &bb8::RunError<tokio_postgres::Error>) -> ErrorLevel<'static> {
+fn pool_classification(source: &PoolError) -> ErrorLevel<'static> {
     match source {
-        bb8::RunError::User(_) => Classification::internal().into(),
-        bb8::RunError::TimedOut => Classification::internal().transient().into(),
+        PoolError::Timeout(_) => Classification::internal().transient().into(),
+        _ => Classification::internal().into(),
     }
 }
 
@@ -756,6 +754,7 @@ mod classification_tests {
         IpcProcessError, IpcProcessGdalErrorKind,
     };
     use crate::source::{GdalSourceError, MultiBandGdalSourceError};
+    use deadpool_postgres::TimeoutType;
     use geoengine_error::{ErrorKind, ErrorReport, Visibility};
     use geoengine_expression::error::{ExpressionParserError, ExpressionSemanticError};
 
@@ -802,8 +801,8 @@ mod classification_tests {
 
     #[test]
     fn it_classifies_a_pool_timeout_as_transient() {
-        let error = Error::Bb8Postgres {
-            source: bb8::RunError::TimedOut,
+        let error = Error::PostgresPool {
+            source: PoolError::Timeout(TimeoutType::Wait),
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);
@@ -847,7 +846,7 @@ mod classification_tests {
     fn it_classifies_a_boxed_pool_timeout_as_transient() {
         // as `services` boxes a failed `conn_pool.get()` into `MetaData`
         let error = Error::MetaData {
-            source: Box::new(bb8::RunError::<tokio_postgres::Error>::TimedOut),
+            source: Box::new(PoolError::Timeout(TimeoutType::Wait)),
         };
 
         assert_eq!(error.kind(), ErrorKind::Internal);

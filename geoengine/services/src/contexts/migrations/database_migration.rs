@@ -1,12 +1,8 @@
 use crate::error::{Result, UnexpectedDatabaseVersionDuringMigration};
 use async_trait::async_trait;
-use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
+use deadpool_postgres::Object;
 use snafu::ensure;
-use tokio_postgres::{
-    Socket, Transaction,
-    error::SqlState,
-    tls::{MakeTlsConnect, TlsConnect},
-};
+use tokio_postgres::{Transaction, error::SqlState};
 use tracing::info;
 
 pub type DatabaseVersion = String;
@@ -28,15 +24,7 @@ pub trait Migration: Send + Sync {
 }
 
 /// The current version of the database. `None` if the database is empty.
-async fn determine_current_database_version<Tls>(
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<Option<DatabaseVersion>>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+async fn determine_current_database_version(conn: &Object) -> Result<Option<DatabaseVersion>> {
     let stmt = match conn
         .prepare("SELECT database_version from geoengine;")
         .await
@@ -67,17 +55,11 @@ pub enum MigrationResult {
 /// Initialize the database.
 /// If the database is empty, the [`migration_if_uninitialized`] is applied.
 /// Otherwise, the [`migrations`] are applied.
-pub async fn initialize_database<Tls>(
-    connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub async fn initialize_database(
+    connection: &mut Object,
     migration_if_uninitialized: Box<dyn Migration>,
     migrations: &[Box<dyn Migration>],
-) -> Result<MigrationResult>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<MigrationResult> {
     if determine_current_database_version(connection)
         .await?
         .is_none()
@@ -91,16 +73,10 @@ where
 }
 
 /// Create the database schema.
-async fn create_database_schema<Tls>(
-    connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
+async fn create_database_schema(
+    connection: &mut Object,
     create_schema: Box<dyn Migration>,
-) -> Result<()>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<()> {
     let tx = connection.build_transaction().start().await?;
 
     create_schema.migrate(&tx).await?;
@@ -118,16 +94,10 @@ where
 ///
 /// Panics if there is an error in the migration logic.
 ///
-pub async fn migrate_database<Tls>(
-    connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub async fn migrate_database(
+    connection: &mut Object,
     migrations: &[Box<dyn Migration>],
-) -> Result<MigrationResult>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<MigrationResult> {
     let pre_migration_version = determine_current_database_version(connection).await?;
     info!("Current database version: {pre_migration_version:?}");
 
@@ -204,22 +174,13 @@ pub mod tests {
         },
         projects::{ProjectDb, ProjectListOptions},
         users::{UserId, UserInfo, UserSession},
-        util::postgres::DatabaseConnectionConfig,
+        util::postgres::{DatabaseConnectionConfig, POOL_MAX_SIZE, create_pool},
     };
-    use bb8_postgres::{PostgresConnectionManager, bb8::Pool};
     use geoengine_datatypes::{primitives::DateTime, test_data};
     use std::sync::Arc;
     use tokio_postgres::NoTls;
 
-    pub async fn create_migration_0015_snapshot<Tls>(
-        connection: &mut PooledConnection<'_, PostgresConnectionManager<Tls>>,
-    ) -> Result<()>
-    where
-        Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-        <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-        <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-        <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-    {
+    pub async fn create_migration_0015_snapshot(connection: &mut Object) -> Result<()> {
         connection
             .batch_execute(include_str!("migration_0015_snapshot.sql"))
             .await?;
@@ -280,9 +241,7 @@ pub mod tests {
 
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
         let mut conn = pool.get().await?;
 
@@ -308,9 +267,7 @@ pub mod tests {
     async fn it_performs_all_migrations() -> Result<()> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
         let mut conn = pool.get().await?;
 
@@ -326,9 +283,7 @@ pub mod tests {
     async fn it_uses_the_current_schema_if_the_database_is_empty() -> Result<()> {
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
         let mut conn = pool.get().await?;
 
@@ -351,9 +306,7 @@ pub mod tests {
 
         let postgres_config = get_config_element::<crate::config::Postgres>()?;
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        let pool = Pool::builder().max_size(1).build(pg_mgr).await?;
+        let pool = create_pool(db_config.pg_config(), NoTls, 1);
 
         let mut conn = pool.get().await?;
 
@@ -371,7 +324,7 @@ pub mod tests {
         drop(conn);
 
         // create `PostgresDb` on migrated database and test methods
-        let db = PostgresDb::new(
+        let db = PostgresDb::<NoTls>::new(
             pool.clone(),
             UserSession {
                 id: SessionId::from_u128(0xe11c7674_7ca5_4e07_840c_260835d3fc8d),

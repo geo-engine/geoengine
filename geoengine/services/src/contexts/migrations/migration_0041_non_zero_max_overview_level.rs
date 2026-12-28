@@ -33,7 +33,6 @@ impl Migration for Migration0041NonZeroMaxOverviewLevel {
 
 #[cfg(test)]
 mod tests {
-    use bb8_postgres::{PostgresConnectionManager, bb8::Pool};
     use tokio_postgres::NoTls;
 
     use crate::{
@@ -45,7 +44,7 @@ mod tests {
                 database_migration::tests::create_migration_0015_snapshot, migrations_by_range,
             },
         },
-        util::postgres::DatabaseConnectionConfig,
+        util::postgres::{DatabaseConnectionConfig, create_pool},
     };
 
     use super::*;
@@ -54,8 +53,7 @@ mod tests {
     async fn it_sets_stored_zero_levels_to_one() {
         let postgres_config = get_config_element::<crate::config::Postgres>().unwrap();
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-        let pool = Pool::builder().max_size(1).build(pg_mgr).await.unwrap();
+        let pool = create_pool(db_config.pg_config(), NoTls, 1);
         let mut conn = pool.get().await.unwrap();
 
         create_migration_0015_snapshot(&mut conn).await.unwrap();

@@ -14,11 +14,9 @@ use crate::layers::listing::{
     LayerCollectionId, LayerCollectionProvider, ProviderCapabilities, SearchCapabilities,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::postgres::{DatabaseConnectionConfig, POOL_MAX_SIZE, create_pool};
 use async_trait::async_trait;
-use bb8_postgres::PostgresConnectionManager;
-use bb8_postgres::bb8::Pool;
-use bb8_postgres::tokio_postgres::NoTls;
+use deadpool_postgres::Pool;
 use futures::future::join_all;
 use geoengine_datatypes::collections::VectorDataType;
 use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
@@ -45,6 +43,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
+use tokio_postgres::NoTls;
 use url::Url;
 use uuid::Uuid;
 
@@ -68,18 +67,15 @@ pub struct GfbioCollectionsDataProviderDefinition {
 #[async_trait]
 impl<D: GeoEngineDb> DataProviderDefinition<D> for GfbioCollectionsDataProviderDefinition {
     async fn initialize(self: Box<Self>, _db: D) -> Result<Box<dyn DataProvider>> {
-        Ok(Box::new(
-            GfbioCollectionsDataProvider::new(
-                self.name,
-                self.description,
-                self.collection_api_url,
-                self.collection_api_auth_token,
-                self.abcd_db_config,
-                self.pangaea_url,
-                self.cache_ttl,
-            )
-            .await?,
-        ))
+        Ok(Box::new(GfbioCollectionsDataProvider::new(
+            self.name,
+            self.description,
+            self.collection_api_url,
+            self.collection_api_auth_token,
+            self.abcd_db_config,
+            self.pangaea_url,
+            self.cache_ttl,
+        )))
     }
 
     fn type_name(&self) -> &'static str {
@@ -128,7 +124,7 @@ pub struct GfbioCollectionsDataProvider {
     collection_api_auth_token: String,
     abcd_db_config: DatabaseConnectionConfig,
     pangaea_url: Url,
-    pool: Pool<PostgresConnectionManager<NoTls>>,
+    pool: Pool,
     cache_ttl: Option<CacheTtlSeconds>,
 }
 
@@ -288,7 +284,7 @@ impl fmt::Display for LayerStatus {
 }
 
 impl GfbioCollectionsDataProvider {
-    async fn new(
+    fn new(
         name: String,
         description: String,
         url: Url,
@@ -296,11 +292,10 @@ impl GfbioCollectionsDataProvider {
         db_config: DatabaseConnectionConfig,
         pangaea_url: Url,
         cache_ttl: Option<CacheTtlSeconds>,
-    ) -> Result<Self> {
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-        let pool = Pool::builder().build(pg_mgr).await?;
+    ) -> Self {
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
-        Ok(Self {
+        Self {
             name,
             description,
             collection_api_url: url,
@@ -309,7 +304,7 @@ impl GfbioCollectionsDataProvider {
             pangaea_url,
             pool,
             cache_ttl,
-        })
+        }
     }
 
     fn get_collections() -> Result<LayerCollection> {
@@ -838,7 +833,6 @@ impl MultiBandGdalMetaDataProvider for GfbioCollectionsDataProvider {}
 mod tests {
     use super::*;
     use crate::{config, datasets::listing::Provenance};
-    use bb8_postgres::bb8::ManageConnection;
     use geoengine_datatypes::{
         dataset::ExternalDataId,
         primitives::{BoundingBox2D, ColumnSelection, TimeInterval},
@@ -861,8 +855,7 @@ mod tests {
             .password(&db_config.password)
             .host(&db_config.host)
             .dbname(&db_config.database);
-        let pg_mgr = PostgresConnectionManager::new(pg_config, NoTls);
-        let conn = pg_mgr.connect().await.unwrap();
+        let conn = create_pool(pg_config, NoTls, 1).get().await.unwrap();
 
         let mut sql = String::new();
         File::open(test_data!("gfbio/test_data.sql"))
@@ -925,8 +918,7 @@ mod tests {
             .password(&db_config.password)
             .host(&db_config.host)
             .dbname(&db_config.database);
-        let pg_mgr = PostgresConnectionManager::new(pg_config, NoTls);
-        let conn = pg_mgr.connect().await.unwrap();
+        let conn = create_pool(pg_config, NoTls, 1).get().await.unwrap();
 
         conn.batch_execute(&format!("DROP SCHEMA {schema} CASCADE;"))
             .await
@@ -977,9 +969,7 @@ mod tests {
                 },
                 "https://doi.pangaea.de".parse().unwrap(),
                 None,
-            )
-            .await
-            .unwrap();
+            );
 
             let root_id = provider.get_root_layer_collection_id().await;
 
@@ -1079,9 +1069,7 @@ mod tests {
                 provider_db_config,
                 "https://doi.pangaea.de".parse().unwrap(),
                 None,
-            )
-            .await
-            .unwrap();
+            );
 
             let meta: Box<
                 dyn MetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>,
@@ -1264,9 +1252,7 @@ mod tests {
                 provider_db_config,
                 "https://doi.pangaea.de".parse().unwrap(),
                 None,
-            )
-            .await
-            .unwrap();
+            );
 
             let dataset = DataId::External(ExternalDataId {
                 provider_id: GFBIO_COLLECTIONS_PROVIDER_ID,

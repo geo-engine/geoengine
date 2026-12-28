@@ -4,7 +4,7 @@ use crate::{
         MlModel, MlModelDb, MlModelId, MlModelIdAndName, MlModelListOptions,
         error::{
             MachineLearningError,
-            error::{Bb8, Postgres},
+            error::{Postgres, PostgresPool},
         },
     },
     permissions::Permission,
@@ -30,7 +30,7 @@ where
         &self,
         options: &MlModelListOptions,
     ) -> Result<Vec<MlModel>, MachineLearningError> {
-        let conn = self.conn_pool.get().await.context(Bb8)?;
+        let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let rows = conn
             .query(
@@ -78,7 +78,7 @@ where
     }
 
     async fn load_model(&self, name: &MlModelName) -> Result<MlModel, MachineLearningError> {
-        let conn = self.conn_pool.get().await.context(Bb8)?;
+        let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let Some(row) = conn
             .query_opt(
@@ -115,7 +115,7 @@ where
     async fn add_model(&self, model: MlModel) -> Result<MlModelIdAndName, MachineLearningError> {
         self.check_ml_model_namespace(&model.name)?;
 
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -171,7 +171,7 @@ where
         &self,
         model_name: &MlModelName,
     ) -> Result<Option<MlModelId>, MachineLearningError> {
-        let conn = self.conn_pool.get().await.context(Bb8)?;
+        let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let stmt = conn
             .prepare(

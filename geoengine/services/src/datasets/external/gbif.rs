@@ -12,11 +12,10 @@ use crate::layers::listing::{
     SearchParameters, SearchType, SearchTypes,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::postgres::{DatabaseConnectionConfig, POOL_MAX_SIZE, create_pool};
 use async_trait::async_trait;
-use bb8_postgres::PostgresConnectionManager;
-use bb8_postgres::bb8::Pool;
 use chrono::NaiveDateTime;
+use deadpool_postgres::Pool;
 use geoengine_datatypes::collections::VectorDataType;
 use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
 use geoengine_datatypes::primitives::{BoundingBox2D, CacheTtlSeconds, Coordinate2D, TimeInterval};
@@ -28,7 +27,7 @@ use geoengine_operators::engine::{
     MetaData, MetaDataProvider, RasterResultDescriptor, StaticMetaData, TypedOperator,
     VectorColumnInfo, VectorOperator, VectorResultDescriptor,
 };
-use geoengine_operators::error::Error::{Bb8Postgres, Postgres};
+use geoengine_operators::error::Error::{Postgres, PostgresPool};
 use geoengine_operators::mock::MockDatasetDataSourceLoadingInfo;
 use geoengine_operators::source::{
     GdalLoadingInfo, MultiBandGdalMetaDataProvider, OgrSource, OgrSourceColumnSpec,
@@ -62,17 +61,14 @@ pub struct GbifDataProviderDefinition {
 #[async_trait]
 impl<D: GeoEngineDb> DataProviderDefinition<D> for GbifDataProviderDefinition {
     async fn initialize(self: Box<Self>, _db: D) -> Result<Box<dyn DataProvider>> {
-        Ok(Box::new(
-            GbifDataProvider::new(
-                self.name,
-                self.description,
-                self.db_config,
-                self.cache_ttl,
-                self.autocomplete_timeout,
-                self.columns,
-            )
-            .await?,
-        ))
+        Ok(Box::new(GbifDataProvider::new(
+            self.name,
+            self.description,
+            self.db_config,
+            self.cache_ttl,
+            self.autocomplete_timeout,
+            self.columns,
+        )))
     }
 
     fn type_name(&self) -> &'static str {
@@ -112,7 +108,7 @@ pub struct GbifDataProvider {
     name: String,
     description: String,
     db_config: DatabaseConnectionConfig,
-    pool: Pool<PostgresConnectionManager<NoTls>>,
+    pool: Pool,
     cache_ttl: Option<CacheTtlSeconds>,
     autocomplete_timeout: u64,
     columns: Vec<String>,
@@ -186,16 +182,15 @@ impl GbifDataProvider {
     const OCCURRENCE_LITE_COLUMNS: [&'static str; 3] =
         ["gbifid", "basisofrecord", "scientificname"];
 
-    async fn new(
+    fn new(
         name: String,
         description: String,
         db_config: DatabaseConnectionConfig,
         cache_ttl: Option<CacheTtlSeconds>,
         autocomplete_timeout: i32,
         columns: Vec<String>,
-    ) -> Result<Self> {
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-        let pool = Pool::builder().build(pg_mgr).await?;
+    ) -> Self {
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
         let columns: Vec<_> = columns
             .into_iter()
@@ -211,7 +206,7 @@ impl GbifDataProvider {
             "occurrences".to_string()
         };
 
-        Ok(Self {
+        Self {
             name,
             description,
             db_config,
@@ -220,7 +215,7 @@ impl GbifDataProvider {
             autocomplete_timeout: u64::try_from(autocomplete_timeout).unwrap_or(u64::MAX),
             columns,
             occurrence_table,
-        })
+        }
     }
 
     pub fn all_columns() -> Vec<String> {
@@ -1009,7 +1004,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
             .pool
             .get()
             .await
-            .map_err(|e| Bb8Postgres { source: e })?;
+            .map_err(|e| PostgresPool { source: e })?;
 
         let stats = conn
             .query_one(
@@ -1574,7 +1569,6 @@ mod tests {
     use crate::layers::layer::ProviderLayerCollectionId;
     use crate::test_data;
     use crate::util::tests::MockQueryContext;
-    use bb8_postgres::bb8::ManageConnection;
     use futures::StreamExt;
     use geoengine_datatypes::collections::{ChunksEqualIgnoringCacheHint, MultiPointCollection};
     use geoengine_datatypes::dataset::ExternalDataId;
@@ -1589,8 +1583,10 @@ mod tests {
 
     /// Add test data to the database
     async fn add_test_data(db_config: &DatabaseConnectionConfig) {
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-        let conn = pg_mgr.connect().await.unwrap();
+        let conn = create_pool(db_config.pg_config(), NoTls, 1)
+            .get()
+            .await
+            .unwrap();
 
         let mut sql = String::new();
         File::open(test_data!("gbif/test_data.sql"))

@@ -234,9 +234,9 @@ pub enum PermissionDbError {
     ResourceIdIsNotAValidUuid { resource_id: String },
     #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+    #[error(with = crate::error::pool_classification, "An unexpected database error occurred.")]
+    PostgresPool {
+        source: deadpool_postgres::PoolError,
     },
 }
 

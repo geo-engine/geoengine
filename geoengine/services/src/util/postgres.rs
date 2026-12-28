@@ -1,6 +1,38 @@
-use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
+use deadpool_postgres::{Manager, ManagerConfig, Object, Pool, RecyclingMethod, Runtime, Timeouts};
 use serde::{Deserialize, Serialize};
-use tokio_postgres::Config;
+use std::time::Duration;
+use tokio_postgres::{
+    Config, Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
+
+pub(crate) const POOL_MAX_SIZE: usize = 10;
+
+/// Builds a connection pool without connecting to the database yet.
+pub(crate) fn create_pool<Tls>(config: Config, tls: Tls, max_size: usize) -> Pool
+where
+    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
+    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
+    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+{
+    const TIMEOUT: Duration = Duration::from_secs(30);
+
+    let manager_config = ManagerConfig {
+        recycling_method: RecyclingMethod::Fast,
+    };
+
+    Pool::builder(Manager::from_config(config, tls, manager_config))
+        .max_size(max_size)
+        .runtime(Runtime::Tokio1)
+        .timeouts(Timeouts {
+            wait: Some(TIMEOUT),
+            create: Some(TIMEOUT),
+            recycle: None,
+        })
+        .build()
+        .expect("building a pool should only fail for timeouts without a runtime")
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct DatabaseConnectionConfig {
@@ -52,11 +84,8 @@ impl From<crate::config::Postgres> for DatabaseConnectionConfig {
 ///
 /// Panics if the type cannot be converted to/from postgres
 ///
-pub async fn assert_sql_type<T>(
-    conn: &PooledConnection<'_, PostgresConnectionManager<tokio_postgres::NoTls>>,
-    sql_type: &str,
-    checks: impl IntoIterator<Item = T>,
-) where
+pub async fn assert_sql_type<T>(conn: &Object, sql_type: &str, checks: impl IntoIterator<Item = T>)
+where
     T: PartialEq + postgres_types::FromSqlOwned + postgres_types::ToSql + Sync,
 {
     const UNQUOTED: [&str; 3] = ["double precision", "int", "point[]"];

@@ -1,6 +1,6 @@
 use super::{
-    Bb8, Permission, PermissionDb, PermissionDbError, PermissionListing, Postgres, ResourceId,
-    RoleId,
+    Permission, PermissionDb, PermissionDbError, PermissionListing, Postgres, PostgresPool,
+    ResourceId, RoleId,
 };
 use crate::contexts::PostgresDb;
 use crate::error::Result;
@@ -67,7 +67,7 @@ pub trait TxPermissionDb {
     async fn create_resource_in_tx<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     /// Check `permission` for `resource`.
@@ -75,7 +75,7 @@ pub trait TxPermissionDb {
         &self,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<bool, PermissionDbError>;
 
     /// Ensure `permission` for `resource` exists. Throws error if not allowed.
@@ -83,13 +83,13 @@ pub trait TxPermissionDb {
         &self,
         resource: ResourceId,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     /// Ensure user is admin
     async fn ensure_admin_in_tx(
         &self,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     /// Give `permission` to `role` for `resource`.
@@ -99,7 +99,7 @@ pub trait TxPermissionDb {
         role: RoleId,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     /// Remove `permission` from `role` for `resource`.
@@ -109,7 +109,7 @@ pub trait TxPermissionDb {
         role: RoleId,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     /// Remove all `permission` for `resource`.
@@ -117,7 +117,7 @@ pub trait TxPermissionDb {
     async fn remove_permissions_in_tx<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError>;
 
     async fn list_permissions_in_tx<R: Into<ResourceId> + Send + Sync>(
@@ -125,14 +125,14 @@ pub trait TxPermissionDb {
         resource: R,
         offset: u32,
         limit: u32,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<Vec<PermissionListing>, PermissionDbError>;
 }
 
 /// Whether `resource` exists: every resource has at least the permission of its owner.
 async fn resource_exists_in_tx(
     resource: &ResourceId,
-    tx: &tokio_postgres::Transaction<'_>,
+    tx: &deadpool_postgres::Transaction<'_>,
 ) -> Result<bool, PermissionDbError> {
     let stmt = tx
         .prepare(&format!(
@@ -160,7 +160,7 @@ where
     async fn create_resource_in_tx<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -192,7 +192,7 @@ where
         &self,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<bool, PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -229,7 +229,7 @@ where
         &self,
         resource: ResourceId,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         let has_permission = self
             .has_permission_in_tx(resource.clone(), permission.clone(), tx)
@@ -273,7 +273,7 @@ where
 
     async fn ensure_admin_in_tx(
         &self,
-        _tx: &tokio_postgres::Transaction<'_>,
+        _tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         ensure!(self.session.is_admin(), MustBeAdmin);
 
@@ -285,7 +285,7 @@ where
         role: RoleId,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -320,7 +320,7 @@ where
         role: RoleId,
         resource: R,
         permission: Permission,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -350,7 +350,7 @@ where
     async fn remove_permissions_in_tx<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<(), PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -378,7 +378,7 @@ where
         resource: R,
         offset: u32,
         limit: u32,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<Vec<PermissionListing>, PermissionDbError> {
         let resource: ResourceId = resource.into();
 
@@ -465,7 +465,7 @@ where
         &self,
         resource: R,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -481,7 +481,7 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<bool, PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         let result = self.has_permission_in_tx(resource, permission, &tx).await?;
@@ -496,7 +496,7 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(resource.into(), permission, &tx)
@@ -510,7 +510,7 @@ where
     async fn ensure_admin<R: Into<ResourceId> + Send + Sync>(
         &self,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_admin_in_tx(&tx).await?;
@@ -528,7 +528,7 @@ where
     ) -> Result<(), PermissionDbError> {
         ensure!(permission != Permission::Owner, CannotGrantOwnerPermission);
 
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.add_permission_in_tx(role, resource, permission, &tx)
@@ -545,7 +545,7 @@ where
         resource: R,
         permission: Permission,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.remove_permission_in_tx(role, resource, permission, &tx)
@@ -560,7 +560,7 @@ where
         &self,
         resource: R,
     ) -> Result<(), PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         self.remove_permissions_in_tx(resource, &tx).await?;
@@ -576,7 +576,7 @@ where
         offset: u32,
         limit: u32,
     ) -> Result<Vec<PermissionListing>, PermissionDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
         let permissions = self

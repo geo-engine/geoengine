@@ -4,10 +4,11 @@ use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGrap
 use crate::processing_graphs::registry::TxProcessingGraphRegistry;
 use crate::{error, processing_graphs::registry::ProcessingGraphRegistry};
 use async_trait::async_trait;
-use bb8_postgres::{
-    tokio_postgres::Socket, tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
-};
 use snafu::ResultExt;
+use tokio_postgres::{
+    Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 
 #[async_trait]
 impl<Tls> TxProcessingGraphRegistry for PostgresDb<Tls>
@@ -20,7 +21,7 @@ where
     async fn register_processing_graph_in_tx(
         &self,
         processing_graph: ProcessingGraph,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<ProcessingGraphId> {
         let processing_graph_id = ProcessingGraphId::from_hash(&processing_graph);
 

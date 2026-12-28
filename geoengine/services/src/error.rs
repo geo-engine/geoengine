@@ -6,6 +6,7 @@ use crate::util::problem::problem_response_error;
 use crate::{
     layers::listing::LayerCollectionId, processing_graphs::processing_graph::ProcessingGraphId,
 };
+use deadpool_postgres::PoolError;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::primitives::RegularTimeDimension;
 use geoengine_error::ErrorReport;
@@ -163,12 +164,13 @@ pub enum Error {
     NoProcessingGraphForGivenId,
 
     #[error(internal)]
-    TokioPostgres {
-        source: bb8_postgres::tokio_postgres::Error,
-    },
+    TokioPostgres { source: tokio_postgres::Error },
 
     #[error(internal, transient)]
     TokioPostgresTimeout,
+
+    #[error(internal, "Cannot get a database connection")]
+    PostgresPool { source: PoolError },
 
     #[error(
         internal,
@@ -724,12 +726,10 @@ fn unauthorized_classification(source: &Error) -> ErrorLevel<'_> {
 
 /// The classification of a failure to get a database connection from the pool: only a timeout of
 /// the pool is transient.
-pub(crate) fn bb8_classification(
-    source: &bb8_postgres::bb8::RunError<tokio_postgres::Error>,
-) -> ErrorLevel<'static> {
+pub(crate) fn pool_classification(source: &PoolError) -> ErrorLevel<'static> {
     match source {
-        bb8_postgres::bb8::RunError::User(_) => Classification::internal().into(),
-        bb8_postgres::bb8::RunError::TimedOut => Classification::internal().transient().into(),
+        PoolError::Timeout(_) => Classification::internal().transient().into(),
+        _ => Classification::internal().into(),
     }
 }
 
@@ -760,19 +760,20 @@ impl fmt::Debug for Error {
     }
 }
 
-impl From<bb8_postgres::bb8::RunError<<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls> as bb8_postgres::bb8::ManageConnection>::Error>> for Error {
-    fn from(e: bb8_postgres::bb8::RunError<<bb8_postgres::PostgresConnectionManager<bb8_postgres::tokio_postgres::NoTls> as bb8_postgres::bb8::ManageConnection>::Error>) -> Self {
+impl From<PoolError> for Error {
+    fn from(e: PoolError) -> Self {
         match e {
-            bb8_postgres::bb8::RunError::User(e) => Self::TokioPostgres { source: e },
-            bb8_postgres::bb8::RunError::TimedOut => Self::TokioPostgresTimeout,
+            PoolError::Backend(e) => Self::TokioPostgres { source: e },
+            PoolError::Timeout(_) => Self::TokioPostgresTimeout,
+            source => Self::PostgresPool { source },
         }
     }
 }
 
 // TODO: remove automatic conversion to our Error because we do not want to leak database internals in the API
 
-impl From<bb8_postgres::tokio_postgres::error::Error> for Error {
-    fn from(e: bb8_postgres::tokio_postgres::error::Error) -> Self {
+impl From<tokio_postgres::error::Error> for Error {
+    fn from(e: tokio_postgres::error::Error) -> Self {
         Self::TokioPostgres { source: e }
     }
 }
@@ -873,6 +874,7 @@ mod classification_tests {
     use crate::projects::ProjectId;
     use crate::projects::error::ProjectDbError;
     use crate::users::RoleDbError;
+    use deadpool_postgres::TimeoutType;
     use geoengine_datatypes::dataset::NamedData;
     use geoengine_error::{ErrorKind, Visibility};
     use geoengine_operators::source::GdalProcessPoolError;
@@ -962,8 +964,8 @@ mod classification_tests {
     #[test]
     fn it_takes_kind_and_transience_of_a_pool_timeout_inside_a_permission_db_error() {
         let error = Error::PermissionDb {
-            source: Box::new(PermissionDbError::Bb8 {
-                source: bb8_postgres::bb8::RunError::TimedOut,
+            source: Box::new(PermissionDbError::PostgresPool {
+                source: PoolError::Timeout(TimeoutType::Wait),
             }),
         };
 

@@ -17,10 +17,7 @@ use crate::permissions::{Permission, RoleId};
 use crate::projects::Symbology;
 use crate::util::postgres::PostgresErrorExt;
 use async_trait::async_trait;
-use bb8_postgres::PostgresConnectionManager;
-use bb8_postgres::bb8::PooledConnection;
-use bb8_postgres::tokio_postgres::Socket;
-use bb8_postgres::tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
+use deadpool_postgres::{Object, Transaction};
 use futures::{StreamExt, TryStreamExt, future, stream, stream::BoxStream};
 use geoengine_datatypes::dataset::{DataId, DatasetId};
 use geoengine_datatypes::error::BoxedResultExt;
@@ -42,7 +39,8 @@ use geoengine_operators::source::{
     MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
 };
 use postgres_types::{FromSql, ToSql};
-use tokio_postgres::Transaction;
+use tokio_postgres::Socket;
+use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 
 #[async_trait]
 pub trait PostgresStorable<Tls>: Send + Sync
@@ -780,17 +778,11 @@ where
     db: PostgresDb<Tls>,
 }
 
-async fn create_gap_free_time_steps<Tls>(
+async fn create_gap_free_time_steps(
     dataset_id: DatasetId,
     query_time: TimeInterval,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<Box<dyn Iterator<Item = Result<TimeInterval>> + Send>>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+    conn: &Object,
+) -> Result<Box<dyn Iterator<Item = Result<TimeInterval>> + Send>> {
     // determine the regularity of the dataset
     let time_dim = resolve_time_dim(dataset_id, conn).await?;
 
@@ -849,17 +841,11 @@ where
     }
 }
 
-async fn resolve_first_time_end_before<Tls>(
+async fn resolve_first_time_end_before(
     dataset_id: DatasetId,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
+    conn: &Object,
     start: TimeInstance,
-) -> Result<TimeInstance>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<TimeInstance> {
     let rows = conn
         .query(
             "
@@ -885,17 +871,11 @@ where
     })
 }
 
-async fn resolve_first_time_start_after<Tls>(
+async fn resolve_first_time_start_after(
     dataset_id: DatasetId,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
+    conn: &Object,
     end: TimeInstance,
-) -> Result<TimeInstance>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<TimeInstance> {
     let rows = conn
         .query(
             "
@@ -922,16 +902,7 @@ where
     })
 }
 
-async fn resolve_time_dim<Tls>(
-    dataset_id: DatasetId,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<TimeDimension>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+async fn resolve_time_dim(dataset_id: DatasetId, conn: &Object) -> Result<TimeDimension> {
     let time_dim: TimeDimension = conn
         .query_one(
             r#"
@@ -946,17 +917,11 @@ where
     Ok(time_dim)
 }
 
-async fn collect_timesteps_in_query<Tls>(
+async fn collect_timesteps_in_query(
     dataset_id: DatasetId,
     query_time: TimeInterval,
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
-) -> Result<Vec<TimeInterval>>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+    conn: &Object,
+) -> Result<Vec<TimeInterval>> {
     let rows = conn
         .query(
             "
@@ -1118,7 +1083,7 @@ where
     /// One part of the answer to `query`: some of its time steps in a row and their files.
     async fn part(
         &self,
-        conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
+        conn: &Object,
         time_steps: Vec<TimeInterval>,
         query: &MultiBandGdalLoadingInfoQueryRectangle,
     ) -> Result<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {

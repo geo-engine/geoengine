@@ -1,15 +1,13 @@
-use bb8_postgres::{
-    PostgresConnectionManager,
-    bb8::{Pool, PooledConnection},
-};
+use deadpool_postgres::{Object, Pool, Transaction};
 use futures::future::BoxFuture;
-use tokio_postgres::{NoTls, Transaction};
+use tokio_postgres::NoTls;
 
 use super::Migration;
 use crate::contexts::migrations::database_migration::tests::create_migration_0015_snapshot;
 use crate::{
-    config::get_config_element, contexts::migrate_database,
-    util::postgres::DatabaseConnectionConfig,
+    config::get_config_element,
+    contexts::migrate_database,
+    util::postgres::{DatabaseConnectionConfig, create_pool},
 };
 
 type Result<T, E = tokio_postgres::Error> = std::result::Result<T, E>;
@@ -488,20 +486,14 @@ pub async fn assert_migration_schema_eq(
 /// Uses [`AssertSchemaEqPopulationConfig`] to control which fields are checked for non-emptiness.
 ///
 async fn assert_schema_eq<'c>(
-    f1: impl FnOnce(
-        PooledConnection<'static, PostgresConnectionManager<NoTls>>,
-    ) -> BoxFuture<'c, PooledConnection<'static, PostgresConnectionManager<NoTls>>>,
-    f2: impl FnOnce(
-        PooledConnection<'static, PostgresConnectionManager<NoTls>>,
-    ) -> BoxFuture<'c, PooledConnection<'static, PostgresConnectionManager<NoTls>>>,
+    f1: impl FnOnce(Object) -> BoxFuture<'c, Object>,
+    f2: impl FnOnce(Object) -> BoxFuture<'c, Object>,
     population_config: AssertSchemaEqPopulationConfig,
 ) {
-    async fn get_pool() -> Pool<PostgresConnectionManager<NoTls>> {
+    fn get_pool() -> Pool {
         let postgres_config = get_config_element::<crate::config::Postgres>().unwrap();
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        Pool::builder().max_size(1).build(pg_mgr).await.unwrap()
+        create_pool(db_config.pg_config(), NoTls, 1)
     }
 
     async fn get_schema(transaction: Transaction<'_>) -> SchemaInfo {
@@ -517,8 +509,8 @@ async fn assert_schema_eq<'c>(
     }
 
     let schema_a = {
-        let pool = get_pool().await;
-        let mut connection = pool.get_owned().await.unwrap();
+        let pool = get_pool();
+        let mut connection = pool.get().await.unwrap();
         connection = f1(connection).await;
         get_schema(
             connection
@@ -532,8 +524,8 @@ async fn assert_schema_eq<'c>(
     };
 
     let schema_b = {
-        let pool = get_pool().await;
-        let mut connection = pool.get_owned().await.unwrap();
+        let pool = get_pool();
+        let mut connection = pool.get().await.unwrap();
         connection = f2(connection).await;
         get_schema(
             connection

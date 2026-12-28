@@ -8,7 +8,7 @@ pub trait TxProcessingGraphRegistry: Send + Sync {
     async fn register_processing_graph_in_tx(
         &self,
         processing_graph: ProcessingGraph,
-        tx: &tokio_postgres::Transaction<'_>,
+        tx: &deadpool_postgres::Transaction<'_>,
     ) -> Result<ProcessingGraphId>;
 }
 

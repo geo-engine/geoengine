@@ -15,7 +15,6 @@ use crate::{
         server::{AppState, ServerInfo, log_server_info, not_found_handler, request_span, routes},
     },
 };
-use bb8_postgres::tokio_postgres::NoTls;
 use futures::StreamExt;
 use geoengine_datatypes::raster::TilingSpecification;
 use geoengine_error::classified_error;
@@ -26,6 +25,7 @@ use geoengine_operators::{
 use snafu::ResultExt;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::runtime::Handle;
+use tokio_postgres::NoTls;
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 

@@ -10,8 +10,8 @@ use crate::{
         UserRegistration, UserSession,
         oidc::{FlatMaybeEncryptedOidcTokens, OidcManager, OidcTokens, UserClaims},
         userdb::{
-            Bb8, CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, RoleDb, RoleDbError,
-            RoleIdDoesNotExist, UserAuth,
+            CannotRevokeRoleThatIsNotAssigned, PermissionDb, Postgres, PostgresPool, RoleDb,
+            RoleDbError, RoleIdDoesNotExist, UserAuth,
         },
     },
     util::{
@@ -21,16 +21,16 @@ use crate::{
     },
 };
 use async_trait::async_trait;
-use bb8_postgres::{
-    PostgresConnectionManager, bb8::Pool, tokio_postgres::Socket,
-    tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
-};
+use deadpool_postgres::{Pool, Transaction};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
 use snafu::{ResultExt, ensure};
-use tokio_postgres::Transaction;
+use tokio_postgres::{
+    Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 use uuid::Uuid;
 
 #[async_trait]
@@ -605,17 +605,11 @@ pub(crate) async fn refresh_oidc_session_tokens(
 /// Returns the identity provider's access token of the session, refreshing it if it expired.
 ///
 /// Returns `None` if the session was not created by an OIDC login, e.g. anonymous sessions.
-pub(crate) async fn oidc_access_token_of_session<Tls>(
-    pool: &Pool<PostgresConnectionManager<Tls>>,
+pub(crate) async fn oidc_access_token_of_session(
+    pool: &Pool,
     oidc_manager: &OidcManager,
     session: SessionId,
-) -> Result<Option<AccessToken>>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<Option<AccessToken>> {
     let mut conn = pool.get().await?;
 
     let tx = conn.build_transaction().start().await?;
@@ -1126,7 +1120,7 @@ where
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
     async fn add_role(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -1155,7 +1149,7 @@ where
     }
 
     async fn load_role_by_name(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8)?;
+        let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let row = conn
             .query_opt("SELECT id FROM roles WHERE name = $1;", &[&role_name])
@@ -1169,7 +1163,7 @@ where
     }
 
     async fn remove_role(&self, role_id: &RoleId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -1188,7 +1182,7 @@ where
     }
 
     async fn assign_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -1215,7 +1209,7 @@ where
     }
 
     async fn revoke_role(&self, role_id: &RoleId, user_id: &UserId) -> Result<(), RoleDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let tx = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -1243,7 +1237,7 @@ where
         &self,
         user_id: &UserId,
     ) -> Result<Vec<RoleDescription>, RoleDbError> {
-        let conn = self.conn_pool.get().await.context(Bb8)?;
+        let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let stmt = conn
             .prepare(

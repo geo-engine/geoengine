@@ -39,7 +39,6 @@ impl Migration for Migration0034PlotsSingleRasterSource {
 
 #[cfg(test)]
 mod tests {
-    use bb8_postgres::{PostgresConnectionManager, bb8::Pool};
     use serde_json::json;
     use tokio_postgres::NoTls;
 
@@ -52,7 +51,7 @@ mod tests {
                 database_migration::tests::create_migration_0015_snapshot, migrations_by_range,
             },
         },
-        util::postgres::DatabaseConnectionConfig,
+        util::postgres::{DatabaseConnectionConfig, create_pool},
     };
 
     use super::*;
@@ -61,9 +60,7 @@ mod tests {
     async fn it_rewrites_plots_with_a_single_raster_source() {
         let postgres_config = get_config_element::<crate::config::Postgres>().unwrap();
         let db_config = DatabaseConnectionConfig::from(postgres_config);
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-
-        let pool = Pool::builder().max_size(1).build(pg_mgr).await.unwrap();
+        let pool = create_pool(db_config.pg_config(), NoTls, 1);
 
         let mut conn = pool.get().await.unwrap();
 

@@ -30,19 +30,17 @@ use crate::{
     util::postgres::{PostgresErrorExt, postgres_error_is_foreign_key_violation},
 };
 use async_trait::async_trait;
-use bb8_postgres::PostgresConnectionManager;
-use bb8_postgres::bb8::PooledConnection;
-use bb8_postgres::tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
+use deadpool_postgres::{Object, Transaction};
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::HashMapTextTextDbType;
 use snafu::ResultExt;
 use std::str::FromStr;
 use std::sync::Arc;
-use tokio_postgres::Transaction;
+use tokio_postgres::{
+    Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 use uuid::Uuid;
 
 #[async_trait]
@@ -976,6 +974,7 @@ where
             .get_or_try_insert_with(id, || {
                 let db = Self {
                     conn_pool: self.conn_pool.clone(),
+                    tls: self.tls,
                     session: self.session.clone(),
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),
@@ -1120,7 +1119,7 @@ where
 
 /// delete all collections without parent collection
 async fn _remove_collections_without_parent_collection(
-    transaction: &tokio_postgres::Transaction<'_>,
+    transaction: &Transaction<'_>,
 ) -> Result<()> {
     // HINT: a recursive delete statement seems reasonable, but hard to implement in postgres
     //       because you have a graph with potential loops
@@ -1150,9 +1149,7 @@ async fn _remove_collections_without_parent_collection(
 
 /// delete all layers without parent collection
 #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
-async fn _remove_layers_without_parent_collection(
-    transaction: &tokio_postgres::Transaction<'_>,
-) -> Result<()> {
+async fn _remove_layers_without_parent_collection(transaction: &Transaction<'_>) -> Result<()> {
     let remove_layers_without_parents_stmt = transaction
         .prepare(
             "DELETE FROM layers
@@ -1273,17 +1270,11 @@ pub async fn insert_layer_collection_with_id(
     Ok(collection_id)
 }
 
-pub async fn insert_collection_parent<Tls>(
-    conn: &PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub async fn insert_collection_parent(
+    conn: &Object,
     collection: &LayerCollectionId,
     parent: &LayerCollectionId,
-) -> Result<()>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<()> {
     let collection_id =
         Uuid::from_str(&collection.0).map_err(|_| crate::error::Error::IdStringMustBeUuid {
             found: collection.0.clone(),

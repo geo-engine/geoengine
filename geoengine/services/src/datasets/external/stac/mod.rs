@@ -661,17 +661,14 @@ mod tests {
 
     #[tokio::test]
     async fn it_injects_the_context_registry_into_independently_initialized_providers() {
-        use bb8_postgres::{PostgresConnectionManager, bb8::Pool};
+        use crate::util::postgres::create_pool;
         use tokio_postgres::NoTls;
 
         // No connection is needed: STAC initialization obtains the registry from
         // its database handle without touching PostgreSQL or a remote STAC API.
-        let pool = Pool::builder().build_unchecked(PostgresConnectionManager::new(
-            tokio_postgres::Config::new(),
-            NoTls,
-        ));
+        let pool = create_pool(tokio_postgres::Config::new(), NoTls, 1);
         let request_registry = StacRequestRegistry::new();
-        let db = crate::contexts::PostgresDb::new(
+        let db = crate::contexts::PostgresDb::<NoTls>::new(
             pool,
             crate::users::UserSession::admin_session(),
             Arc::new(crate::layers::provider_registry::DataConnectorRegistry::default()),

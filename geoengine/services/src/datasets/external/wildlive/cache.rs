@@ -5,11 +5,11 @@ use super::{
     request_auth::WildliveAuthScope,
 };
 use async_trait::async_trait;
-use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
 use chrono::{NaiveDate, Utc};
+use deadpool_postgres::{Object, Transaction};
 use geoengine_datatypes::{dataset::DataProviderId, error::BoxedResultExt};
 use tokio_postgres::{
-    Socket, Transaction,
+    Socket,
     tls::{MakeTlsConnect, TlsConnect},
 };
 use wkt::to_wkt::ToWkt;
@@ -366,18 +366,12 @@ pub(crate) async fn delete_old_cached_captures(
     Ok(())
 }
 
-pub(crate) async fn has_projects<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn has_projects(
+    connection: Object,
     provider_id: DataProviderId,
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
-) -> Result<bool>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<bool> {
     let exists = connection
         .query_one(
             "
@@ -399,19 +393,13 @@ where
     Ok(exists)
 }
 
-pub(crate) async fn has_stations<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn has_stations(
+    connection: Object,
     provider_id: DataProviderId,
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<bool>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<bool> {
     let exists = connection
         .query_one(
             "
@@ -434,19 +422,13 @@ where
     Ok(exists)
 }
 
-pub(crate) async fn has_captures<Tls>(
-    connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
+pub(crate) async fn has_captures(
+    connection: Object,
     provider_id: DataProviderId,
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<bool>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+) -> Result<bool> {
     let exists = connection
         .query_one(
             "

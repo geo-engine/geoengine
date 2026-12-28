@@ -7,9 +7,9 @@ use crate::projects::{ProjectId, STRectangle};
 use crate::users::UserId;
 use crate::util::Identifier;
 use crate::util::server::AppState;
-use bb8_postgres::tokio_postgres::NoTls;
 use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Serialize};
+use tokio_postgres::NoTls;
 use utoipa::ToSchema;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, ToSchema)]

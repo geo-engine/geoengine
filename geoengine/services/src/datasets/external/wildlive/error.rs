@@ -35,9 +35,9 @@ pub enum WildliveError {
         "Unexpected execution error: Please contact the system administrator"
     )]
     UnexpectedExecution { source: Box<dyn ErrorSource> },
-    #[error(with = crate::error::bb8_classification, "Cannot get a database connection")]
+    #[error(with = crate::error::pool_classification, "Cannot get a database connection")]
     DatabaseConnection {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+        source: deadpool_postgres::PoolError,
     },
     #[error(internal, "Unable to create temporary directory: {source}")]
     TempDirCreation { source: std::io::Error },

@@ -13,11 +13,9 @@ use crate::layers::listing::{
     SearchParameters, SearchType, SearchTypes,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::postgres::{DatabaseConnectionConfig, POOL_MAX_SIZE, create_pool};
 use async_trait::async_trait;
-use bb8_postgres::PostgresConnectionManager;
-use bb8_postgres::bb8::{Pool, PooledConnection};
-use bb8_postgres::tokio_postgres::NoTls;
+use deadpool_postgres::{Object, Pool};
 use geoengine_datatypes::collections::VectorDataType;
 use geoengine_datatypes::dataset::{DataId, DataProviderId, LayerId};
 use geoengine_datatypes::primitives::CacheTtlSeconds;
@@ -42,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use snafu::ensure;
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use tokio_postgres::NoTls;
 
 pub const GFBIO_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0x907f_9f5b_0304_4a0e_a5ef_28de_62d1_c0f9);
@@ -104,7 +103,7 @@ pub struct GfbioAbcdDataProvider {
     name: String,
     description: String,
     db_config: DatabaseConnectionConfig,
-    pool: Pool<PostgresConnectionManager<NoTls>>,
+    pool: Pool,
     column_hash_to_name: HashMap<String, String>,
     column_name_to_hash: HashMap<String, String>,
     cache_ttl: Option<CacheTtlSeconds>,
@@ -120,8 +119,7 @@ impl GfbioAbcdDataProvider {
         db_config: DatabaseConnectionConfig,
         cache_ttl: Option<CacheTtlSeconds>,
     ) -> Result<Self> {
-        let pg_mgr = PostgresConnectionManager::new(db_config.pg_config(), NoTls);
-        let pool = Pool::builder().build(pg_mgr).await?;
+        let pool = create_pool(db_config.pg_config(), NoTls, POOL_MAX_SIZE);
 
         let (column_hash_to_name, column_name_to_hash) =
             Self::resolve_columns(&pool.get().await?, &db_config.schema).await?;
@@ -138,7 +136,7 @@ impl GfbioAbcdDataProvider {
     }
 
     pub async fn resolve_columns(
-        conn: &PooledConnection<'_, PostgresConnectionManager<NoTls>>,
+        conn: &Object,
         schema: &str,
     ) -> Result<(HashMap<String, String>, HashMap<String, String>)> {
         let stmt = conn
@@ -188,7 +186,7 @@ impl GfbioAbcdDataProvider {
         id: &DataId,
         surrogate_key: i32,
         column_name_to_hash: &HashMap<String, String>,
-        conn: &PooledConnection<'_, PostgresConnectionManager<NoTls>>,
+        conn: &Object,
         schema: &str,
     ) -> Result<ProvenanceOutput> {
         let stmt = conn
@@ -667,7 +665,6 @@ mod tests {
     use crate::layers::layer::ProviderLayerCollectionId;
     use crate::util::tests::MockQueryContext;
     use crate::{ge_context, test_data};
-    use bb8_postgres::bb8::ManageConnection;
     use futures::StreamExt;
     use geoengine_datatypes::collections::{ChunksEqualIgnoringCacheHint, MultiPointCollection};
     use geoengine_datatypes::dataset::ExternalDataId;
@@ -687,8 +684,7 @@ mod tests {
             .password(&db_config.password)
             .host(&db_config.host)
             .dbname(&db_config.database);
-        let pg_mgr = PostgresConnectionManager::new(pg_config, NoTls);
-        let conn = pg_mgr.connect().await.unwrap();
+        let conn = create_pool(pg_config, NoTls, 1).get().await.unwrap();
 
         let mut sql = String::new();
         File::open(test_data!("gfbio/test_data.sql"))
@@ -717,8 +713,7 @@ mod tests {
             .password(&db_config.password)
             .host(&db_config.host)
             .dbname(&db_config.database);
-        let pg_mgr = PostgresConnectionManager::new(pg_config, NoTls);
-        let conn = pg_mgr.connect().await.unwrap();
+        let conn = create_pool(pg_config, NoTls, 1).get().await.unwrap();
 
         conn.batch_execute(&format!("DROP SCHEMA {schema} CASCADE;"))
             .await

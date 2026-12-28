@@ -9,7 +9,7 @@ use crate::processing_graphs::processing_graph::{ProcessingGraph, ProcessingGrap
 use crate::projects::LoadVersion;
 use crate::projects::ProjectLayer;
 use crate::projects::VecUpdate;
-use crate::projects::error::{AccessFailed, Bb8, InvalidProcessingGraph, ProjectNotFound};
+use crate::projects::error::{AccessFailed, InvalidProcessingGraph, PostgresPool, ProjectNotFound};
 use crate::projects::parse_layer_uuid;
 use crate::projects::{
     CreateProject, Project, ProjectDb, ProjectId, ProjectListOptions, ProjectListing,
@@ -18,16 +18,16 @@ use crate::projects::{
 use crate::users::UserId;
 use crate::util::Identifier;
 use async_trait::async_trait;
-use bb8_postgres::tokio_postgres::Transaction;
-use bb8_postgres::{
-    tokio_postgres::Socket, tokio_postgres::tls::MakeTlsConnect, tokio_postgres::tls::TlsConnect,
-};
+use deadpool_postgres::Transaction;
 use geoengine_datatypes::dataset::{DataProviderId, LayerId};
 use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::HashMapTextTextDbType;
 use snafu::{ResultExt, ensure};
 use std::collections::HashMap;
-use tokio_postgres::Row;
+use tokio_postgres::{
+    Row, Socket,
+    tls::{MakeTlsConnect, TlsConnect},
+};
 use uuid::Uuid;
 
 #[async_trait]
@@ -42,7 +42,7 @@ where
         &self,
         options: ProjectListOptions,
     ) -> Result<Vec<ProjectListing>, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -81,7 +81,7 @@ where
     }
 
     async fn create_project(&self, create: CreateProject) -> Result<ProjectId, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let project: Project = Project::from_create_project(create);
 
@@ -131,7 +131,7 @@ where
 
     #[allow(clippy::too_many_lines)]
     async fn update_project(&self, update: UpdateProject) -> Result<Project, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
@@ -164,7 +164,7 @@ where
     }
 
     async fn delete_project(&self, project: ProjectId) -> Result<(), ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Owner, &trans)
@@ -191,7 +191,7 @@ where
         project: ProjectId,
         version: LoadVersion,
     ) -> Result<Project, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
@@ -290,7 +290,7 @@ where
     }
 
     async fn load_project_layer(&self, layer: &LayerId) -> Result<ProjectLayer, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         let layer_not_found = || ProjectDbError::LayerNotFound {
@@ -320,7 +320,7 @@ where
         &self,
         project: ProjectId,
     ) -> Result<Vec<ProjectVersion>, ProjectDbError> {
-        let mut conn = self.conn_pool.get().await.context(Bb8)?;
+        let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
         let trans = conn.build_transaction().start().await.context(Postgres)?;
 
         self.ensure_permission_in_tx(project.into(), Permission::Read, &trans)
@@ -651,7 +651,7 @@ async fn load_update_processing_graphs(
 }
 
 pub async fn project_listings_from_rows(
-    tx: &tokio_postgres::Transaction<'_>,
+    tx: &Transaction<'_>,
     project_rows: Vec<Row>,
 ) -> Result<Vec<ProjectListing>, ProjectDbError> {
     let mut project_listings = vec![];

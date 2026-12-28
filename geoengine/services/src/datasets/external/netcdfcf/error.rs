@@ -235,9 +235,9 @@ pub enum NetCdfCf4DProviderError {
     #[error(internal, "Cannot serialize layer collection definition: {source}")]
     CannotSerializeLayerCollection { source: serde_json::Error },
 
-    #[error(with = crate::error::bb8_classification, "Cannot get database connection: {source}")]
+    #[error(with = crate::error::pool_classification, "Cannot get database connection: {source}")]
     DatabaseConnection {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+        source: deadpool_postgres::PoolError,
     },
 
     #[error(internal, "Cannot start database transaction: {source}")]

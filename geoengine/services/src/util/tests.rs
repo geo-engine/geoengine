@@ -34,12 +34,11 @@ use crate::{
     },
     util::{
         Identifier,
-        postgres::DatabaseConnectionConfig,
+        postgres::{DatabaseConnectionConfig, create_pool},
         server::{AppState, ServerInfo},
     },
 };
 use axum::http::Method;
-use bb8_postgres::{PostgresConnectionManager, bb8::ManageConnection};
 use flexi_logger::Logger;
 use futures_util::Future;
 use geoengine_datatypes::{
@@ -1154,8 +1153,8 @@ pub(crate) async fn setup_db() -> (OwnedSemaphorePermit, DatabaseConnectionConfi
     };
 
     // generate schema with prior connection
-    PostgresConnectionManager::new(db_config.pg_config(), NoTls)
-        .connect()
+    create_pool(db_config.pg_config(), NoTls, 1)
+        .get()
         .await
         .unwrap()
         .batch_execute(&format!("CREATE SCHEMA {};", db_config.schema))
@@ -1169,8 +1168,8 @@ pub(crate) async fn setup_db() -> (OwnedSemaphorePermit, DatabaseConnectionConfi
 pub(crate) async fn tear_down_db(pg_config: tokio_postgres::Config, schema: &str) {
     // generate schema with prior connection
     // TODO: backoff and retry if no connections slot are available
-    PostgresConnectionManager::new(pg_config, NoTls)
-        .connect()
+    create_pool(pg_config, NoTls, 1)
+        .get()
         .await
         .unwrap()
         .batch_execute(&format!("DROP SCHEMA {schema} CASCADE;"))

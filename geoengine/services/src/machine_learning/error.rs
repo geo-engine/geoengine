@@ -15,9 +15,9 @@ pub enum MachineLearningError {
     InvalidModelNamespace { name: MlModelName },
     #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
-    #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]
-    Bb8 {
-        source: bb8_postgres::bb8::RunError<tokio_postgres::Error>,
+    #[error(with = crate::error::pool_classification, "An unexpected database error occurred.")]
+    PostgresPool {
+        source: deadpool_postgres::PoolError,
     },
     #[error(label, "An underlying MachineLearningError occured: {source}")]
     MachineLearning {
@@ -25,8 +25,8 @@ pub enum MachineLearningError {
     },
 }
 
-impl From<bb8_postgres::tokio_postgres::error::Error> for MachineLearningError {
-    fn from(e: bb8_postgres::tokio_postgres::error::Error) -> Self {
+impl From<tokio_postgres::error::Error> for MachineLearningError {
+    fn from(e: tokio_postgres::error::Error) -> Self {
         Self::Postgres { source: e }
     }
 }
