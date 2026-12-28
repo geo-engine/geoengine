@@ -1767,7 +1767,9 @@ fn report_status(
     read: ReadId,
     reported: &mut ReportedThrottles<'_>,
 ) {
-    if let Some(throttle) = *status_rx.borrow_and_update() {
+    // a statement of its own, so that the channel is not locked while the listener runs
+    let throttle = *status_rx.borrow_and_update();
+    if let Some(throttle) = throttle {
         reported.report(read, throttle);
     }
 }
