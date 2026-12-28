@@ -117,7 +117,10 @@ pub struct OgrSourceDataset {
 }
 
 impl OgrSourceDataset {
-    #[allow(clippy::ref_option)]
+    #[expect(
+        clippy::ref_option,
+        reason = "the callers have a reference to an `Option`"
+    )]
     pub fn project_columns(&mut self, attribute_projection: &Option<Vec<String>>) {
         if let Some(columns) = self.columns.as_mut() {
             columns.project_columns(attribute_projection);
@@ -244,7 +247,10 @@ pub struct OgrSourceColumnSpec {
 }
 
 impl OgrSourceColumnSpec {
-    #[allow(clippy::ref_option)]
+    #[expect(
+        clippy::ref_option,
+        reason = "the callers have a reference to an `Option`"
+    )]
     pub fn project_columns(&mut self, attribute_projection: &Option<Vec<String>>) {
         let attributes: HashSet<&String> =
             if let Some(attribute_projection) = attribute_projection.as_ref() {
@@ -693,7 +699,10 @@ impl FeaturesProvider<'_> {
             "<"
         };
 
-        #[allow(clippy::match_same_arms)]
+        #[expect(
+            clippy::match_same_arms,
+            reason = "one arm per time type, in the order of the enum"
+        )]
         match time_type {
             OgrSourceDatasetTimeType::None => None,
             OgrSourceDatasetTimeType::Start {
@@ -776,7 +785,10 @@ impl FeaturesProvider<'_> {
                     start = escape_literal(s.start()),
                 )
             }
-            #[allow(clippy::float_cmp)]
+            #[expect(
+                clippy::float_cmp,
+                reason = "only identical bounds are a single number"
+            )]
             StringOrNumberRange::Float(n) if n.start() == n.end() => format!(
                 "({attribute} = {start})",
                 attribute = attribute,
@@ -819,7 +831,10 @@ impl FeaturesProvider<'_> {
                     start = escape_literal(s.start()),
                 )
             }
-            #[allow(clippy::float_cmp)]
+            #[expect(
+                clippy::float_cmp,
+                reason = "only identical bounds are a single number"
+            )]
             StringOrNumberRange::Float(n) if n.start() == n.end() => format!(
                 "CAST({attribute} as float(8)) = {start}",
                 attribute = attribute,
@@ -898,7 +913,10 @@ where
         .await?
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: refactor to reduce arguments"
+    )]
     async fn compute_batch_future(
         dataset_iterator: Arc<Mutex<OgrDatasetIterator>>,
         dataset_information: Arc<OgrSourceDataset>,
@@ -1152,7 +1170,10 @@ where
         Ok((data_types, feature_collection_builder))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: refactor to reduce arguments"
+    )]
     fn compute_batch(
         feature_iterator: &mut OgrDatasetIterator,
         feature_collection_builder: FeatureCollectionBuilder<G>,
@@ -1205,7 +1226,6 @@ where
         builder.build().map_err(Into::into)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn convert_field_value(
         data_type: FeatureDataType,
         field: Result<Option<FieldValue>, GdalError>,
@@ -1214,7 +1234,6 @@ where
     ) -> Result<FeatureDataValue> {
         match data_type {
             FeatureDataType::Text => {
-                #[allow(clippy::match_same_arms)]
                 let text_option = match field {
                     Ok(Some(FieldValue::IntegerValue(v))) => Some(v.to_string()),
                     Ok(Some(FieldValue::Integer64Value(v))) => Some(v.to_string()),
@@ -1233,7 +1252,6 @@ where
                 Ok(FeatureDataValue::NullableText(text_option))
             }
             FeatureDataType::Float => {
-                #[allow(clippy::match_same_arms)]
                 let value_option = match field {
                     Ok(Some(FieldValue::IntegerValue(v))) => Some(f64::from(v)),
                     Ok(Some(FieldValue::StringValue(s))) => f64::from_str(&s).ok(),
@@ -1249,7 +1267,6 @@ where
                 Ok(FeatureDataValue::NullableFloat(value_option))
             }
             FeatureDataType::Int => {
-                #[allow(clippy::match_same_arms)]
                 let value_option = match field {
                     Ok(Some(FieldValue::IntegerValue(v))) => Some(i64::from(v)),
                     Ok(Some(FieldValue::Integer64Value(v))) => Some(v),
@@ -1266,7 +1283,6 @@ where
                 Ok(FeatureDataValue::NullableInt(value_option))
             }
             FeatureDataType::Category => {
-                #[allow(clippy::match_same_arms)]
                 let _value_option: Option<u8> = match field {
                     Ok(None) => None,
                     Ok(Some(v)) => error_spec.on_error(Error::OgrColumnFieldTypeMismatch {
@@ -1279,7 +1295,6 @@ where
                 Err(Error::InvalidFeatureDataType) // TODO: ?
             }
             FeatureDataType::Bool => {
-                #[allow(clippy::match_same_arms)]
                 let value_option = match field {
                     Ok(Some(FieldValue::IntegerValue(v))) => Some(v != 0),
                     Ok(Some(FieldValue::Integer64Value(v))) => Some(v != 0),
@@ -1310,8 +1325,14 @@ where
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::ref_option)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "TODO: refactor to reduce arguments"
+    )]
+    #[expect(
+        clippy::ref_option,
+        reason = "the callers have a reference to an `Option`"
+    )]
     fn add_feature_to_batch(
         error_spec: OgrSourceErrorSpec,
         default_geometry: &Option<G>,

@@ -1,4 +1,4 @@
-#![allow(clippy::print_stderr, clippy::print_stdout)] // okay in CLI
+#![expect(clippy::print_stdout, reason = "okay in CLI")]
 
 use crate::api::apidoc::api_specs;
 use clap::Parser;
