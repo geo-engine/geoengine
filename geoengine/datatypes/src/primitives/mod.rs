@@ -5,6 +5,8 @@ mod datetime;
 mod db_types;
 mod error;
 mod feature_data;
+mod finite_bounding_box;
+mod finite_coordinate;
 mod geometry;
 mod line;
 mod measurement;
@@ -33,6 +35,8 @@ pub use feature_data::{
     FeatureDataType, FeatureDataValue, FloatDataRef, FloatOptionsIter, FloatOptionsParIter,
     IntDataRef, TextDataRef,
 };
+pub use finite_bounding_box::FiniteBoundingBox2D;
+pub use finite_coordinate::FiniteCoordinate2D;
 pub use geometry::{AsGeo, AsGeoOption, Geometry, GeometryRef, TypedGeometry};
 pub use line::Line;
 pub use measurement::{ClassificationMeasurement, ContinuousMeasurement, Measurement};

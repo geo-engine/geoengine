@@ -3168,6 +3168,16 @@ impl TryFrom<VectorJoin> for OperatorsVectorJoin {
 /// There, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.
 /// These circles then pose a decluttered view of the data, e.g., via a WFS endpoint.
 ///
+/// ## Aggregate Types
+///
+/// The following describes how the values of all points in a circle are aggregated.
+/// Missing values are ignored.
+///
+/// - `meanNumber`: The mean of all numbers.
+/// - `stringSample`: Up to three different texts or dates, separated by commas.
+///   They are a random sample in which frequent values are more likely.
+///   The same points in a circle always lead to the same sample, regardless of their order.
+///
 /// ## Errors
 ///
 /// If the source value `vector` is not a point collection, an error is thrown.
@@ -3181,18 +3191,19 @@ impl TryFrom<VectorJoin> for OperatorsVectorJoin {
         "params": {
             "minRadiusPx": 8.0,
             "deltaPx": 1.0,
+            "resolution": 0.5,
             "radiusColumn": "__radius",
             "countColumn": "__count",
             "columnAggregates": {
-            "mean_population": {
-                "columnName": "population",
-                "aggregateType": "MeanNumber",
-                "measurement": { "type": "unitless" }
-            },
-            "sample_names": {
-                "columnName": "name",
-                "aggregateType": "StringSample"
-            }
+                "population": {
+                    "columnName": "mean_population",
+                    "aggregateType": "meanNumber",
+                    "measurement": { "type": "unitless" }
+                },
+                "name": {
+                    "columnName": "sample_names",
+                    "aggregateType": "stringSample"
+                }
             }
         },
         "sources": {
@@ -3230,20 +3241,20 @@ pub struct VisualPointClusteringParameters {
     #[schema(examples("__count"))]
     pub count_column: String,
     /// Map of source columns to aggregation definitions used for clustered output attributes.
-    #[schema(examples(json!({ "mean_population": { "columnName": "population", "aggregateType": "MeanNumber", "measurement": { "type": "unitless" } } }))) ]
+    #[schema(examples(json!({ "population": { "columnName": "mean_population", "aggregateType": "meanNumber", "measurement": { "type": "unitless" } } }))) ]
     pub column_aggregates: std::collections::HashMap<String, AttributeAggregateDef>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AttributeAggregateDef {
-    /// Name of the source column to aggregate.
-    #[schema(examples("population", "name"))]
+    /// Name of the output column that stores the aggregated values.
+    #[schema(examples("mean_population", "sample_names"))]
     pub column_name: String,
     /// Aggregation function applied to the source column.
     #[schema(examples("meanNumber", "stringSample"))]
     pub aggregate_type: AttributeAggregateType,
-    /// Optional measurement metadata for the aggregated result.
+    /// Optional measurement metadata for the aggregated result. If unset, it is taken from the source column.
     #[schema(examples(json!({ "type": "unitless" }))) ]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measurement: Option<Measurement>,

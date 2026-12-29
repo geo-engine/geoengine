@@ -34,7 +34,7 @@ import {
  */
 export interface AttributeAggregateDef {
     /**
-     * Name of the source column to aggregate.
+     * Name of the output column that stores the aggregated values.
      */
     columnName: string;
     /**
@@ -42,7 +42,7 @@ export interface AttributeAggregateDef {
      */
     aggregateType: AttributeAggregateType;
     /**
-     * Optional measurement metadata for the aggregated result.
+     * Optional measurement metadata for the aggregated result. If unset, it is taken from the source column.
      */
     measurement?: Measurement | null;
 }

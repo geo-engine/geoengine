@@ -29,9 +29,9 @@ class AttributeAggregateDef(BaseModel):
     """
     AttributeAggregateDef
     """ # noqa: E501
-    column_name: StrictStr = Field(description="Name of the source column to aggregate.", alias="columnName")
+    column_name: StrictStr = Field(description="Name of the output column that stores the aggregated values.", alias="columnName")
     aggregate_type: AttributeAggregateType = Field(description="Aggregation function applied to the source column.", alias="aggregateType")
-    measurement: Optional[Measurement] = Field(default=None, description="Optional measurement metadata for the aggregated result.")
+    measurement: Optional[Measurement] = Field(default=None, description="Optional measurement metadata for the aggregated result. If unset, it is taken from the source column.")
     __properties: ClassVar[List[str]] = ["columnName", "aggregateType", "measurement"]
 
     model_config = ConfigDict(

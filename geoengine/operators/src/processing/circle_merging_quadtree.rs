@@ -23,14 +23,17 @@ fn weighted_mean(a_value: f64, a_n: usize, b_value: f64, b_n: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
+        aggregates::PointAttributes,
         circle_of_points::CircleOfPoints,
-        circle_radius_model::{CircleRadiusModel, LogScaledRadius},
+        circle_radius_model::LogScaledRadius,
         grid::Grid,
-        quadtree::CircleMergingQuadtree,
+        quadtree::{CircleMergingQuadtree, MAX_ITEMS_PER_NODE},
         *,
     };
     use geoengine_datatypes::{
-        primitives::{AxisAlignedRectangle, BoundingBox2D, Circle, Coordinate2D, TimeInterval},
+        primitives::{
+            AxisAlignedRectangle, BoundingBox2D, Coordinate2D, FiniteBoundingBox2D, TimeInterval,
+        },
         util::{NonNegativeFiniteF64, PositiveFiniteF64},
     };
     use rand::{RngExt, SeedableRng, rngs::SmallRng, seq::SliceRandom};
@@ -40,19 +43,21 @@ mod tests {
     fn cluster(points: &[Coordinate2D], bounds: BoundingBox2D) -> Vec<CircleOfPoints> {
         let radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(10.),
-            NonNegativeFiniteF64::new_unchecked(1.),
+            NonNegativeFiniteF64::ONE,
         );
 
-        let mut grid = Grid::new(bounds, radius_model);
+        let bounds = FiniteBoundingBox2D::try_from(bounds).unwrap();
+
+        let mut grid = Grid::new(bounds, radius_model).unwrap();
         for point in points {
-            grid.insert(CircleOfPoints::new_with_one_point(
-                Circle::from_coordinate(point, radius_model.min_radius()),
+            grid.insert(
+                (*point).try_into().unwrap(),
                 TimeInterval::default(),
-                Default::default(),
-            ));
+                PointAttributes::default(),
+            );
         }
 
-        let mut quadtree = CircleMergingQuadtree::new(bounds, radius_model, 1);
+        let mut quadtree = CircleMergingQuadtree::new(bounds, radius_model, MAX_ITEMS_PER_NODE);
         for circle in grid.drain() {
             quadtree.insert_circle(circle);
         }
@@ -103,7 +108,8 @@ mod tests {
             for (i, a) in circles.iter().enumerate() {
                 for b in &circles[i + 1..] {
                     assert!(
-                        !a.circle.intersects_with_epsilon(&b.circle, 1.),
+                        !a.circle
+                            .intersects_with_epsilon(&b.circle, NonNegativeFiniteF64::ONE),
                         "{a:?} and {b:?} overlap in {bounds:?}"
                     );
                 }
@@ -122,7 +128,7 @@ mod tests {
             for point in &points {
                 let distance = circles
                     .iter()
-                    .map(|c| c.circle.center().euclidean_distance(point) - c.circle.radius())
+                    .map(|c| c.circle.center_distance(point))
                     .fold(f64::INFINITY, f64::min);
 
                 assert!(
@@ -148,7 +154,8 @@ mod tests {
             for (a, b) in expected.iter().zip(&shuffled) {
                 assert_eq!(a.number_of_points, b.number_of_points);
                 // the order of the merges in a grid cell only affects the rounding
-                assert!(a.circle.center().euclidean_distance(&b.circle.center()) < 1e-6);
+                let (a, b) = (a.circle.center(), b.circle.center());
+                assert!(Coordinate2D::from(a).euclidean_distance(&b.into()) < 1e-6);
             }
         }
     }

@@ -1,8 +1,15 @@
 use std::collections::VecDeque;
 
-use geoengine_datatypes::primitives::{BoundingBox2D, Circle, Coordinate2D, TimeInterval};
+use geoengine_datatypes::primitives::{
+    Circle, FiniteBoundingBox2D, FiniteCoordinate2D, TimeInterval,
+};
 
 use super::{circle_of_points::CircleOfPoints, circle_radius_model::CircleRadiusModel, node::Node};
+
+/// The number of circles in a leaf before it is split.
+/// Comparing a few circles is faster than descending further:
+/// in benchmarks, 16 to 64 were about equally fast and took almost half the time of 1.
+pub const MAX_ITEMS_PER_NODE: usize = 16;
 
 #[derive(Debug)]
 pub struct CircleMergingQuadtree<C: CircleRadiusModel> {
@@ -28,7 +35,11 @@ impl<C> CircleMergingQuadtree<C>
 where
     C: CircleRadiusModel,
 {
-    pub fn new(bounds: BoundingBox2D, circle_radius_model: C, max_items_per_node: usize) -> Self {
+    pub fn new(
+        bounds: FiniteBoundingBox2D,
+        circle_radius_model: C,
+        max_items_per_node: usize,
+    ) -> Self {
         CircleMergingQuadtree {
             head: Box::new(Node::new(bounds)),
             circle_radius_model,
@@ -36,11 +47,11 @@ where
         }
     }
 
-    pub fn insert(&mut self, coordinate: &Coordinate2D) {
+    pub fn insert(&mut self, coordinate: FiniteCoordinate2D) {
         let new_circle = CircleOfPoints::new_with_one_point(
-            Circle::from_coordinate(coordinate, self.circle_radius_model.min_radius()),
+            Circle::new(coordinate, self.circle_radius_model.min_radius().into()),
             TimeInterval::default(),
-            Default::default(), // TODO: allow inserting attribute data
+            Vec::new(),
         );
 
         self.insert_circle(new_circle);
@@ -55,22 +66,21 @@ where
         }
     }
 
+    /// Insert a circle and merge it with all circles it overlaps.
+    ///
+    /// The center must be inside of the bounds of the tree, otherwise overlaps can be missed.
+    /// Merged circles stay inside, since their center lies between the centers of their parts.
     pub fn insert_circle(&mut self, new_circle: CircleOfPoints) {
-        let mut insert_attempt = self.head.try_insert(
-            new_circle,
-            self.circle_radius_model.delta(),
-            self.max_items_per_node,
-        );
+        let mut new_circle = new_circle;
 
-        while let Err((circle1, circle2)) = insert_attempt {
-            let mut new_circle = circle1;
-            new_circle.merge(&circle2, &self.circle_radius_model);
-            insert_attempt = self.head.try_insert(
-                new_circle,
-                self.circle_radius_model.delta(),
-                self.max_items_per_node,
-            );
+        while let Some(overlapping_circle) = self
+            .head
+            .remove_overlapping(&new_circle, self.circle_radius_model.delta())
+        {
+            new_circle.merge(&overlapping_circle, &self.circle_radius_model);
         }
+
+        self.head.insert(new_circle, self.max_items_per_node);
     }
 
     pub fn iter_rectangles(&self) -> RectangleIter<'_> {
@@ -107,8 +117,8 @@ impl Iterator for IntoIter {
                     return Some(circle);
                 }
                 None => {
-                    if let Some(link) = node.link {
-                        self.stack.append(&mut (link as Box<[_]>).into_vec());
+                    if let Some(quarters) = node.quarters {
+                        self.stack.extend(quarters.into_iter().rev());
                     }
                     top_node = self.stack.pop();
                 }
@@ -147,9 +157,8 @@ impl Iterator for Iter<'_> {
         while let Some(node) = top_node {
             self.output.append(&mut node.circles.clone());
 
-            if let Some(ref quad_reference) = node.link {
-                self.stack
-                    .extend_from_slice(&quad_reference.iter().collect::<Vec<&Node>>());
+            if let Some(quarters) = &node.quarters {
+                self.stack.extend(quarters.iter().rev());
             }
 
             if self.output.is_empty() {
@@ -164,14 +173,12 @@ impl Iterator for Iter<'_> {
 }
 
 impl<'a> Iterator for RectangleIter<'a> {
-    type Item = &'a BoundingBox2D;
+    type Item = &'a FiniteBoundingBox2D;
 
     fn next(&mut self) -> Option<Self::Item> {
         self.stack.pop_front().map(|node| {
-            if let Some(ref link) = node.link {
-                for child_node in link {
-                    self.stack.push_back(child_node);
-                }
+            if let Some(quarters) = &node.quarters {
+                self.stack.extend(quarters.iter());
             }
 
             &node.rectangle
@@ -182,31 +189,39 @@ impl<'a> Iterator for RectangleIter<'a> {
 #[cfg(test)]
 mod test {
     use crate::processing::circle_merging_quadtree::circle_radius_model::LogScaledRadius;
+    use geoengine_datatypes::primitives::{BoundingBox2D, Coordinate2D};
     use geoengine_datatypes::util::{NonNegativeFiniteF64, PositiveFiniteF64};
 
     use super::*;
-    use std::{cmp::Ordering, num::NonZeroUsize};
+    use std::num::NonZeroUsize;
+
+    fn bounds_around(x: f64, y: f64, half_size: f64) -> FiniteBoundingBox2D {
+        BoundingBox2D::new_from_center(Coordinate2D::new(x, y), half_size, half_size)
+            .unwrap()
+            .try_into()
+            .unwrap()
+    }
 
     #[test]
     fn insert_single_item() {
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
-        let mut tree = CircleMergingQuadtree::new(
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap(),
-            circle_radius_model,
-            1,
-        );
+        let mut tree =
+            CircleMergingQuadtree::new(bounds_around(100.0, 100.0, 100.0), circle_radius_model, 1);
 
-        let p1 = Coordinate2D::new(0.0, 0.0);
-        tree.insert(&p1);
+        let p1 = FiniteCoordinate2D::new_unchecked(0.0, 0.0);
+        tree.insert(p1);
 
         let mut iter = tree.into_iter();
         assert_eq!(
             Some(
                 CircleOfPoints::new(
-                    Circle::new(0.0, 0.0, 5.0),
+                    Circle::new(
+                        FiniteCoordinate2D::new_unchecked(0.0, 0.0),
+                        NonNegativeFiniteF64::new_unchecked(5.0)
+                    ),
                     1,
                     TimeInterval::default(),
                     Default::default()
@@ -221,20 +236,20 @@ mod test {
 
     #[test]
     fn insert_two_items_merge() {
-        let points = vec![Coordinate2D::new(50.0, 50.0), Coordinate2D::new(50.0, 50.0)];
+        let points = vec![
+            FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+        ];
         let points_size = NonZeroUsize::new(points.len()).unwrap();
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
-        let mut tree = CircleMergingQuadtree::new(
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap(),
-            circle_radius_model,
-            1,
-        );
+        let mut tree =
+            CircleMergingQuadtree::new(bounds_around(100.0, 100.0, 100.0), circle_radius_model, 1);
 
-        for p in &points {
+        for p in points {
             tree.insert(p);
         }
 
@@ -243,9 +258,8 @@ mod test {
             Some(
                 CircleOfPoints::new(
                     Circle::new(
-                        50.0,
-                        50.0,
-                        circle_radius_model.calculate_radius(points_size)
+                        FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+                        circle_radius_model.calculate_radius(points_size).into()
                     ),
                     points_size.get(),
                     TimeInterval::default(),
@@ -261,20 +275,20 @@ mod test {
 
     #[test]
     fn insert_two_items_merge_with_move() {
-        let points = vec![Coordinate2D::new(48.0, 48.0), Coordinate2D::new(50.0, 50.0)];
+        let points = vec![
+            FiniteCoordinate2D::new_unchecked(48.0, 48.0),
+            FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+        ];
         let points_size = NonZeroUsize::new(points.len()).unwrap();
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
-        let mut tree = CircleMergingQuadtree::new(
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap(),
-            circle_radius_model,
-            1,
-        );
+        let mut tree =
+            CircleMergingQuadtree::new(bounds_around(100.0, 100.0, 100.0), circle_radius_model, 1);
 
-        for p in &points {
+        for p in points {
             tree.insert(p);
         }
 
@@ -283,9 +297,8 @@ mod test {
             Some(
                 CircleOfPoints::new(
                     Circle::new(
-                        49.0,
-                        49.0,
-                        circle_radius_model.calculate_radius(points_size)
+                        FiniteCoordinate2D::new_unchecked(49.0, 49.0),
+                        circle_radius_model.calculate_radius(points_size).into()
                     ),
                     points_size.get(),
                     TimeInterval::default(),
@@ -302,25 +315,22 @@ mod test {
     #[test]
     fn insert_five_items_merge() {
         let points = vec![
-            Coordinate2D::new(20.0, 50.0),
-            Coordinate2D::new(20.0, 50.0),
-            Coordinate2D::new(20.0, 50.0),
-            Coordinate2D::new(20.0, 50.0),
-            Coordinate2D::new(20.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(20.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(20.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(20.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(20.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(20.0, 50.0),
         ];
         let points_size = points.len();
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
-        let mut tree = CircleMergingQuadtree::new(
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap(),
-            circle_radius_model,
-            1,
-        );
+        let mut tree =
+            CircleMergingQuadtree::new(bounds_around(100.0, 100.0, 100.0), circle_radius_model, 1);
 
-        for p in &points {
+        for p in points {
             tree.insert(p);
         }
 
@@ -329,9 +339,10 @@ mod test {
             Some(
                 CircleOfPoints::new(
                     Circle::new(
-                        20.0,
-                        50.0,
-                        circle_radius_model.calculate_radius(NonZeroUsize::new(5).unwrap())
+                        FiniteCoordinate2D::new_unchecked(20.0, 50.0),
+                        circle_radius_model
+                            .calculate_radius(NonZeroUsize::new(5).unwrap())
+                            .into()
                     ),
                     points_size,
                     TimeInterval::default(),
@@ -347,19 +358,19 @@ mod test {
 
     #[test]
     fn insert_two_items_no_merge() {
-        let points = vec![Coordinate2D::new(50.0, 50.0), Coordinate2D::new(75.0, 75.0)];
+        let points = vec![
+            FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(75.0, 75.0),
+        ];
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
-        let mut tree = CircleMergingQuadtree::new(
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap(),
-            circle_radius_model,
-            1,
-        );
+        let mut tree =
+            CircleMergingQuadtree::new(bounds_around(100.0, 100.0, 100.0), circle_radius_model, 1);
 
-        for p in &points {
+        for p in points {
             tree.insert(p);
         }
 
@@ -367,20 +378,21 @@ mod test {
         for circle in tree {
             results.push(circle);
         }
-        results.sort_by(|a, b| match a.circle.x().partial_cmp(&b.circle.x()) {
-            Some(Ordering::Greater | Ordering::Less) => Ordering::Greater,
-            _ => a
-                .circle
-                .y()
-                .partial_cmp(&b.circle.y())
-                .unwrap_or(Ordering::Equal),
+        results.sort_by(|a, b| {
+            a.circle
+                .x()
+                .total_cmp(&b.circle.x())
+                .then(a.circle.y().total_cmp(&b.circle.y()))
         });
 
         let mut iter = results.into_iter();
         assert_eq!(
             Some(
                 CircleOfPoints::new(
-                    Circle::new(50.0, 50.0, 5.0),
+                    Circle::new(
+                        FiniteCoordinate2D::new_unchecked(50.0, 50.0),
+                        NonNegativeFiniteF64::new_unchecked(5.0)
+                    ),
                     1,
                     TimeInterval::default(),
                     Default::default()
@@ -392,7 +404,10 @@ mod test {
         assert_eq!(
             Some(
                 CircleOfPoints::new(
-                    Circle::new(75.0, 75.0, 5.0),
+                    Circle::new(
+                        FiniteCoordinate2D::new_unchecked(75.0, 75.0),
+                        NonNegativeFiniteF64::new_unchecked(5.0)
+                    ),
                     1,
                     TimeInterval::default(),
                     Default::default()
@@ -407,12 +422,11 @@ mod test {
 
     #[test]
     fn bounding_rectangle() {
-        let bounds =
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap();
+        let bounds = bounds_around(100.0, 100.0, 100.0);
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
         let tree = CircleMergingQuadtree::new(bounds, circle_radius_model, 1);
 
@@ -424,21 +438,20 @@ mod test {
 
     #[test]
     fn bounding_rectangle_after_split() {
-        let bounds =
-            BoundingBox2D::new_from_center(Coordinate2D::new(100.0, 100.0), 100.0, 100.0).unwrap();
+        let bounds = bounds_around(100.0, 100.0, 100.0);
 
         let points = vec![
-            Coordinate2D::new(150.0, 150.0),
-            Coordinate2D::new(50.0, 50.0),
+            FiniteCoordinate2D::new_unchecked(150.0, 150.0),
+            FiniteCoordinate2D::new_unchecked(50.0, 50.0),
         ];
 
         let circle_radius_model = LogScaledRadius::new(
             PositiveFiniteF64::new_unchecked(5.0),
-            NonNegativeFiniteF64::new_unchecked(1.0),
+            NonNegativeFiniteF64::ONE,
         );
         let mut tree = CircleMergingQuadtree::new(bounds, circle_radius_model, 1);
 
-        for point in &points {
+        for point in points {
             tree.insert(point);
         }
 
@@ -448,13 +461,10 @@ mod test {
             bounding_boxes,
             vec![
                 &bounds,
-                &BoundingBox2D::new_from_center(Coordinate2D::new(50.0, 50.0), 50.0, 50.0).unwrap(),
-                &BoundingBox2D::new_from_center(Coordinate2D::new(150.0, 50.0), 50.0, 50.0)
-                    .unwrap(),
-                &BoundingBox2D::new_from_center(Coordinate2D::new(50.0, 150.0), 50.0, 50.0)
-                    .unwrap(),
-                &BoundingBox2D::new_from_center(Coordinate2D::new(150.0, 150.0), 50.0, 50.0)
-                    .unwrap(),
+                &bounds_around(50.0, 50.0, 50.0),
+                &bounds_around(150.0, 50.0, 50.0),
+                &bounds_around(50.0, 150.0, 50.0),
+                &bounds_around(150.0, 150.0, 50.0),
             ]
         );
     }

@@ -123,5 +123,9 @@ harness = false
 name = "block_reads"
 harness = false
 
+[[bench]]
+name = "visual_point_clustering"
+harness = false
+
 [lints]
 workspace = true
