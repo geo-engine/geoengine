@@ -212,6 +212,16 @@ pub enum RoleDbError {
     RoleAlreadyExists { role_name: String },
     #[error(conflict, "Cannot revoke role {role_id} because it is not assigned.")]
     CannotRevokeRoleThatIsNotAssigned { role_id: RoleId },
+    #[error(
+        invalid_input,
+        "Cannot remove role {role_id}, because it is a default role."
+    )]
+    CannotRemoveDefaultRole { role_id: RoleId },
+    #[error(
+        invalid_input,
+        "Cannot revoke role {role_id} from user {user_id}, because it is a default role assignment."
+    )]
+    CannotRevokeDefaultRole { role_id: RoleId, user_id: UserId },
     #[error(internal, "An unexpected database error occurred.")]
     Postgres { source: tokio_postgres::Error },
     #[error(with = crate::error::bb8_classification, "An unexpected database error occurred.")]

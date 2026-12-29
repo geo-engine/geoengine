@@ -20,6 +20,15 @@ pub const PROJECTS_PROVIDER_ID: DataProviderId =
 pub const INTERNAL_LAYER_DB_ROOT_COLLECTION_ID: Uuid =
     Uuid::from_u128(0x0510_2bb3_a855_4a37_8a8a_3002_6a91_fef1);
 
+/// The collection that layers and collections loaded from directories at startup are put into.
+pub const UNSORTED_COLLECTION_ID: Uuid = Uuid::from_u128(0xffb2_dd9e_f5ad_427c_b7f1_c9a0_c7a0_ae3f);
+
+/// The collections that every database has from its creation on.
+///
+/// Code and migrations rely on them, so they can neither be removed nor lose their default permissions.
+pub const DEFAULT_LAYER_COLLECTION_IDS: [Uuid; 2] =
+    [INTERNAL_LAYER_DB_ROOT_COLLECTION_ID, UNSORTED_COLLECTION_ID];
+
 #[async_trait]
 /// Storage for layers and layer collections
 pub trait LayerDb: Send + Sync {

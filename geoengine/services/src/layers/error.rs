@@ -25,6 +25,18 @@ pub enum LayerDbError {
         parent: LayerCollectionId,
     },
 
-    #[error(invalid_input, "You must not remove the root collection")]
-    CannotRemoveRootCollection,
+    #[error(
+        invalid_input,
+        "Cannot remove collection {collection}, because it is a default collection."
+    )]
+    CannotRemoveDefaultCollection { collection: LayerCollectionId },
+
+    #[error(
+        invalid_input,
+        "Cannot remove collection {collection} from collection {parent}, because it is a default collection."
+    )]
+    CannotDetachDefaultCollection {
+        collection: LayerCollectionId,
+        parent: LayerCollectionId,
+    },
 }

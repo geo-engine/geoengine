@@ -5,9 +5,7 @@ use super::{
 use crate::permissions::Role;
 use crate::{
     error::Result,
-    layers::{
-        add_from_directory::UNSORTED_COLLECTION_ID, storage::INTERNAL_LAYER_DB_ROOT_COLLECTION_ID,
-    },
+    layers::storage::{INTERNAL_LAYER_DB_ROOT_COLLECTION_ID, UNSORTED_COLLECTION_ID},
 };
 use async_trait::async_trait;
 use pwhash::bcrypt;
