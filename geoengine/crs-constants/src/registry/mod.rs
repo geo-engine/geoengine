@@ -80,13 +80,21 @@ macro_rules! build_registry {
 // `mod` declaration: this keeps the files' names and content untouched by hand-written code
 // and scopes the clippy allowances for the huge generated literals to just these modules.
 pub mod epsg {
-    #![allow(clippy::unreadable_literal, clippy::approx_constant)]
+    #![expect(
+        clippy::unreadable_literal,
+        clippy::approx_constant,
+        reason = "generated code"
+    )]
 
     include!("epsg_registry.rs");
 }
 
 pub mod esri {
-    #![allow(clippy::unreadable_literal, clippy::approx_constant)]
+    #![expect(
+        clippy::unreadable_literal,
+        clippy::approx_constant,
+        reason = "generated code"
+    )]
 
     include!("esri_registry.rs");
 }

@@ -45,6 +45,7 @@ impl CircleOfPoints {
     ) -> Self {
         CircleOfPoints {
             circle,
+            // SAFETY: 1 is not zero
             number_of_points: unsafe { NonZeroUsize::new_unchecked(1) },
             time_aggregate,
             attribute_aggregates,
@@ -75,6 +76,7 @@ impl CircleOfPoints {
     ) where
         C: CircleRadiusModel,
     {
+        // SAFETY: the sum of two positive numbers is positive, and there are far too few points to overflow a `usize`
         let total_number_of_points = unsafe {
             NonZeroUsize::new_unchecked(self.number_of_points.get() + other.number_of_points.get())
         };

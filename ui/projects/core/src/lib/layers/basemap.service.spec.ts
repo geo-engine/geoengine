@@ -1,6 +1,24 @@
-import {describe, expect, it} from 'vitest';
-import {Basemaps, DEFAULT_CORE_CONFIG, FALLBACK_BASEMAP, FALLBACK_BASEMAP_NAME, VectorTiles, withApiKey, Wms} from '../config.service';
-import {allowedBasemapProjections, availableBasemaps, checkBasemaps, defaultBasemapName, shownBasemap} from './basemap.service';
+import {TestBed} from '@angular/core/testing';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {
+    Basemaps,
+    CoreConfig,
+    DEFAULT_CORE_CONFIG,
+    FALLBACK_BASEMAP,
+    FALLBACK_BASEMAP_NAME,
+    VectorTiles,
+    withApiKey,
+    Wms,
+} from '../config.service';
+import {
+    allowedBasemapProjections,
+    availableBasemaps,
+    BasemapService,
+    checkBasemaps,
+    defaultBasemapName,
+    ShownBasemap,
+    shownBasemap,
+} from './basemap.service';
 
 const VALID_CRS = ['EPSG:4326', 'EPSG:3857', 'EPSG:32632'];
 
@@ -43,16 +61,93 @@ describe('allowedBasemapProjections', () => {
 });
 
 describe('shownBasemap', () => {
+    const first: Wms = {...WMS, PROJECTIONS: ['EPSG:4326', 'EPSG:3857']};
+    const basemaps: Basemaps = {first, tiles: MVT, wms: WMS};
+    const show = (selectedName: string, srsString: string, unreachable: Array<string> = []): ShownBasemap =>
+        shownBasemap({selectedName, basemaps, unreachable: new Set(unreachable), validCrs: VALID_CRS}, srsString);
+
     it('shows the selected basemap in a projection that it is available in', () => {
-        expect(shownBasemap('Tiles', MVT, 'EPSG:3857', VALID_CRS)).toEqual({name: 'Tiles', basemap: MVT});
+        expect(show('tiles', 'EPSG:3857')).toEqual({name: 'tiles', basemap: MVT});
     });
 
     it('shows the fallback in a projection that the selected basemap is not available in, and names the selected one', () => {
-        expect(shownBasemap('Tiles', MVT, 'EPSG:4326', VALID_CRS)).toEqual({
+        expect(show('tiles', 'EPSG:4326')).toEqual({
             name: FALLBACK_BASEMAP_NAME,
             basemap: FALLBACK_BASEMAP,
-            unavailableName: 'Tiles',
+            unavailable: {name: 'tiles', reason: 'projection'},
         });
+    });
+
+    it('shows the next basemap if the selected one could not be reached', () => {
+        expect(show('first', 'EPSG:3857', ['first'])).toEqual({
+            name: 'tiles',
+            basemap: MVT,
+            unavailable: {name: 'first', reason: 'unreachable'},
+        });
+    });
+
+    it('skips basemaps that are not available in the projection or could not be reached', () => {
+        expect(show('first', 'EPSG:4326', ['first']).name).toBe('wms');
+        expect(show('first', 'EPSG:3857', ['first', 'tiles']).name).toBe(FALLBACK_BASEMAP_NAME);
+    });
+
+    it('continues at the top of the list', () => {
+        expect(show('wms', 'EPSG:4326', ['wms']).name).toBe('first');
+    });
+
+    it('shows the local basemap last, even if it is in the list', () => {
+        const withLocal: Basemaps = {[FALLBACK_BASEMAP_NAME]: FALLBACK_BASEMAP, a: WMS, b: WMS};
+        const showOfThese = (unreachable: Array<string>): string =>
+            shownBasemap({selectedName: 'b', basemaps: withLocal, unreachable: new Set(unreachable), validCrs: VALID_CRS}, 'EPSG:4326')
+                .name;
+        expect(showOfThese(['b'])).toBe('a');
+        expect(showOfThese(['a', 'b'])).toBe(FALLBACK_BASEMAP_NAME);
+    });
+});
+
+describe('BasemapService', () => {
+    const NATURAL_EARTH = 'Natural Earth Countries 10m';
+    const BLUE_MARBLE = 'Blue Marble (DLR EOC Basemap)';
+
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        TestBed.configureTestingModule({providers: [{provide: CoreConfig, useValue: DEFAULT_CORE_CONFIG}]});
+    });
+
+    afterEach(() => {
+        localStorage.clear();
+        vi.restoreAllMocks();
+    });
+
+    it('replaces an unreachable basemap, but keeps the selection and its preference', () => {
+        const service = TestBed.inject(BasemapService);
+        service.selectBasemap(BLUE_MARBLE);
+        TestBed.tick();
+        const preferences = {...localStorage};
+        expect(Object.values(preferences)).toContain(BLUE_MARBLE);
+
+        service.reportUnreachable(BLUE_MARBLE);
+        TestBed.tick();
+
+        expect(service.shownBasemap('EPSG:3857').name).not.toBe(BLUE_MARBLE);
+        expect(service.selectedBasemapName()).toBe(BLUE_MARBLE);
+        expect({...localStorage}).toEqual(preferences);
+    });
+
+    it('tries a basemap again when it is selected again', () => {
+        const service = TestBed.inject(BasemapService);
+        service.reportUnreachable(NATURAL_EARTH);
+        expect(service.shownBasemap('EPSG:3857').name).toBe(BLUE_MARBLE);
+
+        service.selectBasemap(NATURAL_EARTH);
+        expect(service.shownBasemap('EPSG:3857')).toEqual({name: NATURAL_EARTH, basemap: DEFAULT_CORE_CONFIG.MAP.BASEMAPS[NATURAL_EARTH]});
+    });
+
+    it('never gives up the local basemap', () => {
+        const service = TestBed.inject(BasemapService);
+        service.reportUnreachable(FALLBACK_BASEMAP_NAME);
+        expect(service.unreachableBasemaps().size).toBe(0);
     });
 });
 

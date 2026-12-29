@@ -544,6 +544,7 @@ pub struct GdalHandling;
 
 impl GdalHandling {
     fn clear_gdal_vsi_cache_for_path(file_path: &Path) {
+        // SAFETY: `c_string` is a valid C string that lives until the end of the call
         unsafe {
             if let Some(Some(c_string)) = file_path.to_str().map(|s| CString::new(s).ok()) {
                 VSICurlPartialClearCache(c_string.as_ptr());
@@ -826,7 +827,6 @@ impl GdalHandling {
 
     /// This method reads the data for a single grid with a specified size from the GDAL dataset.
     /// It fails if the tile is not within the dataset.
-    #[allow(clippy::float_cmp)]
     pub fn read_grid_from_raster<T, D>(
         rasterband: &GdalRasterBand,
         read_window: &GdalReadWindow,
@@ -963,6 +963,7 @@ impl GdalHandling {
         };
 
         // stops at the first block with data
+        // SAFETY: the band is open while it is borrowed, GDAL checks the window itself and allows null for the percentage
         let status = unsafe {
             GDALGetDataCoverageStatus(
                 band.c_rasterband(),
