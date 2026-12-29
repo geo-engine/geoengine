@@ -1287,7 +1287,11 @@ mod tests {
 
     /// A `size`² `u16` file in 16 px blocks whose pixel values are `y * size + x`, with origin
     /// (0, 64) and the given overviews.
-    fn tiled_tiff(dir: &std::path::Path, size: usize, overviews: &[i32]) -> GdalDatasetParameters {
+    pub(super) fn tiled_tiff(
+        dir: &std::path::Path,
+        size: usize,
+        overviews: &[i32],
+    ) -> GdalDatasetParameters {
         let file_path = dir.join(format!("blocks_{size}.tif"));
         let driver = gdal::DriverManager::get_driver_by_name("GTiff").unwrap();
         let options: gdal::cpl::CslStringList = ["TILED=YES", "BLOCKXSIZE=16", "BLOCKYSIZE=16"]
