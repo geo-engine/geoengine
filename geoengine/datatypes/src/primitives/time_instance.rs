@@ -4,9 +4,10 @@ use crate::{
     primitives::error::{self},
     util::Result,
 };
+use chrono::{Months, NaiveTime, Utc};
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
-use snafu::ensure;
+use snafu::{OptionExt, ensure};
 use std::ops::AddAssign;
 use std::{
     convert::TryFrom,
@@ -91,11 +92,65 @@ impl TimeInstance {
     }
 
     /// Adds calendar months (or subtracts them if `months` is negative) and keeps the day and the
+    /// time of day. A day that the target month does not have becomes the last millisecond of
+    /// that month.
+    ///
+    /// Together with [`Self::sub_months_or_next_month`] this is a monotone pair:
+    /// `x.sub_months_or_next_month(n) <= t` if and only if `x <= t.add_months_or_month_end(n)`.
+    ///
+    /// # Errors
+    /// Fails if the result is outside of the range of `TimeInstance`.
+    ///
+    pub fn add_months_or_month_end(self, months: i64) -> Result<Self> {
+        self.add_months(months, |next_month| next_month - 1)
+    }
+
+    /// Subtracts calendar months (or adds them if `months` is negative) and keeps the day and the
+    /// time of day. A day that the target month does not have becomes the first instant of the
+    /// month after it.
+    ///
+    /// This is the counterpart of [`Self::add_months_or_month_end`].
+    ///
+    /// # Errors
+    /// Fails if the result is outside of the range of `TimeInstance`.
+    ///
+    pub fn sub_months_or_next_month(self, months: i64) -> Result<Self> {
+        self.add_months(-months, |next_month| next_month)
+    }
+
+    /// `missing_day` gives the result for a day that the target month does not have, from the
+    /// first instant of the month after it.
+    fn add_months(self, months: i64, missing_day: impl Fn(Self) -> Self) -> Result<Self> {
+        if self.is_min() || self.is_max() {
+            // begin and end of time are special values, we don't want to do arithmetics on them
+            return Ok(self);
+        }
+
+        let shift = || {
+            let shifted = self.add_months_clamped(months)?;
+            if shifted.day() == self.as_date_time()?.day() {
+                return Some(shifted.into());
+            }
+
+            // the day does not exist, so `shifted` is on the last day of the month
+            let next_day = chrono::DateTime::<Utc>::from(shifted)
+                .date_naive()
+                .succ_opt()?
+                .and_time(NaiveTime::MIN);
+            Some(missing_day(DateTime::from(next_day.and_utc()).into()))
+        };
+
+        shift().context(crate::error::NoDateTimeValid {
+            time_instance: self,
+        })
+    }
+
+    /// Adds calendar months (or subtracts them if `months` is negative) and keeps the day and the
     /// time of day. A day that the target month does not have becomes the last day of that month.
     /// Returns `None` if the result is out of range.
     pub(super) fn add_months_clamped(self, months: i64) -> Option<DateTime> {
-        let date_time: chrono::DateTime<chrono::Utc> = self.as_date_time()?.into();
-        let magnitude = chrono::Months::new(u32::try_from(months.unsigned_abs()).ok()?);
+        let date_time: chrono::DateTime<Utc> = self.as_date_time()?.into();
+        let magnitude = Months::new(u32::try_from(months.unsigned_abs()).ok()?);
         if months.is_negative() {
             date_time.checked_sub_months(magnitude)
         } else {
@@ -266,5 +321,92 @@ mod tests {
         assert_eq!(TimeInstance::MIN - 1, TimeInstance::MIN);
         assert_eq!(TimeInstance::MAX + 1, TimeInstance::MAX);
         assert_eq!(TimeInstance::MAX - 1, TimeInstance::MAX);
+    }
+
+    #[test]
+    fn it_adds_months_as_a_monotone_pair() {
+        let start = TimeInstance::from(DateTime::new_utc(2019, 1, 1, 0, 0, 0));
+        // the first and last milliseconds of a day and a time in between
+        let times: Vec<TimeInstance> = (0..5 * 366)
+            .flat_map(|day| {
+                [0, 1, 45_296_789, 86_399_999]
+                    .map(|millis| start + Duration::days(day) + Duration::milliseconds(millis))
+            })
+            .collect();
+
+        for months in -25..=25 {
+            let query = |t: TimeInstance| t.add_months_or_month_end(months).unwrap();
+            let result = |x: TimeInstance| x.sub_months_or_next_month(months).unwrap();
+
+            for pair in times.windows(2) {
+                assert!(query(pair[0]) <= query(pair[1]), "{} {months}", pair[0]);
+                assert!(result(pair[0]) <= result(pair[1]), "{} {months}", pair[0]);
+            }
+
+            // Both sides are monotone, so `result(x) <= t` changes from true to false once along
+            // `x`: it is enough to check the last `x` with true, and the one after it.
+            for &t in &times {
+                let last = query(t);
+                assert!(result(last) <= t, "{t} {months}");
+                assert!(result(last + 1) > t, "{t} {months}");
+            }
+        }
+    }
+
+    #[test]
+    fn it_adds_months_at_month_ends() {
+        let time =
+            |year, month, day| TimeInstance::from(DateTime::new_utc(year, month, day, 6, 0, 0));
+        let midnight =
+            |year, month, day| TimeInstance::from(DateTime::new_utc(year, month, day, 0, 0, 0));
+
+        for (start, months, month_end, next_month) in [
+            // the day exists
+            (time(2000, 1, 15), -12, time(1999, 1, 15), time(1999, 1, 15)),
+            (time(2019, 2, 28), 12, time(2020, 2, 28), time(2020, 2, 28)),
+            // it does not
+            (
+                time(2019, 1, 29),
+                1,
+                midnight(2019, 3, 1) - 1,
+                midnight(2019, 3, 1),
+            ),
+            (
+                time(2020, 3, 31),
+                -1,
+                midnight(2020, 3, 1) - 1,
+                midnight(2020, 3, 1),
+            ),
+            (
+                time(2020, 2, 29),
+                12,
+                midnight(2021, 3, 1) - 1,
+                midnight(2021, 3, 1),
+            ),
+        ] {
+            assert_eq!(start.add_months_or_month_end(months).unwrap(), month_end);
+            assert_eq!(start.sub_months_or_next_month(-months).unwrap(), next_month);
+        }
+    }
+
+    #[test]
+    fn it_adds_months_at_the_limits_of_time() {
+        for limit in [TimeInstance::MIN, TimeInstance::MAX] {
+            assert_eq!(limit.add_months_or_month_end(1).unwrap(), limit);
+            assert_eq!(limit.sub_months_or_next_month(1).unwrap(), limit);
+        }
+
+        for months in [i64::from(i32::MIN) * 12, i64::from(i32::MAX) * 12] {
+            assert!(
+                TimeInstance::EPOCH_START
+                    .add_months_or_month_end(months)
+                    .is_err()
+            );
+            assert!(
+                TimeInstance::EPOCH_START
+                    .sub_months_or_next_month(months)
+                    .is_err()
+            );
+        }
     }
 }
