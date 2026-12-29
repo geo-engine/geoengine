@@ -24,7 +24,10 @@ use typed_floats::tf64::NonNaN;
 
 /// # Panics
 /// Panics if not three bands were queried.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TODO: refactor to reduce arguments"
+)]
 #[tracing::instrument(level = "trace", skip_all)]
 pub async fn raster_stream_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
@@ -121,7 +124,6 @@ pub async fn raster_stream_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn single_band_colorizer_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: RasterQueryRectangle,
@@ -171,7 +173,6 @@ async fn single_band_colorizer_to_png_bytes<T: Pixel, C: QueryContext + 'static>
     Ok((png, ch))
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn multi_band_colorizer_to_png_bytes<T: Pixel, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: RasterQueryRectangle,

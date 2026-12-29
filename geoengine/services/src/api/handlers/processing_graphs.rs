@@ -245,7 +245,8 @@ pub(crate) async fn processing_graph_metadata<C: SessionContext>(
                 .initialize(processing_graph_operator_path_root, &execution_context).await
                 ?;
 
-            #[allow(clippy::clone_on_copy)]
+            #[expect(clippy::allow_attributes, reason = "only some of the expansions trigger the lint")]
+            #[allow(clippy::clone_on_copy, reason = "only the descriptor of plots is `Copy`")]
             operator.result_descriptor().clone().into()
         }
     );

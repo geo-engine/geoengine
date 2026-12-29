@@ -62,7 +62,10 @@ pub mod float {
     }
 
     /// write no data as either number or "nan"
-    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "must adhere to serde's signature"
+    )]
     pub fn serialize<S>(x: &f64, s: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -131,8 +134,7 @@ pub mod float_option {
     }
 
     /// write no data as either number or "nan"
-    #[allow(clippy::trivially_copy_pass_by_ref)]
-    #[allow(clippy::ref_option)]
+    #[expect(clippy::ref_option, reason = "must adhere to serde's signature")]
     pub fn serialize<S>(x: &Option<f64>, s: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,

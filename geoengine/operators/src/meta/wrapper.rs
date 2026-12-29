@@ -40,7 +40,7 @@ impl InitializedRasterOperator for InitializedOperatorWrapper<Box<dyn Initialize
         self.source.result_descriptor()
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one case per data type")]
     fn query_processor(&self) -> Result<TypedRasterQueryProcessor> {
         let path = self.source.path();
         tracing::debug!(event = "query processor", path = path.to_string());

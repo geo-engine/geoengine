@@ -61,7 +61,6 @@ impl OperatorName for VisualPointClustering {
 }
 
 #[async_trait]
-#[allow(clippy::too_many_lines)]
 impl VectorOperator for VisualPointClustering {
     async fn _initialize(
         mut self: Box<Self>,
