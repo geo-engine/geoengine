@@ -22,7 +22,10 @@ pub struct CheckSuccessfulStartup {
 }
 
 /// Checks the program's `STDERR` for successful startup
-#[allow(clippy::print_stderr)]
+#[expect(
+    clippy::print_stderr,
+    reason = "the CLI reports its progress on stderr"
+)]
 pub async fn check_successful_startup(params: CheckSuccessfulStartup) -> Result<(), anyhow::Error> {
     eprintln!(
         "Checking for successful startup with timeout of {} seconds and {} lines",
@@ -48,7 +51,10 @@ pub async fn check_successful_startup(params: CheckSuccessfulStartup) -> Result<
     }
 }
 
-#[allow(clippy::print_stderr)]
+#[expect(
+    clippy::print_stderr,
+    reason = "the CLI reports its progress on stderr"
+)]
 async fn check_lines(
     max_lines: u16,
     fail_on_warnings: bool,

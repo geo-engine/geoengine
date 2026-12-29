@@ -32,7 +32,10 @@ pub enum VectorDataType {
 #[derive(
     Debug, Ord, PartialOrd, Eq, PartialEq, Hash, Deserialize, Serialize, Copy, Clone, FromSql, ToSql,
 )]
-#[allow(clippy::enum_variant_names)] // important to have full name here
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names are those of the geometry types"
+)]
 pub enum GeoVectorDataType {
     MultiPoint,
     MultiLineString,
@@ -102,7 +105,6 @@ impl AsRef<TypedFeatureCollection> for TypedFeatureCollection {
 
 /// A feature collection reference, wrapped by type info
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 pub enum TypedFeatureCollectionRef<'c> {
     Data(&'c DataCollection),
     MultiPoint(&'c MultiPointCollection),

@@ -982,7 +982,7 @@ impl
 impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
     for GbifDataProvider
 {
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     async fn meta_data(
         &self,
         id: &geoengine_datatypes::dataset::DataId,

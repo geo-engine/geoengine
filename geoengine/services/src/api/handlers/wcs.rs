@@ -146,9 +146,9 @@ async fn wcs_handler<C: ApplicationContext>(
     }
 }
 
-#[allow(
-    clippy::unused_async, // the function signature of request handlers requires it
-    clippy::no_effect_underscore_binding // need `_session` to quire authentication
+#[expect(
+    clippy::unused_async,
+    reason = "has the signature of the other WCS requests"
 )]
 async fn wcs_get_capabilities<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
@@ -220,7 +220,7 @@ async fn wcs_get_capabilities<C: ApplicationContext>(
     Ok(typed_response(&mime::TEXT_XML, mock))
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "long XML body")]
 async fn wcs_describe_coverage<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: DescribeCoverage,
@@ -353,7 +353,6 @@ async fn wcs_describe_coverage<C: ApplicationContext>(
     Ok(typed_response(&mime::TEXT_XML, mock))
 }
 
-#[allow(clippy::too_many_lines)]
 async fn wcs_get_coverage<C: ApplicationContext>(
     processing_graph: ServicesProcessingGraphId,
     request: GetCoverage,

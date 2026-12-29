@@ -1,3 +1,8 @@
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::unwrap_used)] // okay in benchmarks
 
 use criterion::{Criterion, criterion_group, criterion_main};

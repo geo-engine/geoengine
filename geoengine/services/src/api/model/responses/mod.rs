@@ -214,7 +214,10 @@ impl fmt::Display for ProblemDetails {
     "retryable": false,
     "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 }))]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "only describes the response in the OpenAPI specification"
+)]
 pub struct UnsupportedMediaTypeForJsonResponse(ProblemDetails);
 
 #[derive(ToResponse)]
@@ -226,7 +229,10 @@ pub struct UnsupportedMediaTypeForJsonResponse(ProblemDetails);
     "retryable": false,
     "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 }))]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "only describes the response in the OpenAPI specification"
+)]
 pub struct PayloadTooLargeResponse(ProblemDetails);
 
 #[derive(ToResponse)]
@@ -272,7 +278,10 @@ pub struct PayloadTooLargeResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "only describes the response in the OpenAPI specification"
+)]
 pub struct UnauthorizedAdminResponse(ProblemDetails);
 
 #[derive(ToResponse)]
@@ -310,7 +319,10 @@ pub struct UnauthorizedAdminResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "only describes the response in the OpenAPI specification"
+)]
 pub struct UnauthorizedUserResponse(ProblemDetails);
 
 #[derive(ToResponse)]
@@ -334,7 +346,10 @@ pub struct UnauthorizedUserResponse(ProblemDetails);
         "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
     })))
 ))]
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "only describes the response in the OpenAPI specification"
+)]
 pub struct BadRequestQueryResponse(ProblemDetails);
 
 // #[derive(ToResponse)]

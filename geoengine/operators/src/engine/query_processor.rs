@@ -44,7 +44,10 @@ pub trait QueryProcessor: Send + Sync {
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
         self.result_descriptor().validate_query(&query)?;
 
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `query` that implementers provide"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._query(query, ctx).await?),
@@ -149,7 +152,10 @@ pub trait RasterQueryProcessor:
         }
 
         debug!("Delegating time query to the query processors implementation",); // TODO: get operator name in debug output
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `time_query` that implementers provide"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._time_query(query, ctx).await?),
@@ -187,7 +193,10 @@ pub trait RasterQueryProcessor:
         detail: crate::engine::FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        #[allow(clippy::used_underscore_items)] // like `query` and `time_query`
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "like `query` and `time_query`"
+        )]
         Ok(Box::pin(
             ctx.abort_registration()
                 .wrap(self._footprint_query(query, detail, ctx).await?),
