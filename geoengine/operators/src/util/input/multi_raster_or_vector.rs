@@ -1,4 +1,4 @@
-use crate::engine::{OperatorData, TypedRasterOperator, TypedVectorOperator};
+use crate::engine::{OperatorData, OperatorInput, TypedRasterOperator, TypedVectorOperator};
 use geoengine_datatypes::dataset::NamedData;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,18 @@ impl OperatorData for MultiRasterOrVectorOperator {
                 }
             }
             Self::Vector(v) => v.data_names_collect(data_names),
+        }
+    }
+
+    /// The vector at the index `0`, or the rasters from the index `1` on, as
+    /// [`MultipleRasterOrSingleVectorSource`](crate::engine::MultipleRasterOrSingleVectorSource)
+    /// initializes them.
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        match self {
+            Self::Raster(rs) => {
+                OperatorInput::numbered(rs.iter().map(TypedRasterOperator::type_name), 1)
+            }
+            Self::Vector(v) => vec![OperatorInput::new(v.type_name(), 0)],
         }
     }
 }

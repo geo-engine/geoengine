@@ -42,8 +42,9 @@ use crate::{
             projects::{LayerUpdate, Project, ProjectLayer, ProjectLayerUpdate, UpdateProject},
             quota::ComputationQuota,
             responses::{
-                BadRequestQueryResponse, GeoTiffResponse, IdResponse, PayloadTooLargeResponse,
-                PngResponse, ProblemDetails, UnauthorizedAdminResponse, UnauthorizedUserResponse,
+                BadRequestQueryResponse, FailedOperator, GeoTiffResponse, IdResponse,
+                OperatorAncestor, PayloadTooLargeResponse, PngResponse, ProblemDetails,
+                UnauthorizedAdminResponse, UnauthorizedUserResponse,
                 UnsupportedMediaTypeForJsonResponse, ZipResponse, datasets::DatasetNameResponse,
                 ml_models::MlModelNameResponse,
             },
@@ -121,6 +122,8 @@ use utoipa::{
         ),
         schemas(
             ProblemDetails,
+            FailedOperator,
+            OperatorAncestor,
             UserSession,
             UserCredentials,
             UserRegistration,

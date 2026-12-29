@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use geoengine_datatypes::primitives::{BandSelection, TimeInterval};
 use geoengine_datatypes::spatial_reference::SpatialReference;
 use geoengine_datatypes::util::Identifier;
-use geoengine_error::ErrorSource;
+use geoengine_error::ClassifiedErrorSource;
 use geoengine_operators::call_on_generic_raster_processor_gdal_types;
 use geoengine_operators::engine::{
     ExecutionContext, InitializedRasterOperator, ProcessingGraphOperatorPath,
@@ -219,22 +219,22 @@ impl<C: SessionContext> Task<C::TaskContext> for RasterDatasetFromProcessingGrap
     async fn run(
         &self,
         ctx: C::TaskContext,
-    ) -> error::Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ErrorSource>> {
+    ) -> error::Result<Box<dyn crate::tasks::TaskStatusInfo>, Box<dyn ClassifiedErrorSource>> {
         let response = self.process(ToGeoTiffTaskContext { context: ctx }).await;
 
         response
             .map(TaskStatusInfo::boxed)
-            .map_err(ErrorSource::boxed)
+            .map_err(ClassifiedErrorSource::boxed_classified)
     }
 
     async fn cleanup_on_error(
         &self,
         _ctx: C::TaskContext,
-    ) -> error::Result<(), Box<dyn ErrorSource>> {
+    ) -> error::Result<(), Box<dyn ClassifiedErrorSource>> {
         fs::remove_dir_all(&self.file_path)
             .await
             .context(crate::error::Io)
-            .map_err(ErrorSource::boxed)?;
+            .map_err(ClassifiedErrorSource::boxed_classified)?;
 
         //TODO: Dataset might already be in the database, if task was already close to finishing.
 

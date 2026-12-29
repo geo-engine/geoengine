@@ -83,6 +83,14 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
 
     let ident = &input.ident;
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    // a type with generic parameters may not be `'static`, so it keeps the default `None`
+    let as_any = input.generics.params.is_empty().then(|| {
+        quote! {
+            fn as_any(&self) -> ::core::option::Option<&dyn ::core::any::Any> {
+                ::core::option::Option::Some(self)
+            }
+        }
+    });
     Ok(quote! {
         #[automatically_derived]
         impl #impl_generics ::geoengine_error::ClassifiedError for #ident #type_generics #where_clause {
@@ -94,6 +102,8 @@ pub fn derive(input: &DeriveInput) -> syn::Result<TokenStream> {
             fn error_name(&self) -> &'static str {
                 #name
             }
+
+            #as_any
         }
     })
 }
@@ -473,6 +483,10 @@ mod tests {
                             Self::Gdal { .. } => "Gdal",
                         }
                     }
+
+                    fn as_any(&self) -> ::core::option::Option<&dyn ::core::any::Any> {
+                        ::core::option::Option::Some(self)
+                    }
                 }
             })
         );
@@ -497,6 +511,10 @@ mod tests {
 
                     fn error_name(&self) -> &'static str {
                         "ParserError"
+                    }
+
+                    fn as_any(&self) -> ::core::option::Option<&dyn ::core::any::Any> {
+                        ::core::option::Option::Some(self)
                     }
                 }
             })

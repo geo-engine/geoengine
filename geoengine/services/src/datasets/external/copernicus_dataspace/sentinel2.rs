@@ -66,8 +66,10 @@ pub enum CopernicusSentinel2Error {
     CouldNotGenerateGdalParameters {
         source: geoengine_operators::error::Error,
     },
-    #[error(internal)]
-    Join { source: tokio::task::JoinError },
+    #[error(wrapping)]
+    Join {
+        source: geoengine_operators::util::SpawnedTaskError,
+    },
     #[error(wrapping)]
     MissingAssetProductUrl { source: CopernicusStacError },
 }

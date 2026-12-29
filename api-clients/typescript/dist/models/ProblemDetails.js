@@ -17,6 +17,7 @@ exports.ProblemDetailsFromJSON = ProblemDetailsFromJSON;
 exports.ProblemDetailsFromJSONTyped = ProblemDetailsFromJSONTyped;
 exports.ProblemDetailsToJSON = ProblemDetailsToJSON;
 exports.ProblemDetailsToJSONTyped = ProblemDetailsToJSONTyped;
+const FailedOperator_1 = require("./FailedOperator");
 /**
  * Check if a given object implements the ProblemDetails interface.
  */
@@ -50,7 +51,7 @@ function ProblemDetailsFromJSONTyped(json, ignoreDiscriminator) {
         'causes': json['causes'] == null ? undefined : json['causes'],
         'retryable': json['retryable'],
         'requestId': json['requestId'],
-        'operatorPath': json['operatorPath'] === undefined ? undefined : json['operatorPath'] === null ? null : json['operatorPath'],
+        'operator': json['operator'] === undefined ? undefined : json['operator'] === null ? null : (0, FailedOperator_1.FailedOperatorFromJSON)(json['operator']),
     };
 }
 function ProblemDetailsToJSON(json) {
@@ -68,6 +69,6 @@ function ProblemDetailsToJSONTyped(value, ignoreDiscriminator = false) {
         'causes': value['causes'],
         'retryable': value['retryable'],
         'requestId': value['requestId'],
-        'operatorPath': value['operatorPath'],
+        'operator': (0, FailedOperator_1.FailedOperatorToJSON)(value['operator']),
     };
 }

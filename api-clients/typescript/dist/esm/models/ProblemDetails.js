@@ -10,6 +10,7 @@
  * https://openapi-generator.tech
  * Do not edit the class manually.
  */
+import { FailedOperatorFromJSON, FailedOperatorToJSON, } from './FailedOperator';
 /**
  * Check if a given object implements the ProblemDetails interface.
  */
@@ -43,7 +44,7 @@ export function ProblemDetailsFromJSONTyped(json, ignoreDiscriminator) {
         'causes': json['causes'] == null ? undefined : json['causes'],
         'retryable': json['retryable'],
         'requestId': json['requestId'],
-        'operatorPath': json['operatorPath'] === undefined ? undefined : json['operatorPath'] === null ? null : json['operatorPath'],
+        'operator': json['operator'] === undefined ? undefined : json['operator'] === null ? null : FailedOperatorFromJSON(json['operator']),
     };
 }
 export function ProblemDetailsToJSON(json) {
@@ -61,6 +62,6 @@ export function ProblemDetailsToJSONTyped(value, ignoreDiscriminator = false) {
         'causes': value['causes'],
         'retryable': value['retryable'],
         'requestId': value['requestId'],
-        'operatorPath': value['operatorPath'],
+        'operator': FailedOperatorToJSON(value['operator']),
     };
 }

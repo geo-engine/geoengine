@@ -16,7 +16,6 @@ use geoengine_datatypes::{
 use num_traits::AsPrimitive;
 use rayon::ThreadPool;
 use std::{marker::PhantomData, sync::Arc};
-use tokio::task::JoinHandle;
 
 /// A sub-query aggregator that queries for each output tile an enlarged input tiles.
 /// This means itself plus parts of the 8 surrounding tiles.
@@ -296,14 +295,16 @@ fn create_enlarged_tile<P: Pixel, A: AggregateFunction>(
 }
 
 type FoldFutureFn<P, F> = fn(
-    Result<NeighborhoodAggregateAccu<P, F>, tokio::task::JoinError>,
+    Result<NeighborhoodAggregateAccu<P, F>, crate::util::SpawnedTaskError>,
 ) -> Result<NeighborhoodAggregateAccu<P, F>>;
-type FoldFuture<P, F> =
-    futures::future::Map<JoinHandle<NeighborhoodAggregateAccu<P, F>>, FoldFutureFn<P, F>>;
+type FoldFuture<P, F> = futures::future::Map<
+    crate::util::BlockingTask<NeighborhoodAggregateAccu<P, F>>,
+    FoldFutureFn<P, F>,
+>;
 
 /// Turn a result of results into a result
 fn flatten_result<P: Pixel, F: AggregateFunction>(
-    result: Result<NeighborhoodAggregateAccu<P, F>, tokio::task::JoinError>,
+    result: Result<NeighborhoodAggregateAccu<P, F>, crate::util::SpawnedTaskError>,
 ) -> Result<NeighborhoodAggregateAccu<P, F>>
 where
     f64: AsPrimitive<P>,

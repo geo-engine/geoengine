@@ -44,7 +44,7 @@ class TestProblemDetails(unittest.TestCase):
                     ],
                 retryable = True,
                 request_id = '',
-                operator_path = ''
+                operator = {name=GdalSource, ancestors=[{name=RasterTypeConversion}, {name=RasterStacker}], input=2}
             )
         else:
             return ProblemDetails(

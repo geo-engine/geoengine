@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
 from uuid import UUID
+from geoengine_api_client.models.failed_operator import FailedOperator
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -36,8 +37,8 @@ class ProblemDetails(BaseModel):
     causes: Optional[List[StrictStr]] = Field(default=None, description="The causes of `detail`, the most direct cause first. Omitted if there are none that may be shown.")
     retryable: StrictBool = Field(description="Whether retrying the same request may succeed, e.g. after a timeout.")
     request_id: UUID = Field(description="The id of the request, also sent in the `x-request-id` header. Report it to the administrator to find the request in the server log.", alias="requestId")
-    operator_path: Optional[StrictStr] = Field(default=None, description="The path of the operator in the processing graph that failed, if the error occurred in one.", alias="operatorPath")
-    __properties: ClassVar[List[str]] = ["type", "title", "status", "detail", "causes", "retryable", "requestId", "operatorPath"]
+    operator: Optional[FailedOperator] = Field(default=None, description="The operator of the processing graph that failed, if the error occurred in one. It always refers to the submitted processing graph, so it is missing if the error occurred in an operator that the server added to it or in a graph that the server optimized.")
+    __properties: ClassVar[List[str]] = ["type", "title", "status", "detail", "causes", "retryable", "requestId", "operator"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -78,10 +79,13 @@ class ProblemDetails(BaseModel):
             exclude=excluded_fields,
             exclude_none=True,
         )
-        # set to None if operator_path (nullable) is None
+        # override the default output from pydantic by calling `to_dict()` of operator
+        if self.operator:
+            _dict['operator'] = self.operator.to_dict()
+        # set to None if operator (nullable) is None
         # and model_fields_set contains the field
-        if self.operator_path is None and "operator_path" in self.model_fields_set:
-            _dict['operatorPath'] = None
+        if self.operator is None and "operator" in self.model_fields_set:
+            _dict['operator'] = None
 
         return _dict
 
@@ -102,7 +106,7 @@ class ProblemDetails(BaseModel):
             "causes": obj.get("causes"),
             "retryable": obj.get("retryable"),
             "requestId": obj.get("requestId"),
-            "operatorPath": obj.get("operatorPath")
+            "operator": FailedOperator.from_dict(obj["operator"]) if obj.get("operator") is not None else None
         })
         return _obj
 

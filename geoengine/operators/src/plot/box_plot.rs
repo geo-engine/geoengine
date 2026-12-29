@@ -1543,7 +1543,8 @@ mod tests {
             vec!["foo".to_string()],
             world_bbox(),
         )
-        .await;
+        .await
+        .map_err(error::Error::without_operator_context);
 
         assert!(
             matches!(result, Err(error::Error::InvalidOperatorSpec{reason}) if reason == *"Band 'foo' does not exist.")
@@ -1552,7 +1553,9 @@ mod tests {
 
     #[tokio::test]
     async fn it_fails_on_too_many_bands() {
-        let result = raster_box_plot(multi_band_raster_source(9), vec![], world_bbox()).await;
+        let result = raster_box_plot(multi_band_raster_source(9), vec![], world_bbox())
+            .await
+            .map_err(error::Error::without_operator_context);
 
         assert!(matches!(
             result,

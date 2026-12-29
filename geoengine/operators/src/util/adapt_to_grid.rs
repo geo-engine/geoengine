@@ -1,7 +1,7 @@
 use crate::engine::{
-    CanonicOperatorName, ExecutionContext, InitializedRasterOperator, OperatorName,
-    ProcessingGraphOperatorPath, RasterOperator, RasterResultDescriptor, ResultDescriptor,
-    TypedRasterOperator,
+    CanonicOperatorName, ErrorContextOperator, ExecutionContext, InitializedRasterOperator,
+    OperatorContext, OperatorName, ProcessingGraphOperatorPath, RasterOperator,
+    RasterResultDescriptor, ResultDescriptor, SpatialGridDescriptor, TypedRasterOperator,
 };
 use crate::error;
 use crate::processing::{
@@ -163,9 +163,14 @@ impl AdaptToGrid {
         .await?
         {
             Some(optimized) => {
+                // the optimized graph is not the submitted one, so its paths must not be shown to
+                // users
                 let initialized = optimized
                     .clone()
-                    .initialize(ProcessingGraphOperatorPath::initialize_root(), exe_ctx)
+                    .initialize(
+                        ProcessingGraphOperatorPath::initialize_derived_root(),
+                        exe_ctx,
+                    )
                     .await?;
                 let result_descriptor = initialized.result_descriptor().clone();
                 let optimized = Self::new(optimized, initialized, result_descriptor);
@@ -185,6 +190,17 @@ impl AdaptToGrid {
             None => (self, Some(target_spatial_grid)),
         };
 
+        Self::inject_warp(source, params, out_grid, exe_ctx).await
+    }
+
+    /// Puts `source` into an injected `Warp` with `params`, onto `out_grid` if it is given or else
+    /// onto the grid the `Warp` computes.
+    async fn inject_warp(
+        source: Self,
+        params: WarpParams,
+        out_grid: Option<SpatialGridDescriptor>,
+        exe_ctx: &dyn ExecutionContext,
+    ) -> Result<Self> {
         // the source is initialized already, so the `Warp` is built around it instead of initializing the graph again
         let warp = Warp {
             params,
@@ -192,13 +208,14 @@ impl AdaptToGrid {
         };
         let span = warp.span();
         let name = CanonicOperatorName::from(&warp);
-        let path = ProcessingGraphOperatorPath::initialize_root();
+        // the injected `Warp` is not part of the submitted graph, whose operators keep their paths
+        let path = ProcessingGraphOperatorPath::initialize_derived_root();
         let initialized_warp = match out_grid {
             Some(out_grid) => {
                 InitializedWarp::with_output_grid(
                     WarpOrigin {
                         name,
-                        path,
+                        path: path.clone(),
                         operator_name: Warp::TYPE_NAME,
                         always_reproject: false,
                     },
@@ -207,14 +224,29 @@ impl AdaptToGrid {
                     out_grid,
                     exe_ctx,
                 )
-                .await?
+                .await
             }
             None => {
-                InitializedWarp::new(name, path, source.initialized_operator, params, exe_ctx)
-                    .await?
+                InitializedWarp::new(
+                    name,
+                    path.clone(),
+                    source.initialized_operator,
+                    params,
+                    exe_ctx,
+                )
+                .await
             }
-        };
-        let initialized = exe_ctx.wrap_initialized_raster_operator(initialized_warp.boxed(), span);
+        }
+        .map_err(|error| {
+            error.in_operator(|| OperatorContext::of_initialization(Warp::TYPE_NAME, &path))
+        })?;
+        let initialized = ErrorContextOperator::wrap_raster_operator(
+            initialized_warp.boxed(),
+            Warp::TYPE_NAME,
+            path,
+            span,
+            exe_ctx,
+        );
         let result_descriptor = initialized.result_descriptor().clone();
         Ok(Self::new(warp.typed(), initialized, result_descriptor))
     }
@@ -224,9 +256,7 @@ impl AdaptToGrid {
 mod tests {
     use super::*;
     use crate::engine::SingleRasterSource;
-    use crate::engine::{
-        MockExecutionContext, RasterBandDescriptors, SpatialGridDescriptor, TimeDescriptor,
-    };
+    use crate::engine::{MockExecutionContext, RasterBandDescriptors, TimeDescriptor};
     use crate::mock::{MockRasterSource, MockRasterSourceParams};
     use crate::processing::{Expression, ExpressionParams};
     use crate::source::{GdalSource, GdalSourceParameters};

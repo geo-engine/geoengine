@@ -84,6 +84,12 @@ macro_rules! typed_operator {
                     $(Self::$variant(operator) => operator.data_names_collect(data_names),)+
                 }
             }
+
+            fn operator_inputs(&self) -> Vec<super::OperatorInput> {
+                match self {
+                    $(Self::$variant(operator) => operator.operator_inputs(),)+
+                }
+            }
         }
 
         $(

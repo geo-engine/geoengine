@@ -208,13 +208,14 @@ mod tests {
             RasterOperator, SingleRasterOrVectorOperator, SingleRasterOrVectorSource, Statistics,
             StatisticsParameters, TypedOperator,
         },
+        api::model::responses::ProblemDetails,
         contexts::{PostgresContext, Session},
         ge_context,
         processing_graphs::processing_graph::ProcessingGraph,
         users::UserAuth,
         util::tests::{
-            add_ndvi_to_datasets, check_allowed_http_methods, read_body_json, read_body_string,
-            send_test_request,
+            add_broken_ndvi_to_datasets, add_ndvi_to_datasets, check_allowed_http_methods,
+            read_body_json, read_body_string, send_test_request,
         },
     };
     use axum::http::{Method, header};
@@ -308,6 +309,105 @@ mod tests {
                 "percentiles": []
             }])
         );
+    }
+
+    #[ge_context::test(tiling_spec = "json_tiling_spec")]
+    async fn it_names_the_operator_whose_query_failed(app_ctx: PostgresContext<NoTls>) {
+        let problem = query_broken_ndvi_statistics(
+            app_ctx,
+            &[
+                ("bbox", "51,10,52,11"),
+                ("crs", "EPSG:4326"),
+                ("time", "2014-05-01T00:00:00.0Z"),
+            ],
+        )
+        .await;
+
+        let operator = problem.operator.expect("the GdalSource should fail");
+        assert_eq!(operator.name, "GdalSource");
+        assert_eq!(
+            operator
+                .ancestors
+                .iter()
+                .map(|ancestor| ancestor.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Statistics"]
+        );
+        assert_eq!(problem.causes, Vec::<String>::new());
+    }
+
+    #[ge_context::test(tiling_spec = "json_tiling_spec")]
+    async fn it_names_no_operator_of_the_optimized_graph(app_ctx: PostgresContext<NoTls>) {
+        let problem = query_broken_ndvi_statistics(
+            app_ctx,
+            &[
+                ("bbox", "51,10,52,11"),
+                ("crs", "EPSG:4326"),
+                ("time", "2014-05-01T00:00:00.0Z"),
+                // the plot is optimized for an overview level, a graph that the user did not send
+                ("spatialResolution", "0.5,0.5"),
+            ],
+        )
+        .await;
+
+        assert_eq!(problem.operator, None);
+    }
+
+    /// Registers a statistics plot on the broken NDVI dataset, whose queries fail, queries it with
+    /// `params` and returns the problem of the response.
+    async fn query_broken_ndvi_statistics(
+        app_ctx: PostgresContext<NoTls>,
+        params: &[(&str, &str)],
+    ) -> ProblemDetails {
+        let (_, dataset_name) = add_broken_ndvi_to_datasets(&app_ctx).await;
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+
+        let processing_graph = ProcessingGraph {
+            operator: TypedOperator::Plot(PlotOperator::Statistics(Statistics {
+                r#type: Default::default(),
+                params: StatisticsParameters {
+                    attributes: Default::default(),
+                    percentiles: vec![],
+                },
+                sources: SingleRasterOrVectorSource {
+                    source: SingleRasterOrVectorOperator::Raster(RasterOperator::GdalSource(
+                        GdalSource {
+                            r#type: Default::default(),
+                            params: GdalSourceParameters {
+                                data: dataset_name.into(),
+                            },
+                        },
+                    )),
+                },
+            }))
+            .try_into()
+            .unwrap(),
+        };
+
+        let id = app_ctx
+            .session_context(session.clone())
+            .db()
+            .register_processing_graph(processing_graph)
+            .await
+            .unwrap();
+
+        let req = TestRequest::get()
+            .uri(&format!(
+                "/plot/{}?{}",
+                id,
+                serde_urlencoded::to_string(params).unwrap()
+            ))
+            .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
+        let res = send_test_request(req, app_ctx).await;
+
+        ProblemDetails::assert(
+            res,
+            500,
+            "internal",
+            "An internal error occurred. Please report the request id to the administrator.",
+        )
+        .await
     }
 
     /// Registers a statistics plot on the NDVI dataset (native resolution 0.1°),

@@ -12,7 +12,7 @@ import {
     signal,
     untracked,
 } from '@angular/core';
-import {OGCWFSApi, ProcessingGraph} from '@geoengine/api-client';
+import {GeoJson, OGCWFSApi, ProcessingGraph} from '@geoengine/api-client';
 import {
     ClusteredPointSymbology,
     Layer,
@@ -32,7 +32,8 @@ import {
     bboxDictToExtent,
     extentToBboxDict,
     unixTimestampToIsoString,
-    UUID,
+    WrappedProcessingGraph,
+    WrappedProcessingGraphId,
 } from '@geoengine/common';
 import type {ViewportSize} from '../map/map.service';
 import {abortableDelay} from '../util/abortable-delay';
@@ -105,7 +106,7 @@ export class ProjectLayerState implements LayerState {
     readonly status: Signal<LoadingState>;
 
     /** The processing graphs for clustered or simplified features, by projection and resolution */
-    private readonly queryProcessingGraphIds = new Map<string, UUID>();
+    private readonly queryProcessingGraphs = new Map<string, WrappedProcessingGraphId>();
     private originalProcessingGraph?: Promise<ProcessingGraph>;
 
     /** Aborts on `destroy`, e.g., to end the waiting of `loadedMetadata` */
@@ -263,21 +264,28 @@ export class ProjectLayerState implements LayerState {
     private async loadVectorData(query: VectorDataQuery, abortSignal: AbortSignal): Promise<VectorData> {
         const layer = untracked(this.layer);
         const {time, spatialReference, viewport} = query;
-        const processingGraphId = query.isClusteredOrSimplified ? await this.queryProcessingGraphId(layer, query) : undefined;
+        const queryProcessingGraph = query.isClusteredOrSimplified ? await this.queryProcessingGraph(layer, query) : undefined;
+        const processingGraphId = queryProcessingGraph?.id;
 
-        const wfsResponse = await untracked(this.context.wfsApi).wfsHandler(
-            {
-                service: 'WFS',
-                version: '2.0.0',
-                request: 'GetFeature',
-                processingGraph: processingGraphId ?? layer.id,
-                typeNames: processingGraphId ?? `layer:${PROJECTS_PROVIDER_ID}:${layer.id}`,
-                bbox: bboxDictToExtent(extentToBboxDict(viewport.extent)).join(','),
-                time: `${unixTimestampToIsoString(time.toDict().start)}/${unixTimestampToIsoString(time.toDict().end)}`,
-                srsName: spatialReference.srsString,
-            },
-            {signal: abortSignal},
-        );
+        let wfsResponse: GeoJson;
+        try {
+            wfsResponse = await untracked(this.context.wfsApi).wfsHandler(
+                {
+                    service: 'WFS',
+                    version: '2.0.0',
+                    request: 'GetFeature',
+                    processingGraph: processingGraphId ?? layer.id,
+                    typeNames: processingGraphId ?? `layer:${PROJECTS_PROVIDER_ID}:${layer.id}`,
+                    bbox: bboxDictToExtent(extentToBboxDict(viewport.extent)).join(','),
+                    time: `${unixTimestampToIsoString(time.toDict().start)}/${unixTimestampToIsoString(time.toDict().end)}`,
+                    srsName: spatialReference.srsString,
+                },
+                {signal: abortSignal},
+            );
+        } catch (error) {
+            // the user knows only the processing graph of the layer, not the operators that the app put on top of it
+            throw queryProcessingGraph ? await queryProcessingGraph.wrapping.unwrapError(error) : error;
+        }
         addTimeToProperties(wfsResponse);
 
         const requestExtent: [number, number, number, number] = [0, 0, 0, 0]; // TODO: why is this empty?
@@ -285,9 +293,9 @@ export class ProjectLayerState implements LayerState {
     }
 
     /** The processing graph that clusters or simplifies the features for the projection and the resolution of the query */
-    private async queryProcessingGraphId(layer: Layer, query: VectorDataQuery): Promise<UUID> {
+    private async queryProcessingGraph(layer: Layer, query: VectorDataQuery): Promise<WrappedProcessingGraphId> {
         const key = `${query.spatialReference.srsString}@${query.viewport.resolution}`;
-        const cached = this.queryProcessingGraphIds.get(key);
+        const cached = this.queryProcessingGraphs.get(key);
         if (cached) {
             return cached;
         }
@@ -296,10 +304,10 @@ export class ProjectLayerState implements LayerState {
         this.originalProcessingGraph ??= this.context.processingGraphsService.getProcessingGraph(layer.workflowId);
         const originalProcessingGraph = await this.originalProcessingGraph;
 
-        let processingGraph: ProcessingGraph;
+        let wrapped: WrappedProcessingGraph;
         switch (layer.symbology.getSymbologyType()) {
             case SymbologyType.POINT:
-                processingGraph = createClusteredPointLayerQueryWorkflow(
+                wrapped = createClusteredPointLayerQueryWorkflow(
                     originalProcessingGraph,
                     query.metadata,
                     query.spatialReference,
@@ -308,7 +316,7 @@ export class ProjectLayerState implements LayerState {
                 break;
             case SymbologyType.LINE:
             case SymbologyType.POLYGON:
-                processingGraph = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
+                wrapped = createSimplifiedLinesOrPolygonsLayerQueryWorkflow(
                     originalProcessingGraph,
                     query.metadata,
                     query.spatialReference,
@@ -319,9 +327,10 @@ export class ProjectLayerState implements LayerState {
                 throw new Error(`Unsupported symbology type for simplification: ${layer.symbology.getSymbologyType()}`);
         }
 
-        const processingGraphId = await this.context.processingGraphsService.registerProcessingGraph(processingGraph);
-        this.queryProcessingGraphIds.set(key, processingGraphId);
-        return processingGraphId;
+        const id = await this.context.processingGraphsService.registerProcessingGraph(wrapped.processingGraph);
+        const registered = {id, wrapping: wrapped.wrapping};
+        this.queryProcessingGraphs.set(key, registered);
+        return registered;
     }
 }
 

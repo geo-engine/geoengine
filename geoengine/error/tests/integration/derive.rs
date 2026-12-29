@@ -290,3 +290,27 @@ fn it_applies_transience_functions_and_the_escape_hatch() {
     assert!(!refused.is_transient());
     assert_eq!(kind.kind(), ErrorKind::Conflict);
 }
+
+#[test]
+fn it_finds_the_levels_of_a_type_behind_transparent_and_boxed_levels() {
+    let transparent = OuterError::Inner {
+        source: InnerError::UnknownBand { band: 3 },
+    };
+    let boxed = OuterError::BoxedInner {
+        source: Box::new(InnerError::PoolTimeout),
+    };
+
+    let error: &dyn ClassifiedError = &transparent;
+    assert!(matches!(
+        error.levels_of_type::<InnerError>().collect::<Vec<_>>()[..],
+        [InnerError::UnknownBand { band: 3 }]
+    ));
+    assert_eq!(error.levels_of_type::<OuterError>().count(), 1);
+    assert_eq!(error.levels().count(), 2);
+
+    let error: &dyn ClassifiedError = &boxed;
+    assert!(matches!(
+        error.levels_of_type::<InnerError>().collect::<Vec<_>>()[..],
+        [InnerError::PoolTimeout]
+    ));
+}

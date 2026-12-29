@@ -11,7 +11,7 @@ Name | Type | Description | Notes
 **causes** | Option<**Vec<String>**> | The causes of `detail`, the most direct cause first. Omitted if there are none that may be shown. | [optional]
 **retryable** | **bool** | Whether retrying the same request may succeed, e.g. after a timeout. | 
 **request_id** | **uuid::Uuid** | The id of the request, also sent in the `x-request-id` header. Report it to the administrator to find the request in the server log. | 
-**operator_path** | Option<**String**> | The path of the operator in the processing graph that failed, if the error occurred in one. | [optional]
+**operator** | Option<[**models::FailedOperator**](FailedOperator.md)> | The operator of the processing graph that failed, if the error occurred in one. It always refers to the submitted processing graph, so it is missing if the error occurred in an operator that the server added to it or in a graph that the server optimized. | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

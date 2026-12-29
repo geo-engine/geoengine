@@ -867,7 +867,8 @@ mod tests {
             },
             world_bbox(),
         )
-        .await;
+        .await
+        .map_err(error::Error::without_operator_context);
 
         assert!(
             matches!(result, Err(error::Error::InvalidOperatorSpec{reason}) if reason == *"The percentiles must be unique.")
@@ -1002,7 +1003,8 @@ mod tests {
             },
             world_bbox(),
         )
-        .await;
+        .await
+        .map_err(error::Error::without_operator_context);
 
         assert!(
             matches!(result, Err(error::Error::InvalidOperatorSpec{reason}) if reason == *"Band 'foo' does not exist.")

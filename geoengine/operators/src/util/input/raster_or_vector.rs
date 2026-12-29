@@ -1,4 +1,6 @@
-use crate::engine::{OperatorData, TypedOperator, TypedRasterOperator, TypedVectorOperator};
+use crate::engine::{
+    OperatorData, OperatorInput, TypedOperator, TypedRasterOperator, TypedVectorOperator,
+};
 use geoengine_datatypes::dataset::NamedData;
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +55,14 @@ impl OperatorData for RasterOrVectorOperator {
             RasterOrVectorOperator::Raster(r) => r.data_names_collect(data_names),
             RasterOrVectorOperator::Vector(v) => v.data_names_collect(data_names),
         }
+    }
+
+    fn operator_inputs(&self) -> Vec<OperatorInput> {
+        let name = match self {
+            RasterOrVectorOperator::Raster(r) => r.type_name(),
+            RasterOrVectorOperator::Vector(v) => v.type_name(),
+        };
+        vec![OperatorInput::new(name, 0)]
     }
 }
 

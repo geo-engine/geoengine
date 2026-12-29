@@ -38,10 +38,14 @@ pub enum CacheError {
     BlockingElementConversion,
     #[error(internal, "A shared read panicked")]
     SharedReadFailed,
-    #[error(internal, "Could not run compression task")]
-    CouldNotRunCompressionTask { source: tokio::task::JoinError },
-    #[error(internal, "Could not run decompression task")]
-    CouldNotRunDecompressionTask { source: tokio::task::JoinError },
+    #[error(wrapping, "Could not run compression task")]
+    CouldNotRunCompressionTask {
+        source: crate::util::SpawnedTaskError,
+    },
+    #[error(wrapping, "Could not run decompression task")]
+    CouldNotRunDecompressionTask {
+        source: crate::util::SpawnedTaskError,
+    },
     #[error(internal, "Could not convert Arrow element to bytes")]
     CouldNotWriteElementToBytes { source: arrow::error::ArrowError },
     #[error(internal, "Could not convert bytes to Arrow element")]
@@ -56,9 +60,13 @@ pub enum CacheError {
         "The wrapped operator did not produce a tile for the requested query"
     )]
     SourceProducedNoTile,
+    /// The time query failed; its error is shared by the error items of all tiles of the time
+    /// step, and keeps its context, e.g. the operator that failed.
     #[error(
-        internal,
-        "Could not resolve the time query needed to look up the cache: {message}"
+        wrapping,
+        "Could not resolve the time query needed to look up the cache"
     )]
-    TimeQueryFailed { message: String },
+    TimeQueryFailed {
+        source: std::sync::Arc<crate::error::Error>,
+    },
 }

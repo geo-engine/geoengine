@@ -103,6 +103,7 @@ export * from './lib/util/waiters';
 export * from './lib/util/directives/autocomplete-select.directive';
 export * from './lib/util/directives/flexbox-legacy.directive';
 export * from './lib/util/errors';
+export * from './lib/util/operator-wrapping';
 export * from './lib/util/form.validators';
 export * from './lib/util/icons';
 export * from './lib/util/symbologies';

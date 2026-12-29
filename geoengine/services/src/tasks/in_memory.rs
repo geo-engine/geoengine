@@ -6,7 +6,7 @@ use crate::{contexts::Db, error::Result};
 use futures::StreamExt;
 use futures::channel::oneshot;
 use geoengine_datatypes::util::Identifier;
-use geoengine_error::{ErrorReport, ErrorSource};
+use geoengine_error::{ClassifiedErrorSource, ErrorReport};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -318,7 +318,7 @@ fn run_task(
                 remove_unique_key(&task_handle, &mut update_lock.unique_tasks);
             }
             Err(err) => {
-                let err: Arc<dyn ErrorSource> = Arc::from(err);
+                let err: Arc<dyn ClassifiedErrorSource> = Arc::from(err);
 
                 tracing::error!("Task {} failed with: {}", task_id, ErrorReport::new(&*err));
                 *task_handle.status.write().await = TaskStatus::failed(
@@ -390,7 +390,10 @@ async fn set_status_to_no_clean_up(task_status: &Db<TaskStatus>) {
     }
 }
 
-async fn set_status_to_clean_up_failed(task_status: &Db<TaskStatus>, error: Box<dyn ErrorSource>) {
+async fn set_status_to_clean_up_failed(
+    task_status: &Db<TaskStatus>,
+    error: Box<dyn ClassifiedErrorSource>,
+) {
     let mut task_status_lock = task_status.write().await;
 
     let task_clean_up_status = TaskCleanUpStatus::Failed {
@@ -426,7 +429,14 @@ fn clean_up_phase(
 
         match result {
             Ok(()) => set_status_to_clean_up_completed(&task_handle.status).await,
-            Err(err) => set_status_to_clean_up_failed(&task_handle.status, err).await,
+            Err(err) => {
+                tracing::error!(
+                    "Clean-up of task {} failed with: {}",
+                    task_id,
+                    ErrorReport::new(&*err)
+                );
+                set_status_to_clean_up_failed(&task_handle.status, err).await;
+            }
         }
 
         remove_unique_key(&task_handle, &mut update_lock.unique_tasks);

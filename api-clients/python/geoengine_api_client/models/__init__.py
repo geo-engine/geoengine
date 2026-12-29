@@ -109,6 +109,7 @@ from geoengine_api_client.models.expression import Expression
 from geoengine_api_client.models.expression_parameters import ExpressionParameters
 from geoengine_api_client.models.extent import Extent
 from geoengine_api_client.models.external_data_id import ExternalDataId
+from geoengine_api_client.models.failed_operator import FailedOperator
 from geoengine_api_client.models.feature_aggregation_method import FeatureAggregationMethod
 from geoengine_api_client.models.feature_attribute_values_over_time import FeatureAttributeValuesOverTime
 from geoengine_api_client.models.feature_attribute_values_over_time_parameters import FeatureAttributeValuesOverTimeParameters
@@ -233,6 +234,7 @@ from geoengine_api_client.models.ogr_source_time_format_custom import OgrSourceT
 from geoengine_api_client.models.ogr_source_time_format_unix_time_stamp import OgrSourceTimeFormatUnixTimeStamp
 from geoengine_api_client.models.onnx import Onnx
 from geoengine_api_client.models.onnx_parameters import OnnxParameters
+from geoengine_api_client.models.operator_ancestor import OperatorAncestor
 from geoengine_api_client.models.operator_quota import OperatorQuota
 from geoengine_api_client.models.order_by import OrderBy
 from geoengine_api_client.models.output_column import OutputColumn

@@ -888,7 +888,8 @@ mod tests {
             vec!["c".to_string()],
             [Measurement::Unitless, Measurement::Unitless],
         )
-        .await;
+        .await
+        .map_err(Error::without_operator_context);
 
         assert!(matches!(
             result,

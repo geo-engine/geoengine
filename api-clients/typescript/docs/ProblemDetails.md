@@ -14,7 +14,7 @@ Name | Type
 `causes` | Array&lt;string&gt;
 `retryable` | boolean
 `requestId` | string
-`operatorPath` | string
+`operator` | [FailedOperator](FailedOperator.md)
 
 ## Example
 
@@ -30,7 +30,7 @@ const example = {
   "causes": null,
   "retryable": null,
   "requestId": null,
-  "operatorPath": null,
+  "operator": null,
 } satisfies ProblemDetails
 
 console.log(example)

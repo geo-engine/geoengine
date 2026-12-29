@@ -3,10 +3,12 @@ import {form, FormField, hidden, required, validate} from '@angular/forms/signal
 import {MatOption} from '@angular/material/autocomplete';
 import {MatFormField, MatLabel, MatHint, MatInput} from '@angular/material/input';
 import {MatSelect} from '@angular/material/select';
+import {Statistics, WrappedPlotOutput} from '@geoengine/api-client';
 import {
     Colorizer,
     ColorMapSelectorComponent,
     LinearGradient,
+    OperatorWrapping,
     PlotsService,
     ALL_COLORMAPS,
     RasterLayer,
@@ -143,18 +145,16 @@ export class SymbologyCreatorComponent {
         // the symbology colorizes the first band
         const bandName = resultDescriptor.bands[0].name;
 
-        const statisticsProcessingGraph = await this.projectService.registerProcessingGraph({
-            type: 'Plot',
-            operator: {
-                type: 'Statistics',
-                params: {
-                    attributes: {type: 'names', values: [bandName]},
-                },
-                sources: {
-                    source: processingGraph.operator,
-                },
+        const statistics: Statistics = {
+            type: 'Statistics',
+            params: {
+                attributes: {type: 'names', values: [bandName]},
             },
-        });
+            sources: {
+                source: processingGraph.operator,
+            },
+        };
+        const wrapping = OperatorWrapping.NONE.wrappedIn(statistics);
 
         // if we don't know the bbox of the dataset, we use the projection's whole bbox for guessing the symbology
         // TODO: better use the screen extent?
@@ -167,13 +167,20 @@ export class SymbologyCreatorComponent {
             y: (bbox.upperRightCoordinate.y - bbox.lowerLeftCoordinate.y) / NUM_PIXELS,
         };
 
-        const plot = await this.plotsService.getPlot(
-            statisticsProcessingGraph,
-            bbox,
-            time,
-            spatialResolution,
-            SpatialReference.fromSrsString(resultDescriptor.spatialReference),
-        );
+        let plot: WrappedPlotOutput;
+        try {
+            const statisticsProcessingGraph = await this.projectService.registerProcessingGraph({type: 'Plot', operator: statistics});
+            plot = await this.plotsService.getPlot(
+                statisticsProcessingGraph,
+                bbox,
+                time,
+                spatialResolution,
+                SpatialReference.fromSrsString(resultDescriptor.spatialReference),
+            );
+        } catch (error) {
+            // the user knows only the processing graph of the layer, not the `Statistics` on top of it
+            throw await wrapping.unwrapError(error);
+        }
         if (plot.plotType !== 'Statistics') {
             throw new Error('Expected `Statistics` plot.');
         }
