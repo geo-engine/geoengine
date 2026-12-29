@@ -1,12 +1,18 @@
 use super::{Grid2D, GridOrEmpty, GridOrEmpty2D, GridSize, Pixel, RasterTile2D, TypedGrid2D};
-use crate::{raster::RasterDataType, spatial_reference::SpatialReferenceOption, util::Result};
+use crate::{
+    raster::RasterDataType,
+    spatial_reference::SpatialReferenceOption,
+    util::{
+        Result,
+        arrow::{IpcCompression, record_batch_to_arrow_ipc_file},
+    },
+};
 use arrow::{
     array::{Array, ArrayRef, PrimitiveBuilder},
     datatypes::{
         Field, Float32Type, Float64Type, Int8Type, Int16Type, Int32Type, Int64Type, Schema,
         UInt8Type, UInt16Type, UInt32Type, UInt64Type,
     },
-    ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -22,18 +28,11 @@ pub const BAND_KEY: &str = "band";
 pub fn raster_tile_2d_to_arrow_ipc_file<P: Pixel>(
     tile: RasterTile2D<P>,
     spatial_ref: SpatialReferenceOption,
+    compression: IpcCompression,
 ) -> Result<Vec<u8>> {
     let record_batch = raster_tile_2d_to_arrow_record_batch(tile, spatial_ref)?;
 
-    let mut file_writer = FileWriter::try_new_with_options(
-        Vec::new(),
-        &record_batch.schema(),
-        IpcWriteOptions::default(), //.try_with_compression(Some(CompressionType::LZ4_FRAME))?, // TODO: enable compression when pyarrow >= 12. Also: make this configurable.
-    )?;
-    file_writer.write(&record_batch)?;
-    file_writer.finish()?;
-
-    Ok(file_writer.into_inner()?)
+    Ok(record_batch_to_arrow_ipc_file(&record_batch, compression)?)
 }
 
 fn raster_tile_2d_to_arrow_record_batch<P: Pixel>(
@@ -249,9 +248,12 @@ mod tests {
             CacheHint::no_cache(),
         );
 
-        let bytes =
-            raster_tile_2d_to_arrow_ipc_file(raster_tile, SpatialReference::epsg_4326().into())
-                .unwrap();
+        let bytes = raster_tile_2d_to_arrow_ipc_file(
+            raster_tile,
+            SpatialReference::epsg_4326().into(),
+            IpcCompression::Zstd,
+        )
+        .unwrap();
 
         let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
         let schema = reader.schema();
@@ -298,9 +300,12 @@ mod tests {
             CacheHint::no_cache(),
         );
 
-        let bytes =
-            raster_tile_2d_to_arrow_ipc_file(raster_tile, SpatialReference::epsg_4326().into())
-                .unwrap();
+        let bytes = raster_tile_2d_to_arrow_ipc_file(
+            raster_tile,
+            SpatialReference::epsg_4326().into(),
+            IpcCompression::Zstd,
+        )
+        .unwrap();
 
         let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
         let schema = reader.schema();

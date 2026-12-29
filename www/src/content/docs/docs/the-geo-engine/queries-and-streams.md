@@ -115,6 +115,15 @@ Internally, chunks are stored in the columnar [Apache Arrow](https://arrow.apach
 Operators aim for chunks of about `[query_context] chunk_byte_size` bytes (1 MiB by default).
 A chunk can be smaller than that, e.g., the last chunk of a stream.
 
+## Streams over WebSockets
+
+`GET /processingGraphs/{id}/rasterStream` and `GET /processingGraphs/{id}/vectorStream` send each tile or chunk as an Arrow IPC file with one record batch.
+Vector chunks contain their geometries as [GeoArrow](https://geoarrow.org).
+
+The data in these files is compressed with ZSTD by default, so clients need an Arrow library that supports this codec.
+The Python library reads all variants.
+The setting `[arrow_stream] compression` changes the compression for all clients of a server to `"lz4"` or turns it off with `"none"`.
+
 ## Memory and limits
 
 Operators keep only a bounded number of tiles or chunks in memory to produce their next output.

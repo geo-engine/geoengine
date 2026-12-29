@@ -6,6 +6,7 @@ use geoengine_datatypes::{
     collections::FeatureCollectionIpc,
     primitives::{RasterQueryRectangle, VectorQueryRectangle},
     raster::arrow_conversion::raster_tile_2d_to_arrow_ipc_file,
+    util::arrow::IpcCompression,
 };
 use geoengine_operators::{
     call_on_generic_raster_processor, call_on_generic_vector_processor,
@@ -35,6 +36,7 @@ impl WebsocketStreamTask {
         initialized_operator: &dyn InitializedRasterOperator,
         query_rectangle: RasterQueryRectangle,
         mut query_ctx: C,
+        compression: IpcCompression,
     ) -> Result<Self> {
         let spatial_reference = initialized_operator.result_descriptor().spatial_reference;
 
@@ -51,7 +53,7 @@ impl WebsocketStreamTask {
             spawn_stream(&runtime, QUERY_TASK_CHANNEL_CAPACITY, async move {
                 Ok(tile_stream.await?.and_then(
                     move |tile| crate::util::spawn_blocking(
-                        move || raster_tile_2d_to_arrow_ipc_file(tile, spatial_reference).map_err(Into::into)
+                        move || raster_tile_2d_to_arrow_ipc_file(tile, spatial_reference, compression).map_err(Into::into)
                     ).err_into().map(| r | r.and_then(std::convert::identity))
                 ).boxed())
             })
@@ -70,6 +72,7 @@ impl WebsocketStreamTask {
         query_rectangle: VectorQueryRectangle,
         execution_ctx: C::ExecutionContext,
         mut query_ctx: C::QueryContext,
+        compression: IpcCompression,
     ) -> Result<Self> {
         let processing_graph_operator_path_root = ProcessingGraphOperatorPath::initialize_root();
 
@@ -92,7 +95,7 @@ impl WebsocketStreamTask {
             spawn_stream(&runtime, QUERY_TASK_CHANNEL_CAPACITY, async move {
                 Ok(batch_stream.await?.and_then(
                     move |batch| crate::util::spawn_blocking(
-                        move || batch.to_arrow_ipc_file_bytes(spatial_reference).map_err(Into::into)
+                        move || batch.to_arrow_ipc_file_bytes(spatial_reference, compression).map_err(Into::into)
                     ).err_into().map(| r | r.and_then(std::convert::identity))
                 ).boxed())
             })

@@ -91,6 +91,13 @@ warp_mode_max_memory_per_tile_mb = 64
 # which is much faster. `0.125` is the default of `gdalwarp -et`; `0` projects every pixel exactly.
 reprojection_approximation_error_px = 0.125
 
+# The WebSocket streams of raster tiles (`rasterStream`) and vector chunks (`vectorStream`)
+[arrow_stream]
+# Compression of the streamed data: "none", "lz4" or "zstd". "zstd" yields the smallest data, but takes
+# some milliseconds more per tile or chunk. "lz4" is faster, but hardly reduces floating point rasters.
+# "none" is the fastest if clients run on the same machine or in a fast network.
+compression = "zstd"
+
 [expression]
 # seconds a compiled expression stays in the cache without being requested; running queries keep
 # theirs loaded in any case

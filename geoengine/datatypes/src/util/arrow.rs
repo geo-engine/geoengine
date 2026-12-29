@@ -4,6 +4,11 @@ use std::sync::Arc;
 use arrow::array::{Array, ArrayBuilder, ArrayRef};
 use arrow::datatypes::{DataType, Field, FieldRef};
 use arrow::error::ArrowError;
+use arrow::ipc::{
+    CompressionType,
+    writer::{FileWriter, IpcWriteOptions},
+};
+use arrow::record_batch::RecordBatch;
 
 /// Helper function to downcast an arrow array
 ///
@@ -96,6 +101,41 @@ pub trait ArrowTyped {
     fn from_vec(data: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>
     where
         Self: Sized;
+}
+
+/// The compression of the buffers in an Arrow IPC file
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpcCompression {
+    None,
+    /// Fast, but hardly reduces the size of floating point numbers
+    Lz4,
+    /// Smaller files than with LZ4, but takes longer
+    Zstd,
+}
+
+impl From<IpcCompression> for Option<CompressionType> {
+    fn from(compression: IpcCompression) -> Self {
+        match compression {
+            IpcCompression::None => None,
+            IpcCompression::Lz4 => Some(CompressionType::LZ4_FRAME),
+            IpcCompression::Zstd => Some(CompressionType::ZSTD),
+        }
+    }
+}
+
+/// Write an Arrow IPC file with a single record batch
+pub fn record_batch_to_arrow_ipc_file(
+    record_batch: &RecordBatch,
+    compression: IpcCompression,
+) -> Result<Vec<u8>, ArrowError> {
+    let options = IpcWriteOptions::default().try_with_compression(compression.into())?;
+
+    let mut file_writer =
+        FileWriter::try_new_with_options(Vec::new(), record_batch.schema_ref(), options)?;
+    file_writer.write(record_batch)?;
+    file_writer.finish()?;
+
+    file_writer.into_inner()
 }
 
 /// Read record batches from an Arrow IPC file
