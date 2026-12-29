@@ -186,24 +186,12 @@ impl Iterator for TileIdx2DIter {
 /// The static parameters required to create a `TilingStrategy`
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
 pub struct TilingSpecification {
-    /// The tile size of everything that does not set its own
     pub tile_size: TileSize,
-    /// The smallest tile size per axis a user may set
-    pub min_tile_size_pixels: NonZeroUsize,
-    /// The largest tile size per axis a user may set
-    pub max_tile_size_pixels: NonZeroUsize,
 }
 
 impl TilingSpecification {
-    /// With the limits of `Settings-default.toml`. The server reads them from its settings.
-    pub const fn new(tile_size: TileSize) -> Self {
-        const MIN: NonZeroUsize = NonZeroUsize::new(64).expect("it is not zero");
-        const MAX: NonZeroUsize = NonZeroUsize::new(2048).expect("it is not zero");
-        Self {
-            tile_size,
-            min_tile_size_pixels: MIN,
-            max_tile_size_pixels: MAX,
-        }
+    pub fn new(tile_size: TileSize) -> Self {
+        Self { tile_size }
     }
 
     /// How many tiles of `tile_size` a query reads at the same time, if it reads `tiles` of the
@@ -213,20 +201,6 @@ impl TilingSpecification {
         (tiles * tiles * self.tile_size.number_of_elements() / tile_size.number_of_elements())
             .isqrt()
             .clamp(1, tiles)
-    }
-
-    /// Checks a tile size that a user set, as large tiles need much memory and small ones many reads.
-    pub fn check_limits(&self, tile_size: TileSize) -> Result<()> {
-        let limits = self.min_tile_size_pixels..=self.max_tile_size_pixels;
-        ensure!(
-            limits.contains(&tile_size.y) && limits.contains(&tile_size.x),
-            error::TileSizeOutOfLimits {
-                tile_size,
-                min: self.min_tile_size_pixels,
-                max: self.max_tile_size_pixels,
-            }
-        );
-        Ok(())
     }
 
     #[expect(
@@ -258,7 +232,42 @@ impl From<TilingSpecification> for GridShape2D {
 
 impl TestDefault for TilingSpecification {
     fn test_default() -> Self {
-        Self::new(TileSize::default_512())
+        Self {
+            tile_size: TileSize::default_512(),
+        }
+    }
+}
+
+/// The smallest and largest tile size per axis a user may set
+#[derive(Debug, Clone, Copy)]
+pub struct TileSizeLimits {
+    pub min: NonZeroUsize,
+    pub max: NonZeroUsize,
+}
+
+impl TileSizeLimits {
+    /// Checks a tile size that a user set, as large tiles need much memory and small ones many reads.
+    pub fn check(self, tile_size: TileSize) -> Result<()> {
+        let Self { min, max } = self;
+        let limits = min..=max;
+        ensure!(
+            limits.contains(&tile_size.y) && limits.contains(&tile_size.x),
+            error::TileSizeOutOfLimits {
+                tile_size,
+                min,
+                max,
+            }
+        );
+        Ok(())
+    }
+}
+
+impl TestDefault for TileSizeLimits {
+    fn test_default() -> Self {
+        Self {
+            min: NonZeroUsize::new(64).expect("it is not zero"),
+            max: NonZeroUsize::new(2048).expect("it is not zero"),
+        }
     }
 }
 

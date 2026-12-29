@@ -66,7 +66,7 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
     // the other shape checks depend on the input's tiles, the `Onnx` operator does them
     check_model_shape_limits(
         &ml_model_metadata.metadata,
-        exe_context.tiling_specification().max_tile_size_pixels,
+        exe_context.tile_size_limits().max,
     )?;
     // pushes the model to the inference worker, which checks that it can run it,
     // and checks the model's inputs and outputs against the metadata

@@ -103,10 +103,7 @@ impl VectorOperator for OnnxObjectDetection {
         let in_descriptor = source.result_descriptor();
         let model_loading_info = context.ml_model_loading_info(&params.model).await?;
         let metadata = &model_loading_info.metadata;
-        check_model_shape_limits(
-            metadata,
-            context.tiling_specification().max_tile_size_pixels,
-        )?;
+        check_model_shape_limits(metadata, context.tile_size_limits().max)?;
 
         // the cores between the overlaps must not be empty
         let core = TileSize::new(

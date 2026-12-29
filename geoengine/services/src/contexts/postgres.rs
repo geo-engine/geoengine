@@ -32,7 +32,9 @@ use bb8_postgres::{
     tokio_postgres::{Config, Socket, tls::MakeTlsConnect, tls::TlsConnect},
 };
 use geoengine_datatypes::{
-    machine_learning::MlModelName, primitives::CacheTtlSeconds, raster::TilingSpecification,
+    machine_learning::MlModelName,
+    primitives::CacheTtlSeconds,
+    raster::{TileSizeLimits, TilingSpecification},
     util::test::TestDefault,
 };
 use geoengine_operators::{
@@ -64,6 +66,7 @@ where
 {
     thread_pool: Arc<ThreadPool>,
     exe_ctx_tiling_spec: TilingSpecification,
+    exe_ctx_tile_size_limits: TileSizeLimits,
     query_ctx_chunk_size: ChunkByteSize,
     query_ctx_footprint_boxes_per_step_limit: usize,
     query_ctx_footprint_tiles_limit: usize,
@@ -122,6 +125,11 @@ where
     ) -> Self {
         self.inference_environment = inference_environment;
         self
+    }
+
+    /// The limits of the tile sizes that a user may set, from `[raster.tiling_specification]`.
+    fn tile_size_limits() -> Result<TileSizeLimits> {
+        Ok(get_config_element::<crate::config::TilingSpecification>()?.tile_size_limits())
     }
 
     /// The most boxes a footprint keeps for one time step, from `[query_context]`.
@@ -196,6 +204,7 @@ where
             )),
             thread_pool: create_rayon_thread_pool(0),
             exe_ctx_tiling_spec,
+            exe_ctx_tile_size_limits: Self::tile_size_limits()?,
             query_ctx_chunk_size,
             query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
             query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
@@ -281,6 +290,7 @@ where
             )),
             thread_pool: create_rayon_thread_pool(0),
             exe_ctx_tiling_spec: TestDefault::test_default(),
+            exe_ctx_tile_size_limits: Self::tile_size_limits()?,
             query_ctx_chunk_size: TestDefault::test_default(),
             query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
             query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
@@ -381,6 +391,7 @@ where
             )),
             thread_pool: create_rayon_thread_pool(rayon_threads),
             exe_ctx_tiling_spec,
+            exe_ctx_tile_size_limits: Self::tile_size_limits()?,
             query_ctx_chunk_size,
             query_ctx_footprint_boxes_per_step_limit: Self::footprint_boxes_per_step_limit()?,
             query_ctx_footprint_tiles_limit: Self::footprint_tiles_limit()?,
@@ -684,6 +695,7 @@ where
             self.db(),
             self.context.thread_pool.clone(),
             self.context.exe_ctx_tiling_spec,
+            self.context.exe_ctx_tile_size_limits,
             self.context.gdal_process_pool.clone(),
             self.context.new_raster_cache.clone(),
             self.context.default_cache_ttl,

@@ -27,7 +27,7 @@ use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_datatypes::primitives::{
     CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle,
 };
-use geoengine_datatypes::raster::{TileSize, TilingSpecification};
+use geoengine_datatypes::raster::{TileSize, TileSizeLimits, TilingSpecification};
 use geoengine_datatypes::spatial_reference::{CrsMetadataLookup, MixedCrsMetadataProvider};
 use geoengine_datatypes::util::test::TestDefault;
 use rayon::ThreadPool;
@@ -50,6 +50,8 @@ pub trait ExecutionContext: Send
 {
     fn thread_pool(&self) -> &Arc<ThreadPool>;
     fn tiling_specification(&self) -> TilingSpecification;
+    /// The limits of the tile sizes that a user may set (`[raster.tiling_specification]`).
+    fn tile_size_limits(&self) -> TileSizeLimits;
     fn default_cache_ttl(&self) -> CacheTtlSeconds;
 
     fn wrap_initialized_raster_operator(
@@ -148,6 +150,7 @@ pub struct MockExecutionContext {
     pub named_data: HashMap<NamedData, DataId>,
     pub ml_models: HashMap<MlModelName, MlModelLoadingInfo>,
     pub tiling_specification: TilingSpecification,
+    pub tile_size_limits: TileSizeLimits,
     pub default_cache_ttl: CacheTtlSeconds,
     pub gdal_process_pool: Arc<GdalProcessPool>,
     pub inference_environment: InferenceEnvironment,
@@ -168,6 +171,7 @@ impl TestDefault for MockExecutionContext {
             named_data: HashMap::default(),
             ml_models: HashMap::default(),
             tiling_specification: TilingSpecification::test_default(),
+            tile_size_limits: TileSizeLimits::test_default(),
             default_cache_ttl: CacheTtlSeconds::new(0),
             gdal_process_pool: GdalProcessPool::new(
                 2,
@@ -196,6 +200,7 @@ impl MockExecutionContext {
             named_data: HashMap::default(),
             ml_models: HashMap::default(),
             tiling_specification,
+            tile_size_limits: TileSizeLimits::test_default(),
             default_cache_ttl: CacheTtlSeconds::new(0),
             gdal_process_pool: GdalProcessPool::new_with_tokio_handle(
                 handle,
@@ -220,6 +225,7 @@ impl MockExecutionContext {
             named_data: HashMap::default(),
             ml_models: HashMap::default(),
             tiling_specification,
+            tile_size_limits: TileSizeLimits::test_default(),
             default_cache_ttl: CacheTtlSeconds::new(0),
             gdal_process_pool: GdalProcessPool::new(
                 2,
@@ -246,6 +252,7 @@ impl MockExecutionContext {
             named_data: HashMap::default(),
             ml_models: HashMap::default(),
             tiling_specification,
+            tile_size_limits: TileSizeLimits::test_default(),
             default_cache_ttl: CacheTtlSeconds::new(0),
             gdal_process_pool: GdalProcessPool::new(
                 2,
@@ -374,6 +381,10 @@ impl ExecutionContext for MockExecutionContext {
 
     fn tiling_specification(&self) -> TilingSpecification {
         self.tiling_specification
+    }
+
+    fn tile_size_limits(&self) -> TileSizeLimits {
+        self.tile_size_limits
     }
 
     fn default_cache_ttl(&self) -> CacheTtlSeconds {
@@ -628,6 +639,10 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
 
     fn tiling_specification(&self) -> TilingSpecification {
         self.inner.tiling_specification
+    }
+
+    fn tile_size_limits(&self) -> TileSizeLimits {
+        self.inner.tile_size_limits
     }
 
     fn default_cache_ttl(&self) -> CacheTtlSeconds {
