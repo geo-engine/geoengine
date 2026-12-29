@@ -49,7 +49,6 @@ where
 }
 
 /// Only outputs the last tile as accumulator.
-#[allow(clippy::needless_pass_by_value)]
 pub fn last_tile_fold_fn<T>(
     acc: TemporalRasterAggregationTileAccu<T>,
     tile: RasterTile2D<T>,

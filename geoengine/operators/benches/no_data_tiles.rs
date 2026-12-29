@@ -12,7 +12,11 @@
 //! Later runs are warm, because the GDAL workers keep the dataset and its block cache.
 //!
 //! Run with `cargo bench -p geoengine-operators --bench no_data_tiles`.
-
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(
     clippy::unwrap_used,
     clippy::print_stdout,

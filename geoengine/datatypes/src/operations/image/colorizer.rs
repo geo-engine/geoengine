@@ -453,7 +453,7 @@ impl Colorizer {
                     let next_color = breakpoint_next.color;
 
                     // breakpoints with the same value have no gradient in between
-                    #[allow(clippy::float_cmp)]
+                    #[expect(clippy::float_cmp, reason = "only equal values would divide by zero")]
                     if prev_value == next_value {
                         return prev_color;
                     }
@@ -484,7 +484,10 @@ impl Colorizer {
     /// evenly between the new `min` and `max` values and uses the original colors.
     ///
     /// Returns an error if the type of colorizer is not gradient
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the breakpoints are computed from finite numbers"
+    )]
     pub fn rescale(&self, min: f64, max: f64) -> Result<Self> {
         ensure!(min < max, error::MinMustBeSmallerThanMax { min, max });
 
@@ -555,7 +558,7 @@ impl Colorizer {
 }
 
 impl TestDefault for Colorizer {
-    #[allow(clippy::unwrap_used)]
+    #[expect(clippy::unwrap_used, reason = "the values are valid constants")]
     fn test_default() -> Self {
         Colorizer::linear_gradient(
             vec![
@@ -787,7 +790,6 @@ impl RgbaColor {
     /// # Panics
     /// On debug, if factor is not in [0, 1]
     ///
-    #[allow(unstable_name_collisions)]
     #[must_use]
     pub fn factor_add(self, other: Self, factor: f64) -> Self {
         debug_assert!((0.0..=1.0).contains(&factor));

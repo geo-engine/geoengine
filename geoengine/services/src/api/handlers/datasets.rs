@@ -1071,7 +1071,10 @@ fn suggest_main_file(upload: &Upload) -> Option<String> {
     None
 }
 
-#[allow(clippy::ref_option)]
+#[expect(
+    clippy::ref_option,
+    reason = "the callers have a reference to an `Option`"
+)]
 fn select_layer_from_dataset<'a>(
     dataset: &'a gdal::Dataset,
     layer_name: &Option<String>,
@@ -1089,7 +1092,10 @@ fn select_layer_from_dataset<'a>(
     }
 }
 
-#[allow(clippy::ref_option)]
+#[expect(
+    clippy::ref_option,
+    reason = "the callers have a reference to an `Option`"
+)]
 fn auto_detect_vector_meta_data_definition(
     main_file_path: &std::path::Path,
     layer_name: &Option<String>,
@@ -1099,7 +1105,10 @@ fn auto_detect_vector_meta_data_definition(
     auto_detect_vector_meta_data_definition_from_dataset(&dataset, main_file_path, layer_name)
 }
 
-#[allow(clippy::ref_option)]
+#[expect(
+    clippy::ref_option,
+    reason = "the callers have a reference to an `Option`"
+)]
 fn auto_detect_vector_meta_data_definition_from_dataset(
     dataset: &gdal::Dataset,
     main_file_path: &std::path::Path,
