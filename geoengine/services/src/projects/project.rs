@@ -172,7 +172,6 @@ impl Project {
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, Clone, ToSchema, ToSql, FromSql)]
-#[allow(clippy::upper_case_acronyms)]
 #[serde(rename_all = "camelCase")]
 // TODO: add example, once utoipas schema macro can co-exist with postgres OR: split type into API and database model
 // cf. utoipa issue: https://github.com/juhaku/utoipa/issues/266
@@ -364,7 +363,6 @@ pub enum LayerType {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, ToSchema)]
-#[allow(clippy::large_enum_variant)]
 #[serde(rename_all = "camelCase", untagged)]
 #[schema(discriminator = "type")]
 pub enum Symbology {

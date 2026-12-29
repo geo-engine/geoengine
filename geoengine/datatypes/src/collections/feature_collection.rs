@@ -51,7 +51,6 @@ use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 /// The collection deliberately does not know its spatial reference.
 /// It is part of the `VectorResultDescriptor` of the operator that produces the collection.
 /// Exports that need it, e.g., [`FeatureCollectionIpc`](super::FeatureCollectionIpc), take it as a parameter.
-#[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     rename_all = "camelCase",
@@ -704,7 +703,7 @@ where
     GeometryIter: std::iter::Iterator<Item = GeometryRef>,
     GeometryRef: crate::primitives::GeometryRef,
 {
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(clippy::missing_panics_doc, reason = "only reads columns that exist")]
     pub fn new<CollectionType: Geometry + ArrowTyped>(
         collection: &'a FeatureCollection<CollectionType>,
         geometries: GeometryIter,
@@ -993,7 +992,10 @@ where
     ///
     /// assert_eq!(pc.len(), 0);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "creating an empty collection cannot fail"
+    )]
     pub fn empty() -> Self {
         Self::from_data(vec![], vec![], Default::default(), CacheHint::no_cache())
             .expect("should not fail because no data is given")
