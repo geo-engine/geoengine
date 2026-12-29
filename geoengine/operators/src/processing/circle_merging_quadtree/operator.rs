@@ -407,15 +407,17 @@ impl QueryProcessor for VisualPointClusteringProcessor {
             .collect();
         let scaled_radius_model = self.radius_model.with_scaled_radii(self.resolution)?;
 
+        let query_bounds = query.spatial_bounds().spatial_bounds();
+
         let initial_grid_fold_state = Result::<GridFoldState>::Ok(GridFoldState {
-            grid: Grid::new(query.spatial_bounds().spatial_bounds(), scaled_radius_model),
+            grid: Grid::new(query_bounds, scaled_radius_model),
             column_mapping: self.attribute_mapping.clone(),
             cache_hint: CacheHint::max_duration(),
         });
 
         let grid_future = self.source.query(query.clone(), ctx).await?.fold(
             initial_grid_fold_state,
-            |state, feature_collection| async move {
+            move |state, feature_collection| async move {
                 // TODO: worker thread
 
                 let GridFoldState {
@@ -429,6 +431,11 @@ impl QueryProcessor for VisualPointClusteringProcessor {
                 for feature in &feature_collection {
                     // TODO: pre-aggregate multi-points differently?
                     for coordinate in feature.geometry.points() {
+                        // a multi-point that intersects the query can have points outside of it
+                        if !query_bounds.contains_coordinate(coordinate) {
+                            continue;
+                        }
+
                         let circle =
                             Circle::from_coordinate(coordinate, grid.radius_model().min_radius());
 
@@ -481,11 +488,7 @@ impl QueryProcessor for VisualPointClusteringProcessor {
                 cache_hint,
             } = grid?;
 
-            let mut cmq = CircleMergingQuadtree::new(
-                query.spatial_bounds().spatial_bounds(),
-                *grid.radius_model(),
-                1,
-            );
+            let mut cmq = CircleMergingQuadtree::new(query_bounds, *grid.radius_model(), 1);
 
             // TODO: worker thread
             for circle_of_points in grid.drain() {
@@ -513,6 +516,7 @@ impl QueryProcessor for VisualPointClusteringProcessor {
 #[cfg(test)]
 mod tests {
     use geoengine_datatypes::collections::ChunksEqualIgnoringCacheHint;
+    use geoengine_datatypes::collections::GeometryCollection;
     use geoengine_datatypes::primitives::BoundingBox2D;
     use geoengine_datatypes::primitives::CacheHint;
     use geoengine_datatypes::primitives::FeatureData;
@@ -596,6 +600,66 @@ mod tests {
                 .unwrap()
             )
         );
+    }
+
+    #[tokio::test]
+    async fn it_ignores_points_outside_of_the_query() {
+        // the first feature intersects the query but also has a point outside of it
+        let input = MultiPointCollection::from_data(
+            MultiPoint::many(vec![vec![(0.0, 0.1), (500.0, 0.1)], vec![(50.0, 50.1)]]).unwrap(),
+            vec![TimeInterval::default(); 2],
+            HashMap::default(),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let execution_context = MockExecutionContext::test_default();
+
+        let query_processor = VisualPointClustering {
+            params: VisualPointClusteringParams {
+                min_radius_px: PositiveFiniteF64::new_unchecked(8.),
+                delta_px: NonNegativeFiniteF64::new_unchecked(1.),
+                resolution: PositiveFiniteF64::new_unchecked(0.1),
+                radius_column: "radius".to_string(),
+                count_column: "count".to_string(),
+                column_aggregates: Default::default(),
+            },
+            sources: SingleVectorSource {
+                vector: MockFeatureCollectionSource::single(input).typed(),
+            },
+        }
+        .typed()
+        .initialize(
+            ProcessingGraphOperatorPath::initialize_root(),
+            &execution_context,
+        )
+        .await
+        .unwrap()
+        .query_processor()
+        .unwrap()
+        .multi_point()
+        .unwrap();
+
+        let query_context = execution_context.mock_query_context_test_default();
+
+        let qrect = VectorQueryRectangle::new(
+            BoundingBox2D::new((-180., -90.).into(), (180., 90.).into()).unwrap(),
+            TimeInterval::default(),
+            ColumnSelection::all(),
+        );
+
+        let result: Vec<MultiPointCollection> = query_processor
+            .query(qrect, &query_context)
+            .await
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+            .await;
+
+        assert_eq!(result.len(), 1);
+        let mut coordinates = result[0].coordinates().to_vec();
+        coordinates.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(coordinates, [(0.0, 0.1).into(), (50.0, 50.1).into()]);
     }
 
     #[tokio::test]
