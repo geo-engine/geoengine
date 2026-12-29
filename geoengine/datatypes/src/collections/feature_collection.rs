@@ -1,4 +1,6 @@
-use arrow::datatypes::{DataType, Date64Type, Field, Fields, Float64Type, Int64Type, Schema};
+use arrow::datatypes::{
+    DataType, Date64Type, Field, Fields, Float64Type, Int64Type, Schema, SchemaRef,
+};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 use arrow::{
@@ -107,7 +109,16 @@ impl<CollectionType> FeatureCollection<CollectionType> {
             columns.insert(0, values);
         }
 
-        Ok(new_table(fields, columns)?)
+        Ok(new_table_with_schema(
+            &self.schema_with_fields(fields),
+            columns,
+        )?)
+    }
+
+    /// The schema of the table with other `fields`. It keeps the metadata of the table.
+    fn schema_with_fields(&self, fields: impl Into<Fields>) -> SchemaRef {
+        let metadata = self.table.schema_ref().metadata().clone();
+        Arc::new(Schema::new_with_metadata(fields, metadata))
     }
 }
 
@@ -122,18 +133,26 @@ fn shrink_to_fit(table: RecordBatch) -> Result<RecordBatch, error::FeatureCollec
         column.shrink_to_fit();
     }
 
-    new_table(schema.fields().clone(), columns)
+    new_table_with_schema(&schema, columns)
 }
 
-/// Assembles the table of a feature collection from its `fields` and their `arrays`.
+/// Assembles the table of a new feature collection from its `fields` and their `arrays`.
+///
+/// Use [`new_table_with_schema`] to change a collection, so that the metadata of its table is kept.
 pub(super) fn new_table(
     fields: impl Into<Fields>,
     arrays: Vec<ArrayRef>,
 ) -> Result<RecordBatch, error::FeatureCollectionError> {
-    let fields = fields.into();
-    let schema = Arc::new(Schema::new(fields.clone()));
-    RecordBatch::try_new(schema, arrays).with_context(|_| error::CreateTable {
-        columns: column_names(&fields),
+    new_table_with_schema(&Arc::new(Schema::new(fields)), arrays)
+}
+
+/// Assembles the table of a feature collection from its `schema` and the `arrays` of its fields.
+fn new_table_with_schema(
+    schema: &SchemaRef,
+    arrays: Vec<ArrayRef>,
+) -> Result<RecordBatch, error::FeatureCollectionError> {
+    RecordBatch::try_new(schema.clone(), arrays).with_context(|_| error::CreateTable {
+        columns: column_names(schema.fields()),
     })
 }
 
@@ -331,7 +350,7 @@ where
         }
 
         Ok(Self::new_from_internals(
-            new_table(fields, columns)?,
+            new_table_with_schema(&self.schema_with_fields(fields), columns)?,
             types,
             self.cache_hint,
         ))
@@ -372,7 +391,10 @@ where
             self.table
                 .project(&kept_column_indices)
                 .with_context(|_| error::CreateTable {
-                    columns: column_names(self.table.schema_ref().fields()),
+                    columns: kept_column_indices
+                        .iter()
+                        .map(|&index| self.table.schema_ref().field(index).name().clone())
+                        .collect::<Vec<_>>(),
                 })?,
             types,
             self.cache_hint,
@@ -493,7 +515,7 @@ where
             .collect::<Result<Vec<ArrayRef>, error::FeatureCollectionError>>()?;
 
         Ok(Self::new_from_internals(
-            shrink_to_fit(new_table(schema.fields().clone(), columns)?)?,
+            shrink_to_fit(new_table_with_schema(&schema, columns)?)?,
             self.types.clone(),
             self.cache_hint.merged(&other.cache_hint),
         ))
@@ -568,7 +590,10 @@ where
             .collect();
 
         Ok(Self::new_from_internals(
-            new_table(fields, self.table.columns().to_vec())?,
+            new_table_with_schema(
+                &self.schema_with_fields(fields),
+                self.table.columns().to_vec(),
+            )?,
             types,
             self.cache_hint,
         ))
@@ -1628,6 +1653,53 @@ mod tests {
         DataCollection, GeoFeatureCollectionModifications, GeometryCollection,
     };
     use crate::primitives::{MultiLineString, MultiPoint, MultiPolygon, NoGeometry};
+
+    #[test]
+    fn it_keeps_the_metadata_of_the_table_when_it_changes_a_collection() {
+        let mut collection = DataCollection::from_slices(
+            &[] as &[NoGeometry],
+            &[
+                TimeInterval::new_unchecked(1, 2),
+                TimeInterval::new_unchecked(0, 1),
+            ],
+            &[("a", FeatureData::Int(vec![1, 2]))],
+        )
+        .unwrap();
+        let metadata = HashMap::from([("key".to_string(), "value".to_string())]);
+        let schema = collection.table.schema_ref().as_ref().clone();
+        collection.table = collection
+            .table
+            .with_schema(Arc::new(schema.with_metadata(metadata.clone())))
+            .unwrap();
+
+        let metadata_of = |table: &RecordBatch| table.schema_ref().metadata().clone();
+        let changed = [
+            ("filter", collection.filter(vec![true, false])),
+            (
+                "add_columns",
+                collection.add_columns(&[("b", FeatureData::Int(vec![3, 4]))]),
+            ),
+            ("remove_columns", collection.remove_columns(&["a"])),
+            ("rename_columns", collection.rename_columns(&[("a", "b")])),
+            ("append", collection.append(&collection)),
+            ("sort_by_time_asc", collection.sort_by_time_asc()),
+            (
+                "replace_time",
+                collection.replace_time(&[TimeInterval::default(); 2]),
+            ),
+        ];
+        for (operation, changed) in changed {
+            assert_eq!(
+                metadata_of(&changed.unwrap().table),
+                metadata,
+                "{operation}"
+            );
+        }
+
+        let points = MultiPoint::many(vec![(0., 0.), (1., 1.)]).unwrap();
+        let with_points = collection.replace_geometries(points).unwrap();
+        assert_eq!(metadata_of(&with_points.table), metadata);
+    }
 
     #[test]
     fn it_names_the_columns_of_a_table_that_cannot_be_assembled() {
