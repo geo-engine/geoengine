@@ -613,11 +613,10 @@ mod tests {
     use geoengine_operators::source::{CsvGeometrySpecification, CsvSource, CsvTimeSpecification};
     use serde_json::json;
     use std::io::{Seek, SeekFrom, Write};
-    use tokio_postgres::NoTls;
     use xml::ParserConfig;
 
     #[ge_context::test]
-    async fn mock_test(app_ctx: PostgresContext<NoTls>) {
+    async fn mock_test(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -710,7 +709,7 @@ mod tests {
     }
 
     async fn get_capabilities_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -745,7 +744,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_capabilities(app_ctx: PostgresContext<NoTls>) {
+    async fn get_capabilities(app_ctx: PostgresContext) {
         let res = get_capabilities_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -760,7 +759,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_capabilities_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn get_capabilities_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| get_capabilities_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -769,7 +768,7 @@ mod tests {
     }
 
     async fn get_feature_registry_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> TestResponse {
         let mut temp_file = tempfile::NamedTempFile::new().unwrap();
@@ -818,7 +817,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_registry(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_registry(app_ctx: PostgresContext) {
         let res = get_feature_registry_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -869,7 +868,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_registry_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_registry_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| get_feature_registry_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -878,7 +877,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_registry_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_registry_missing_fields(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -899,7 +898,7 @@ x;y
     }
 
     async fn get_feature_json_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> TestResponse {
         let mut temp_file = tempfile::NamedTempFile::new().unwrap();
@@ -962,7 +961,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_json(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_json(app_ctx: PostgresContext) {
         let res = get_feature_json_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -1013,7 +1012,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_json_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_json_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| get_feature_json_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -1022,7 +1021,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn get_feature_json_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn get_feature_json_missing_fields(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1061,7 +1060,7 @@ x;y
 
     #[ge_context::test(tiling_spec = "raster_vector_join_tiling_spec")]
     #[allow(clippy::too_many_lines)]
-    async fn raster_vector_join(app_ctx: PostgresContext<NoTls>) {
+    async fn raster_vector_join(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1168,7 +1167,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn it_sets_cache_control_header(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sets_cache_control_header(app_ctx: PostgresContext) {
         let res = get_feature_json_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -1179,7 +1178,7 @@ x;y
     }
 
     #[ge_context::test]
-    async fn it_sets_computation_id_header(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sets_computation_id_header(app_ctx: PostgresContext) {
         let res = get_feature_json_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);

@@ -5,19 +5,9 @@ use crate::processing_graphs::registry::TxProcessingGraphRegistry;
 use crate::{error, processing_graphs::registry::ProcessingGraphRegistry};
 use async_trait::async_trait;
 use snafu::ResultExt;
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 
 #[async_trait]
-impl<Tls> TxProcessingGraphRegistry for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl TxProcessingGraphRegistry for PostgresDb {
     async fn register_processing_graph_in_tx(
         &self,
         processing_graph: ProcessingGraph,
@@ -45,13 +35,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> ProcessingGraphRegistry for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl ProcessingGraphRegistry for PostgresDb {
     async fn register_processing_graph(
         &self,
         processing_graph: ProcessingGraph,

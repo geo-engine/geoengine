@@ -721,7 +721,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_lists(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let db_config = config::get_config_element::<config::Postgres>().unwrap();
 
         let test_schema = create_test_data(&db_config).await;
@@ -799,7 +799,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_searches_fulltext(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_searches_fulltext(ctx: PostgresSessionContext) {
         let db_config = config::get_config_element::<config::Postgres>().unwrap();
 
         let test_schema = create_test_data(&db_config).await;
@@ -917,7 +917,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_searches_prefix(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_searches_prefix(ctx: PostgresSessionContext) {
         let db_config = config::get_config_element::<config::Postgres>().unwrap();
 
         let test_schema = create_test_data(&db_config).await;
@@ -1063,7 +1063,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_autocompletes_fulltext_search(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_autocompletes_fulltext_search(ctx: PostgresSessionContext) {
         let db_config = config::get_config_element::<config::Postgres>().unwrap();
 
         let test_schema = create_test_data(&db_config).await;
@@ -1127,7 +1127,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_autocompletes_prefix_search(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_autocompletes_prefix_search(ctx: PostgresSessionContext) {
         let db_config = config::get_config_element::<config::Postgres>().unwrap();
 
         let test_schema = create_test_data(&db_config).await;
@@ -1208,9 +1208,9 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_creates_meta_data(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_creates_meta_data(ctx: PostgresSessionContext) {
         async fn test(
-            ctx: &PostgresSessionContext<NoTls>,
+            ctx: &PostgresSessionContext,
             db_config: &config::Postgres,
             test_schema: &str,
         ) -> Result<(), String> {
@@ -1395,9 +1395,9 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_loads(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         async fn test(
-            ctx: &PostgresSessionContext<NoTls>,
+            ctx: &PostgresSessionContext,
             db_config: &config::Postgres,
             test_schema: &str,
         ) -> Result<(), String> {
@@ -1542,9 +1542,9 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_cites(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_cites(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         async fn test(
-            ctx: &PostgresSessionContext<NoTls>,
+            ctx: &PostgresSessionContext,
             db_config: &config::Postgres,
             test_schema: &str,
         ) -> Result<(), String> {

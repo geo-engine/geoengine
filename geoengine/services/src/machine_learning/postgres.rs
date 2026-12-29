@@ -13,19 +13,9 @@ use crate::{
 use async_trait::async_trait;
 use geoengine_datatypes::{machine_learning::MlModelName, util::Identifier};
 use snafu::ResultExt;
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 
 #[async_trait]
-impl<Tls> MlModelDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl MlModelDb for PostgresDb {
     async fn list_models(
         &self,
         options: &MlModelListOptions,

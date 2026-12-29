@@ -2057,7 +2057,6 @@ mod tests {
         responders,
     };
     use std::time::Duration;
-    use tokio_postgres::NoTls;
 
     fn make_stac_provider_def(
         provider_id: DataProviderId,
@@ -3412,7 +3411,7 @@ mod tests {
     /// Replicates the steps from `test_ndvi.http` without making real web requests:
     #[crate::ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn ndvi_stac_loading_info(app_ctx: PostgresContext<NoTls>) {
+    async fn ndvi_stac_loading_info(app_ctx: PostgresContext) {
         let server = Server::run();
         // the time of the dataset; the collection does not know it, so it has none
         server.expect(
@@ -3538,7 +3537,7 @@ mod tests {
 
     #[crate::ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn ndvi_stac_processing_graph(app_ctx: PostgresContext<NoTls>) {
+    async fn ndvi_stac_processing_graph(app_ctx: PostgresContext) {
         let server = Server::run();
         // the time of the dataset; the collection does not know it, so it has none
         server.expect(
@@ -3727,7 +3726,7 @@ mod tests {
     /// `StacDataProvider`, validating the mapping format works for both the
     /// harvester and the runtime provider.
     #[crate::ge_context::test]
-    async fn mapping_from_discover_works_as_stacdataprovider(app_ctx: PostgresContext<NoTls>) {
+    async fn mapping_from_discover_works_as_stacdataprovider(app_ctx: PostgresContext) {
         // Load the discover-generated mapping JSON via the API layer (camelCase)
         let api_def: crate::api::model::services::StacDataProviderDefinition =
             serde_json::from_str(include_str!(

@@ -460,7 +460,6 @@ mod tests {
     use geoengine_datatypes::primitives::BoundingBox2D;
     use geoengine_datatypes::spatial_reference::StaticCrsMetadataProvider;
     use geoengine_datatypes::spatial_reference::{SpatialReference, SpatialReferenceAuthority};
-    use tokio_postgres::NoTls;
 
     fn spatial_reference_specification(
         spatial_reference: crate::api::model::datatypes::SpatialReference,
@@ -924,7 +923,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_spatial_reference(app_ctx: PostgresContext<NoTls>) {
+    async fn get_spatial_reference(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();

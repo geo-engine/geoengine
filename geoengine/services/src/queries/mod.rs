@@ -94,12 +94,9 @@ mod tests {
     use crate::users::UserAuth;
     use futures::FutureExt;
     use std::time::Duration;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_runs_queries_on_the_processing_runtime_of_the_context(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_runs_queries_on_the_processing_runtime_of_the_context(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session);
         let processing = ctx.processing_runtime().id();

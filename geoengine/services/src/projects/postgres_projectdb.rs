@@ -24,20 +24,11 @@ use geoengine_datatypes::error::BoxedResultExt;
 use geoengine_datatypes::util::HashMapTextTextDbType;
 use snafu::{ResultExt, ensure};
 use std::collections::HashMap;
-use tokio_postgres::{
-    Row, Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
+use tokio_postgres::Row;
 use uuid::Uuid;
 
 #[async_trait]
-impl<Tls> ProjectDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl ProjectDb for PostgresDb {
     async fn list_projects(
         &self,
         options: ProjectListOptions,

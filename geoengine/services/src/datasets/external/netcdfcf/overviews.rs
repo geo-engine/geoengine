@@ -787,7 +787,6 @@ mod tests {
         },
         util::gdal::gdal_open_dataset_ex,
     };
-    use tokio_postgres::NoTls;
 
     #[test]
     fn test_generate_loading_info() {
@@ -891,7 +890,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_create_overviews(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_create_overviews(ctx: PostgresSessionContext) {
         hide_gdal_errors();
 
         let overview_folder = tempfile::tempdir().unwrap();
@@ -940,12 +939,12 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_create_overviews_irregular(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_create_overviews_irregular(ctx: PostgresSessionContext) {
         hide_gdal_errors();
 
         let overview_folder = tempfile::tempdir().unwrap();
 
-        let db: Arc<PostgresDb<NoTls>> = Arc::new(ctx.db());
+        let db: Arc<PostgresDb> = Arc::new(ctx.db());
 
         create_overviews(
             NopTaskContext,
@@ -1092,7 +1091,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_overviews(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_remove_overviews(ctx: PostgresSessionContext) {
         fn is_empty(directory: &Path) -> bool {
             directory.read_dir().unwrap().next().is_none()
         }

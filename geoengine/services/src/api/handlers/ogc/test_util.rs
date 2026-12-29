@@ -27,11 +27,10 @@ use geoengine_datatypes::{
     raster::{GridShape2D, GridSize, TilingSpatialGridDefinition},
     test_data,
 };
-use tokio_postgres::NoTls;
 
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in EPSG:4326 projection.
 pub async fn session_and_4326_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -46,7 +45,7 @@ pub async fn session_and_4326_layer_id(
 /// Modis NDVI layer in EPSG:4326 projection.
 #[allow(clippy::missing_panics_doc)]
 pub async fn session_and_4326_project_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     use crate::processing_graphs::registry::ProcessingGraphRegistry;
     use crate::projects::{LayerUpdate, ProjectDb, ProjectLayerUpdate, UpdateProject};
@@ -102,7 +101,7 @@ pub async fn session_and_4326_project_layer_id(
 
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in reprojected EPSG:3857 projection.
 pub async fn session_and_3857_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -116,7 +115,7 @@ pub async fn session_and_3857_layer_id(
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset, reprojected to ESRI:102033
 /// (South America Albers Equal Area Conic), which has no EPSG code.
 pub async fn session_and_esri_102033_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -133,7 +132,7 @@ pub async fn session_and_esri_102033_layer_id(
 
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in native EPSG:3857 projection.
 pub async fn session_and_native_3857_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -152,7 +151,7 @@ pub async fn session_and_native_3857_layer_id(
 /// Returns a session id, data connector id and layer id for the Modis NDVI of April 2014 in EPSG:32632 (UTM 32N)
 /// over Central Europe.
 pub async fn session_and_utm32n_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -170,7 +169,7 @@ pub async fn session_and_utm32n_layer_id(
 
 /// Returns a session id, data connector id and layer id for the Modis NDVI dataset in native EPSG:3857 projection.
 pub async fn session_and_4326_rgb_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());
@@ -210,7 +209,7 @@ pub fn calculate_number_of_tiles(
     reason = "Test utility function, not production code"
 )]
 pub async fn session_and_ndvi_multi_band_layer_id(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (SessionId, DataProviderId, LayerId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session.clone());

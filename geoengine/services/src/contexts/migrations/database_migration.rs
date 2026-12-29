@@ -324,7 +324,7 @@ pub mod tests {
         drop(conn);
 
         // create `PostgresDb` on migrated database and test methods
-        let db = PostgresDb::<NoTls>::new(
+        let db = PostgresDb::new(
             pool.clone(),
             UserSession {
                 id: SessionId::from_u128(0xe11c7674_7ca5_4e07_840c_260835d3fc8d),

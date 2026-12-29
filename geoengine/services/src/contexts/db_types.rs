@@ -1451,7 +1451,6 @@ mod tests {
         util::{Identifier, NonZeroFiniteF64},
     };
     use geoengine_operators::source::GdalDatasetGeoTransform;
-    use tokio_postgres::NoTls;
 
     use super::*;
     use crate::{
@@ -1608,7 +1607,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_rejects_invalid_pixel_sizes_when_loading(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> crate::error::Result<()> {
         let conn = app_ctx.pool.get().await?;
 
@@ -1646,7 +1645,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_checks_spatial_partition_overlaps(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> crate::error::Result<()> {
         let conn = app_ctx.pool.get().await?;
 
@@ -1689,7 +1688,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_checks_time_interval_overlaps(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> crate::error::Result<()> {
         let conn = app_ctx.pool.get().await?;
 

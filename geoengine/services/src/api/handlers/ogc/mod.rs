@@ -87,12 +87,11 @@ mod tests {
     use crate::ge_context;
     use crate::util::tests::{TestRequest, send_test_request};
     use axum::http::{Method, StatusCode, header};
-    use tokio_postgres::NoTls;
 
     const LAYER: &str = "/ogc/ce5e84db-cbf9-48a2-9a32-d4b7cc56ea74/layer";
 
     #[ge_context::test]
-    async fn it_answers_head_only_on_the_landing_page(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_head_only_on_the_landing_page(app_ctx: PostgresContext) {
         for path in ["", "/"] {
             let req = TestRequest::default()
                 .method(Method::HEAD)
@@ -110,7 +109,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_applies_cors_to_paths_without_a_route(app_ctx: PostgresContext<NoTls>) {
+    async fn it_applies_cors_to_paths_without_a_route(app_ctx: PostgresContext) {
         let req = TestRequest::get()
             .uri(&format!("{LAYER}/unknown"))
             .insert_header((header::ORIGIN, "https://example.com"));

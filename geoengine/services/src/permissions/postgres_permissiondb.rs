@@ -11,10 +11,6 @@ use crate::permissions::{
 use crate::util::postgres::postgres_error_is_foreign_key_violation;
 use async_trait::async_trait;
 use snafu::{ResultExt, ensure};
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 use uuid::Uuid;
 
 // TODO: a postgres specific permission db trait that allows re-using connections and transactions
@@ -150,13 +146,7 @@ async fn resource_exists_in_tx(
 }
 
 #[async_trait]
-impl<Tls> TxPermissionDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl TxPermissionDb for PostgresDb {
     async fn create_resource_in_tx<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,
@@ -454,13 +444,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> PermissionDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl PermissionDb for PostgresDb {
     async fn create_resource<R: Into<ResourceId> + Send + Sync>(
         &self,
         resource: R,

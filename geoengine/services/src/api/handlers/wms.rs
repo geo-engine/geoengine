@@ -526,11 +526,10 @@ mod tests {
     use geoengine_operators::source::GdalSourceProcessor;
     use geoengine_operators::util::gdal::create_ndvi_meta_data;
     use std::convert::TryInto;
-    use tokio_postgres::NoTls;
     use xml::ParserConfig;
 
     async fn test_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
         path: Option<&str>,
     ) -> TestResponse {
@@ -547,7 +546,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn test_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| test_test_helper(app_ctx.clone(), method, None),
             &[Method::GET],
@@ -556,7 +555,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn test_missing_fields(app_ctx: PostgresContext) {
         let res = test_test_helper(
             app_ctx,
             Method::GET,
@@ -574,7 +573,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_invalid_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn test_invalid_fields(app_ctx: PostgresContext) {
         let res = test_test_helper(
             app_ctx,
             Method::GET,
@@ -592,7 +591,7 @@ mod tests {
     }
 
     async fn get_capabilities_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> TestResponse {
         let session = admin_login(&app_ctx).await;
@@ -623,7 +622,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_get_capabilities(app_ctx: PostgresContext<NoTls>) {
+    async fn test_get_capabilities(app_ctx: PostgresContext) {
         let res = get_capabilities_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -638,7 +637,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_capabilities_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn get_capabilities_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| get_capabilities_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -648,7 +647,7 @@ mod tests {
 
     // The result should be similar to the GDAL output of this command: gdalwarp -tr 1 1 -r near -srcnodata 0 -dstnodata 0  MOD13A2_M_NDVI_2014-01-01.TIFF MOD13A2_M_NDVI_2014-01-01_360_180_near_0.TIFF
     #[ge_context::test]
-    async fn png_from_stream_non_full(app_ctx: PostgresContext<NoTls>) {
+    async fn png_from_stream_non_full(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let exe_ctx = ctx.execution_context().unwrap();
@@ -696,7 +695,7 @@ mod tests {
     }
 
     async fn get_map_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
         path: Option<&str>,
     ) -> TestResponse {
@@ -728,7 +727,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map(app_ctx: PostgresContext) {
         let res = get_map_test_helper(app_ctx, Method::GET, None).await;
 
         assert_eq!(res.status(), 200);
@@ -741,7 +740,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_map_ndvi(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_ndvi(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -762,7 +761,7 @@ mod tests {
 
     /// OGC clients may write the query parameter keys in upper case
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map_uppercase(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_uppercase(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -783,7 +782,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| get_map_test_helper(app_ctx.clone(), method, None),
             &[Method::GET],
@@ -792,7 +791,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_missing_fields(app_ctx: PostgresContext) {
         let res = get_map_test_helper(
             app_ctx,
             Method::GET,
@@ -810,7 +809,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map_missing_crs(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_missing_crs(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
@@ -857,7 +856,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn get_map_colorizer(app_ctx: PostgresContext<NoTls>) {
+    async fn get_map_colorizer(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -921,7 +920,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn it_supports_multiband_colorizer(app_ctx: PostgresContext<NoTls>) {
+    async fn it_supports_multiband_colorizer(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -990,7 +989,7 @@ mod tests {
     /// Registers the land cover test dataset as a processing graph and requests it as `GetMap` of
     /// North America with pixels of 0.4°, four times the 0.1° of the data (the test dataset ends
     /// at 20° W), with `styles`.
-    async fn get_map_land_cover(app_ctx: PostgresContext<NoTls>, styles: &str) -> Vec<u8> {
+    async fn get_map_land_cover(app_ctx: PostgresContext, styles: &str) -> Vec<u8> {
         let admin_session = admin_login(&app_ctx).await;
         let admin_ctx = app_ctx.session_context(admin_session.clone());
         let land_cover = add_land_cover_to_datasets(&admin_ctx.db()).await;
@@ -1037,7 +1036,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn it_renders_classes_with_their_most_common_class(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_classes_with_their_most_common_class(app_ctx: PostgresContext) {
         // a palette, so the raster is resampled with the most common class (`mode`)
         let palette = Colorizer::palette(
             [
@@ -1092,7 +1091,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn it_renders_classes_without_a_style_with_a_palette(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_classes_without_a_style_with_a_palette(app_ctx: PostgresContext) {
         // a palette of the classes of the classification, so also with the most common class
         let image_bytes = get_map_land_cover(app_ctx, "").await;
 
@@ -1105,9 +1104,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "get_map_test_helper_tiling_spec")]
-    async fn it_supports_multiband_colorizer_with_less_then_3_bands(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_supports_multiband_colorizer_with_less_then_3_bands(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1176,7 +1173,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_zoomes_very_far(app_ctx: PostgresContext<NoTls>) {
+    async fn it_zoomes_very_far(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1237,7 +1234,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn default_error(app_ctx: PostgresContext<NoTls>) {
+    async fn default_error(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1309,7 +1306,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn json_error(app_ctx: PostgresContext<NoTls>) {
+    async fn json_error(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1393,7 +1390,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_sets_cache_control_header_no_cache(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sets_cache_control_header_no_cache(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1412,7 +1409,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_sets_cache_control_header_with_cache(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sets_cache_control_header_with_cache(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();

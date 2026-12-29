@@ -39,7 +39,6 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     time::Duration,
 };
-use tokio_postgres::NoTls;
 
 /// lat/lon order for EPSG:4326 in WMS 1.3.0
 const EUROPE_AFRICA: &str = "-40,-20,80,100";
@@ -102,7 +101,7 @@ fn cases() -> Vec<Case> {
 }
 
 async fn register(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
     session: UserSession,
     operator: TypedRasterOperator,
 ) -> String {
@@ -119,7 +118,7 @@ async fn register(
 }
 
 /// Sends the request and returns the PNG.
-async fn get_map(app_ctx: PostgresContext<NoTls>, uri: &str, token: &str) -> axum::body::Bytes {
+async fn get_map(app_ctx: PostgresContext, uri: &str, token: &str) -> axum::body::Bytes {
     let req = TestRequest::get()
         .uri(uri)
         .append_header((header::AUTHORIZATION, Bearer::new(token.to_string())));

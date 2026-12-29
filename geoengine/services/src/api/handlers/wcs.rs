@@ -437,14 +437,13 @@ mod tests {
     use geoengine_datatypes::test_data;
     use geoengine_datatypes::util::ImageFormat;
     use geoengine_datatypes::util::assert_image_equals_with_format;
-    use tokio_postgres::NoTls;
 
     fn tiling_spec() -> TilingSpecification {
         TilingSpecification::new(TileSize::new_unchecked(600, 600))
     }
 
     #[ge_context::test]
-    async fn get_capabilities(app_ctx: PostgresContext<NoTls>) {
+    async fn get_capabilities(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -528,7 +527,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn describe_coverage(app_ctx: PostgresContext<NoTls>) {
+    async fn describe_coverage(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -606,7 +605,7 @@ mod tests {
     // TODO: add get_coverage with masked band
 
     #[ge_context::test(tiling_spec = "tiling_spec")]
-    async fn get_coverage_with_nodatavalue(app_ctx: PostgresContext<NoTls>) {
+    async fn get_coverage_with_nodatavalue(app_ctx: PostgresContext) {
         // override the pixel size since this test was designed for 600 x 600 pixel tiles
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -650,7 +649,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "tiling_spec")]
-    async fn it_sets_cache_control_header(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sets_cache_control_header(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();

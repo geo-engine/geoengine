@@ -242,7 +242,6 @@ mod tests {
     use super::*;
     use crate::api::apidoc::api_specs;
     use crate::contexts::PostgresContext;
-    use tokio_postgres::NoTls;
 
     fn filter(allow: &[&str], deny: &[&str]) -> RouteFilter {
         let parse = |patterns: &[&str]| patterns.iter().copied().map(RoutePattern::new).collect();
@@ -352,7 +351,7 @@ mod tests {
     #[test]
     fn it_serves_only_the_essential_routes_if_only_they_are_allowed() {
         let only_essential = filter(&ESSENTIAL_PATTERNS, &[]);
-        let served = crate::server::api::<PostgresContext<NoTls>>(true, &only_essential).specs;
+        let served = crate::server::api::<PostgresContext>(true, &only_essential).specs;
 
         only_essential
             .check_served(&served)
@@ -366,7 +365,7 @@ mod tests {
 
     #[test]
     fn it_finds_served_routes_that_are_switched_off() {
-        let served = crate::server::api::<PostgresContext<NoTls>>(true, &RouteFilter::all()).specs;
+        let served = crate::server::api::<PostgresContext>(true, &RouteFilter::all()).specs;
 
         let error = filter(&["*"], &["ML"])
             .check_served(&served)

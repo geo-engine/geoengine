@@ -1099,7 +1099,6 @@ mod tests {
     };
     use geoengine_datatypes::raster::GridBounds;
     use geoengine_operators::engine::{ExecutionContext, RasterOperator};
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_returns_an_axis_order() {
@@ -1142,17 +1141,19 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_tiles_for_individual_zoom_levels_4326(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_tiles_for_individual_zoom_levels_4326(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph.clone(), execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph.clone(),
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let tiling_spec = ctx.execution_context().unwrap().tiling_specification();
         let max_zoom = calculate_number_of_zoom_levels(&descriptor, &tiling_spec) - 1;
@@ -1184,17 +1185,19 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_tiles_for_individual_zoom_levels_3857(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_tiles_for_individual_zoom_levels_3857(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph.clone(), execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph.clone(),
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let tiling_spec = ctx.execution_context().unwrap().tiling_specification();
         let max_zoom = calculate_number_of_zoom_levels(&descriptor, &tiling_spec) - 1;
@@ -1221,17 +1224,19 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_tiles_for_4326_layer_with_zoom_levels(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_tiles_for_4326_layer_with_zoom_levels(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph.clone(), execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph.clone(),
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let tiles_with_levels = get_tiles_for_all_zoom_levels_with_details(&ctx, &descriptor);
 
@@ -1249,17 +1254,19 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_tiles_for_3857_layer_with_zoom_levels(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_tiles_for_3857_layer_with_zoom_levels(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph.clone(), execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph.clone(),
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let tiles_with_levels = get_tiles_for_all_zoom_levels_with_details(&ctx, &descriptor);
 
@@ -1278,20 +1285,20 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_tiles_for_native_3857_layer_with_zoom_levels(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_calculates_tiles_for_native_3857_layer_with_zoom_levels(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph.clone(), execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph.clone(),
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let tiles_with_levels = get_tiles_for_all_zoom_levels_with_details(&ctx, &descriptor);
 
@@ -1310,16 +1317,16 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_correct_pixel_bounds_for_4326_tiles(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_correct_pixel_bounds_for_4326_tiles(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let ctx = app_ctx.session_context(app_ctx.session_by_id(session_id).await.unwrap());
 
-        let layer = load_layer::<PostgresContext<NoTls>>(&ctx, data_connector_id, layer_id.clone())
+        let layer = load_layer::<PostgresContext>(&ctx, data_connector_id, layer_id.clone())
             .await
             .unwrap();
         let tiling_specification = ctx.execution_context().unwrap().tiling_specification();
-        let result_descriptor = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+        let result_descriptor = get_initialized_raster_operator::<PostgresSessionContext>(
             &layer,
             &ctx.execution_context().unwrap(),
         )
@@ -1371,17 +1378,17 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_correct_pixel_bounds_for_3857_tiles(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_correct_pixel_bounds_for_3857_tiles(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
 
         let ctx = app_ctx.session_context(app_ctx.session_by_id(session_id).await.unwrap());
 
-        let layer = load_layer::<PostgresContext<NoTls>>(&ctx, data_connector_id, layer_id.clone())
+        let layer = load_layer::<PostgresContext>(&ctx, data_connector_id, layer_id.clone())
             .await
             .unwrap();
         let tiling_specification = ctx.execution_context().unwrap().tiling_specification();
 
-        let result_descriptor = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+        let result_descriptor = get_initialized_raster_operator::<PostgresSessionContext>(
             &layer,
             &ctx.execution_context().unwrap(),
         )
@@ -1434,20 +1441,19 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_calculates_correct_pixel_bounds_for_4326_overview_tiles(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_calculates_correct_pixel_bounds_for_4326_overview_tiles(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let ctx = app_ctx.session_context(app_ctx.session_by_id(session_id).await.unwrap());
 
-        let layer = load_layer::<PostgresContext<NoTls>>(&ctx, data_connector_id, layer_id.clone())
+        let layer = load_layer::<PostgresContext>(&ctx, data_connector_id, layer_id.clone())
             .await
             .unwrap();
         let tiling_specification = ctx.execution_context().unwrap().tiling_specification();
-        let mut initialized_operator = get_initialized_raster_operator::<
-            PostgresSessionContext<NoTls>,
-        >(&layer, &ctx.execution_context().unwrap())
+        let mut initialized_operator = get_initialized_raster_operator::<PostgresSessionContext>(
+            &layer,
+            &ctx.execution_context().unwrap(),
+        )
         .await
         .unwrap();
         let provider = TypedTileMatrixSetProvider::resolve(
@@ -1517,24 +1523,22 @@ mod tests {
     /// A tile is 256 × 256 pixels of the grid that `render_tile` warps the layer onto, and starts
     /// at the tile's corner in the `WebMercatorQuad` tile matrix
     #[ge_context::test]
-    async fn it_calculates_webmercator_tile_bounds(app_ctx: PostgresContext<NoTls>) {
+    async fn it_calculates_webmercator_tile_bounds(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
 
         let ctx = app_ctx.session_context(app_ctx.session_by_id(session_id).await.unwrap());
-        let layer = load_layer::<PostgresContext<NoTls>>(&ctx, data_connector_id, layer_id.clone())
+        let layer = load_layer::<PostgresContext>(&ctx, data_connector_id, layer_id.clone())
             .await
             .unwrap();
         let execution_context = ctx.execution_context().unwrap();
         let tiling_specification = execution_context.tiling_specification();
-        let result_descriptor = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
-            &layer,
-            &execution_context,
-        )
-        .await
-        .unwrap()
-        .result_descriptor()
-        .clone();
+        let result_descriptor =
+            get_initialized_raster_operator::<PostgresSessionContext>(&layer, &execution_context)
+                .await
+                .unwrap()
+                .result_descriptor()
+                .clone();
 
         let tms_spec = TypedTileMatrixSetProvider::resolve(
             &KnownTileMatrixSet::WebMercatorQuad,
@@ -1592,7 +1596,7 @@ mod tests {
     /// Test helper: computes tiles at each zoom level for a given layer.
     /// Returns a vector where index corresponds to `zoom_level`, with clear visibility of zoom levels.
     fn get_tiles_for_all_zoom_levels_with_details(
-        ctx: &crate::contexts::PostgresSessionContext<NoTls>,
+        ctx: &crate::contexts::PostgresSessionContext,
         descriptor: &RasterResultDescriptor,
     ) -> Vec<(u32, GridShape2D)> {
         let execution_context = ctx.execution_context().unwrap();
@@ -1609,7 +1613,7 @@ mod tests {
 
     /// Test helper: verifies tiles computed by the method match actual operator initialization.
     async fn assert_tiles_match_operators(
-        ctx: &crate::contexts::PostgresSessionContext<NoTls>,
+        ctx: &crate::contexts::PostgresSessionContext,
         layer: &Layer,
         tiles_from_method: &[(u32, GridShape2D)],
     ) {
@@ -1618,11 +1622,13 @@ mod tests {
 
         for (zoom_level, expected_tiles) in tiles_from_method {
             // Initialize operator and resample to the target resolution
-            let mut initialized_operator = get_initialized_raster_operator::<
-                PostgresSessionContext<NoTls>,
-            >(layer, &execution_context)
-            .await
-            .expect("Failed to initialize operator");
+            let mut initialized_operator =
+                get_initialized_raster_operator::<PostgresSessionContext>(
+                    layer,
+                    &execution_context,
+                )
+                .await
+                .expect("Failed to initialize operator");
 
             let provider = TypedTileMatrixSetProvider::resolve(
                 &KnownTileMatrixSet::Native,
@@ -1658,15 +1664,13 @@ mod tests {
 
     /// Test error cases: invalid TMS IDs, invalid zoom levels, and bounds checking
     #[ge_context::test]
-    async fn it_handles_error_cases_for_tile_matrix_set_operations(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_handles_error_cases_for_tile_matrix_set_operations(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
         let descriptor =
-            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext<NoTls>>(
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
                 layer.processing_graph.clone(),
                 ctx.execution_context().unwrap(),
             )
@@ -1723,7 +1727,7 @@ mod tests {
     /// Test the `CustomWebMercator` variant properties via `TypedTileMatrixSetProvider`
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_validates_custom_web_mercator_tms_properties(app_ctx: PostgresContext<NoTls>) {
+    async fn it_validates_custom_web_mercator_tms_properties(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
@@ -1745,12 +1749,9 @@ mod tests {
         );
 
         let initialized_operator =
-            get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
-                &layer,
-                &execution_context,
-            )
-            .await
-            .expect("Failed to initialize operator");
+            get_initialized_raster_operator::<PostgresSessionContext>(&layer, &execution_context)
+                .await
+                .expect("Failed to initialize operator");
 
         let layer_descriptor = TypedTileMatrixSetProvider::layer_descriptor(
             &tile_matrix_set,
@@ -1963,7 +1964,7 @@ mod tests {
     /// `Reprojection` with `DataBounds`, and it is the grid of `Custom` itself if the layer is
     /// already in that spatial reference
     #[ge_context::test]
-    async fn it_derives_the_custom_grid_in_a_spatial_reference(app_ctx: PostgresContext<NoTls>) {
+    async fn it_derives_the_custom_grid_in_a_spatial_reference(app_ctx: PostgresContext) {
         let (session_id, _data_connector_id, utm_layer_id) =
             session_and_utm32n_layer_id(&app_ctx).await;
         let (_, _, wgs84_layer_id) = session_and_4326_layer_id(&app_ctx).await;
@@ -1979,7 +1980,7 @@ mod tests {
         );
 
         let utm_layer = ctx.db().load_layer(&utm_layer_id.into()).await.unwrap();
-        let utm_operator = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+        let utm_operator = get_initialized_raster_operator::<PostgresSessionContext>(
             &utm_layer,
             &execution_context,
         )
@@ -2032,7 +2033,7 @@ mod tests {
         assert_eq!(tms.id(), tms_id);
 
         let wgs84_layer = ctx.db().load_layer(&wgs84_layer_id.into()).await.unwrap();
-        let wgs84_operator = get_initialized_raster_operator::<PostgresSessionContext<NoTls>>(
+        let wgs84_operator = get_initialized_raster_operator::<PostgresSessionContext>(
             &wgs84_layer,
             &execution_context,
         )

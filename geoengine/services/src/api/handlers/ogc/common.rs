@@ -610,7 +610,6 @@ mod tests {
     use axum::http::header;
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use pretty_assertions::assert_eq;
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_derives_the_crs_and_spatial_extent_of_a_collection() {
@@ -693,7 +692,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_ogc_landing_page(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_ogc_landing_page(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -739,7 +738,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_ogc_conformance_classes(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_ogc_conformance_classes(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -775,7 +774,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_ogc_collections(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_ogc_collections(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -835,7 +834,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_ogc_collection_metadata_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_ogc_collection_metadata_in_a_non_epsg_crs(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_esri_102033_layer_id(&app_ctx).await;
 
@@ -880,7 +879,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_ogc_collection_metadata(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_ogc_collection_metadata(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 

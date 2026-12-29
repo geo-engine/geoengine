@@ -258,7 +258,6 @@ mod tests {
     use crate::datasets::external::stac::StacDataProviderDefinition;
     use crate::layers::storage::LayerProviderDb;
     use crate::users::UserSession;
-    use tokio_postgres::NoTls;
 
     fn authentication() -> StacProviderAuthentication {
         StacProviderAuthentication {
@@ -364,9 +363,7 @@ mod tests {
     }
 
     #[crate::ge_context::test]
-    async fn password_storage_encrypts_provider_inserts_and_updates(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn password_storage_encrypts_provider_inserts_and_updates(app_ctx: PostgresContext) {
         let db = app_ctx.session_context(UserSession::admin_session()).db();
         let api: crate::api::model::services::StacDataProviderDefinition = serde_json::from_str(
             include_str!("../../../../../test_data/stac_responses/expected-mapping-code-de.json"),

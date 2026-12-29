@@ -21,10 +21,6 @@ use geoengine_datatypes::{
 use geoengine_operators::source::GdalMetaDataList;
 use snafu::ResultExt;
 use std::sync::Arc;
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 
 #[async_trait]
 /// Storage for the [`NetCdfCfDataProvider`] provider
@@ -85,13 +81,7 @@ pub trait NetCdfCfProviderDb: Send + Sync {
 }
 
 #[async_trait]
-impl<Tls> NetCdfCfProviderDb for crate::contexts::PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl NetCdfCfProviderDb for crate::contexts::PostgresDb {
     async fn lock_overview(&self, provider_id: DataProviderId, file_name: &str) -> Result<bool> {
         lock_overview(get_connection!(self.conn_pool), provider_id, file_name).await
     }
@@ -1209,10 +1199,9 @@ mod tests {
         datasets::external::netcdfcf::{EBV_PROVIDER_ID, NETCDF_CF_PROVIDER_ID},
         ge_context,
     };
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_locks(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_locks(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let db = Arc::new(ctx.db());
 
         // lock the overview

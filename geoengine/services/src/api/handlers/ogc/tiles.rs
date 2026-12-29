@@ -740,10 +740,9 @@ mod tests {
         util::{assert_image_equals, test::save_test_bytes_if_not_exists},
     };
     use pretty_assertions::assert_eq;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_lists_tilesets_for_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_tilesets_for_collection(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -822,7 +821,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_tilesets_of_a_collection_in_a_non_epsg_crs(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_tilesets_of_a_collection_in_a_non_epsg_crs(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_esri_102033_layer_id(&app_ctx).await;
 
@@ -854,7 +853,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_tileset_metadata_with_template_link(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_tileset_metadata_with_template_link(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -916,7 +915,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -945,7 +944,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_tile_png_of_a_project_layer(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_tile_png_of_a_project_layer(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_4326_project_layer_id(&app_ctx).await;
 
@@ -974,7 +973,7 @@ mod tests {
     /// Creates a project with an NDVI layer whose data has the cache TTL `cache_ttl`.
     /// Returns the session, the project, and the uri of a tile of the layer.
     async fn ndvi_project_layer_tile(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         cache_ttl: geoengine_datatypes::primitives::CacheTtlSeconds,
     ) -> (crate::users::UserSession, crate::projects::Project, String) {
         use crate::projects::{LayerUpdate, ProjectDb, ProjectLayerUpdate, UpdateProject};
@@ -1025,7 +1024,7 @@ mod tests {
     }
 
     async fn get_tile(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &crate::users::UserSession,
         uri: &str,
         if_none_match: Option<&str>,
@@ -1047,7 +1046,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_revalidates_tiles_with_an_etag(app_ctx: PostgresContext<NoTls>) {
+    async fn it_revalidates_tiles_with_an_etag(app_ctx: PostgresContext) {
         use crate::projects::{LayerUpdate, ProjectDb, ProjectLayerUpdate, UpdateProject};
 
         let (session, project, uri) = ndvi_project_layer_tile(
@@ -1128,7 +1127,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_sends_an_etag_with_the_cache_duration_of_the_data(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sends_an_etag_with_the_cache_duration_of_the_data(app_ctx: PostgresContext) {
         let (session, _project, uri) = ndvi_project_layer_tile(
             &app_ctx,
             geoengine_datatypes::primitives::CacheTtlSeconds::new(60),
@@ -1150,7 +1149,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_overview_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_overview_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -1179,7 +1178,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_3857_overview_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_3857_overview_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -1208,9 +1207,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_native_3857_overview_tile_png_with_datetime(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_renders_native_3857_overview_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
 
@@ -1240,7 +1237,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_webmercator_tile_png_with_datetime(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_webmercator_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_native_3857_layer_id(&app_ctx).await;
 
@@ -1275,9 +1272,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_custom_webmercator_rgb_tile_png_with_datetime(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_renders_custom_webmercator_rgb_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_4326_rgb_layer_id(&app_ctx).await;
 
@@ -1314,7 +1309,7 @@ mod tests {
     /// a layer in UTM 32N as a tile of its grid in EPSG:4326, reprojected by the backend as the
     /// GIS requests it on an EPSG:4326 map
     #[ge_context::test]
-    async fn it_renders_a_utm_tile_png_in_a_spatial_reference(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_a_utm_tile_png_in_a_spatial_reference(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -1350,7 +1345,7 @@ mod tests {
     /// is one tile over that area of use, and its tiles have no content
     #[ge_context::test]
     async fn it_answers_no_content_for_tiles_of_a_layer_outside_of_the_spatial_reference(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
         let tiles = format!(
@@ -1428,9 +1423,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_ndvi_via_multi_band_tile_png_with_datetime(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_renders_ndvi_via_multi_band_tile_png_with_datetime(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_ndvi_multi_band_layer_id(&app_ctx).await;
 
@@ -1470,7 +1463,7 @@ mod tests {
     /// validation, which previously reported HTTP 500s for these requests.
     #[ge_context::test]
     async fn it_renders_ndvi_web_mercator_quad_tiles_at_multiple_zoom_levels(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) =
             session_and_ndvi_multi_band_layer_id(&app_ctx).await;
@@ -1528,7 +1521,7 @@ mod tests {
     /// versions.
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_renders_the_tiles_of_the_regression_fixture(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_the_tiles_of_the_regression_fixture(app_ctx: PostgresContext) {
         use sha2::Digest;
         use std::fmt::Write;
 
@@ -1728,7 +1721,7 @@ mod tests {
     }
 
     async fn request_coverage_tile(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         session_id: crate::contexts::SessionId,
         uri: &str,
     ) -> (axum::http::StatusCode, Option<String>, axum::body::Bytes) {
@@ -1749,7 +1742,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_coverage_tilesets_for_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_coverage_tilesets_for_collection(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -1801,9 +1794,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_coverage_tileset_metadata_with_template_link(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_returns_coverage_tileset_metadata_with_template_link(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let tile_matrix_set_id = WebMercatorQuadTMS::TILE_MATRIX_SET_ID;
@@ -1852,7 +1843,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_web_mercator_quad_coverage_tile_geotiff(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_web_mercator_quad_coverage_tile_geotiff(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_ndvi_multi_band_layer_id(&app_ctx).await;
 
@@ -1898,7 +1889,7 @@ mod tests {
     /// could add a row or column of cells.
     #[ge_context::test]
     async fn it_renders_web_mercator_quad_coverage_tiles_at_multiple_zoom_levels(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         const ORIGIN: [f64; 2] = [-20_037_508.342_789_2, 20_037_508.342_789_2];
         const CELL_SIZE_AT_ZOOM_0: f64 = 156_543.033_928_041;
@@ -1956,9 +1947,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_renders_native_coverage_tile_on_the_tile_matrix_grid(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_renders_native_coverage_tile_on_the_tile_matrix_grid(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let tile_matrix_set_id = CustomNativeTMS::TILE_MATRIX_SET_ID;
         let (tile_matrix, tile_row, tile_col) = (2, 1, 4);
@@ -2022,7 +2011,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_selects_fields_of_coverage_tiles(app_ctx: PostgresContext<NoTls>) {
+    async fn it_selects_fields_of_coverage_tiles(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) =
             session_and_4326_rgb_layer_id(&app_ctx).await;
 
@@ -2107,7 +2096,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_out_of_bounds_coverage_tiles(app_ctx: PostgresContext<NoTls>) {
+    async fn it_rejects_out_of_bounds_coverage_tiles(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let (status, _, body) = request_coverage_tile(

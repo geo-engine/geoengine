@@ -25,7 +25,6 @@ use geoengine_services::{
     util::tests::with_temp_context,
 };
 use std::{collections::BTreeMap, fs, path::Path};
-use tokio_postgres::NoTls;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::EnvFilter;
 
@@ -53,11 +52,9 @@ async fn main() -> Result<()> {
     let log_file = std::env::temp_dir().join("geoengine_stac_ndvi_profile.log");
     let _guard = init_logging(&log_file)?;
 
-    let metrics = with_temp_context(
-        move |app_ctx: PostgresContext<NoTls>, _db_config| async move {
-            run_profile_query(app_ctx, &log_file).await
-        },
-    )
+    let metrics = with_temp_context(move |app_ctx: PostgresContext, _db_config| async move {
+        run_profile_query(app_ctx, &log_file).await
+    })
     .await?;
 
     println!("=== STAC NDVI Profile ===");
@@ -93,10 +90,7 @@ fn init_logging(log_file: &Path) -> Result<WorkerGuard> {
     Ok(guard)
 }
 
-async fn run_profile_query(
-    app_ctx: PostgresContext<NoTls>,
-    log_file: &Path,
-) -> Result<ProfileMetrics> {
+async fn run_profile_query(app_ctx: PostgresContext, log_file: &Path) -> Result<ProfileMetrics> {
     let admin_session = UserSession::admin_session();
     let admin_ctx = app_ctx.session_context(admin_session);
 

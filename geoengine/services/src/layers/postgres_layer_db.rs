@@ -37,20 +37,10 @@ use geoengine_datatypes::util::HashMapTextTextDbType;
 use snafu::ResultExt;
 use std::str::FromStr;
 use std::sync::Arc;
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 use uuid::Uuid;
 
 #[async_trait]
-impl<Tls> LayerDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl LayerDb for PostgresDb {
     async fn add_layer(&self, layer: AddLayer, collection: &LayerCollectionId) -> Result<LayerId> {
         let layer_id = Uuid::new_v4();
         let layer_id = LayerId(layer_id.to_string());
@@ -405,13 +395,7 @@ fn create_search_query(full_info: bool) -> String {
 }
 
 #[async_trait]
-impl<Tls> LayerCollectionProvider for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl LayerCollectionProvider for PostgresDb {
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             listing: true,
@@ -781,13 +765,7 @@ where
     }
 }
 
-impl<Tls> PostgresDb<Tls>
-where
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    Tls: 'static + Clone + MakeTlsConnect<Socket> + Send + Sync + std::fmt::Debug,
-{
+impl PostgresDb {
     fn clamp_prio(provider: &TypedDataProviderDefinition, prio: i16) -> i16 {
         let clamp_prio = prio.clamp(-1000, 1000);
 
@@ -841,13 +819,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> LayerProviderDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl LayerProviderDb for PostgresDb {
     fn stac_request_registry(&self) -> &crate::datasets::external::stac::StacRequestRegistry {
         &self.stac_request_registry
     }
@@ -981,7 +953,6 @@ where
             .get_or_try_insert_with(id, || {
                 let db = Self {
                     conn_pool: self.conn_pool.clone(),
-                    tls: self.tls,
                     session: self.session.clone(),
                     provider_registry: self.provider_registry.clone(),
                     stac_request_registry: self.stac_request_registry.clone(),

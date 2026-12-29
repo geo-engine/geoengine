@@ -1608,7 +1608,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_select_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         let provider = Box::new(GbifDataProviderDefinition {
             name: "GBIF".to_string(),
@@ -1697,7 +1697,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_select_items_filtered(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         let provider = Box::new(GbifDataProviderDefinition {
             name: "GBIF".to_string(),
@@ -1794,7 +1794,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_correct_select_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         let provider = Box::new(GbifDataProviderDefinition {
             name: "GBIF".to_string(),
@@ -1883,7 +1883,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_result_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -1957,7 +1957,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_result_items_filtered(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -2007,7 +2007,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_filter_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -2066,7 +2066,7 @@ mod tests {
     #[ge_context::test]
     async fn it_lists_filter_items_filtered(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -2117,10 +2117,10 @@ mod tests {
     #[ge_context::test]
     async fn it_creates_meta_data(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let ogr_pg_string = db_config.ogr_pg_config();
@@ -2358,10 +2358,10 @@ mod tests {
     #[ge_context::test]
     async fn it_creates_meta_data_for_selected_columns(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let ogr_pg_string = db_config.ogr_pg_config();
@@ -2498,10 +2498,10 @@ mod tests {
     #[ge_context::test]
     async fn it_creates_meta_data_for_lite_subset_selected_columns(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let ogr_pg_string = db_config.ogr_pg_config();
@@ -2630,9 +2630,9 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_loads(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -2993,10 +2993,10 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_loads_for_selected_columns(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3113,10 +3113,10 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_loads_for_lite_subset_selected_columns(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3228,10 +3228,10 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_loads_for_lite_subset_selected_columns_with_time_instant_filter(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3366,10 +3366,10 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_loads_for_lite_subset_selected_columns_with_time_range_filter(
         db_config: DatabaseConnectionConfig,
-        ps_ctx: PostgresSessionContext<NoTls>,
+        ps_ctx: PostgresSessionContext,
     ) {
         async fn test(
-            ps_ctx: PostgresSessionContext<NoTls>,
+            ps_ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3525,9 +3525,9 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_cites(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_cites(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3580,12 +3580,9 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_layer(
-        db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
-    ) {
+    async fn it_creates_layer(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext) {
         async fn test(
-            ctx: PostgresSessionContext<NoTls>,
+            ctx: PostgresSessionContext,
             db_config: DatabaseConnectionConfig,
         ) -> Result<(), String> {
             let provider = Box::new(GbifDataProviderDefinition {
@@ -3652,7 +3649,7 @@ mod tests {
     #[ge_context::test]
     async fn it_performs_global_search_on_select_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -3762,7 +3759,7 @@ mod tests {
     #[ge_context::test]
     async fn it_performs_global_search_autocomplete_on_select_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -3823,7 +3820,7 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_searches_on_filter_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -3976,7 +3973,7 @@ mod tests {
     #[ge_context::test]
     async fn it_autocompletes_search_on_filter_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -4060,7 +4057,7 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_searches_on_filtered_filter_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -4213,7 +4210,7 @@ mod tests {
     #[ge_context::test]
     async fn it_autocompletes_search_on_filtered_filter_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -4297,7 +4294,7 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     async fn it_searches_result_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 
@@ -4450,7 +4447,7 @@ mod tests {
     #[ge_context::test]
     async fn it_autocompletes_search_on_result_items(
         db_config: DatabaseConnectionConfig,
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) {
         add_test_data(&db_config).await;
 

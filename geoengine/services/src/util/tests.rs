@@ -129,7 +129,7 @@ pub fn gdal_process_pool_with_workers(
 }
 
 pub async fn create_project_helper(
-    ctx: &<PostgresContext<NoTls> as ApplicationContext>::SessionContext,
+    ctx: &<PostgresContext as ApplicationContext>::SessionContext,
 ) -> ProjectId {
     ctx.db()
         .create_project(CreateProject {
@@ -201,13 +201,13 @@ pub fn update_project_helper(
 }
 
 pub async fn register_ndvi_processing_graph_helper(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (ProcessingGraph, ProcessingGraphId) {
     register_ndvi_processing_graph_helper_with_cache_ttl(app_ctx, CacheTtlSeconds::new(0)).await
 }
 
 pub async fn register_ndvi_processing_graph_helper_with_cache_ttl(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
     cache_ttl: CacheTtlSeconds,
 ) -> (ProcessingGraph, ProcessingGraphId) {
     let (_, dataset) = add_ndvi_to_datasets_with_cache_ttl(app_ctx, cache_ttl).await;
@@ -233,7 +233,7 @@ pub async fn register_ndvi_processing_graph_helper_with_cache_ttl(
     (processing_graph, id)
 }
 
-pub async fn add_ndvi_to_datasets(app_ctx: &PostgresContext<NoTls>) -> (DatasetId, NamedData) {
+pub async fn add_ndvi_to_datasets(app_ctx: &PostgresContext) -> (DatasetId, NamedData) {
     add_ndvi_to_datasets_with_cache_ttl(app_ctx, CacheTtlSeconds::new(0)).await
 }
 
@@ -243,7 +243,7 @@ pub async fn add_ndvi_to_datasets(app_ctx: &PostgresContext<NoTls>) -> (DatasetI
 ///
 /// Panics if the default session context could not be created.
 pub async fn add_ndvi_to_datasets_with_cache_ttl(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
     cache_ttl: CacheTtlSeconds,
 ) -> (DatasetId, NamedData) {
     let dataset_name = DatasetName {
@@ -408,7 +408,7 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
 }
 
 pub async fn register_ne2_multiband_processing_graph(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
 ) -> (ProcessingGraph, ProcessingGraphId) {
     let session = admin_login(app_ctx).await;
     let ctx = app_ctx.session_context(session);
@@ -649,7 +649,7 @@ pub async fn add_file_definition_to_layers<D: GeoEngineDb>(
 
 /// Add a definition from a file to the datasets as admin.
 pub async fn add_pro_file_definition_to_datasets_as_admin(
-    app_ctx: &PostgresContext<NoTls>,
+    app_ctx: &PostgresContext,
     definition: &Path,
 ) -> DatasetIdAndName {
     let session = admin_login(app_ctx).await;
@@ -721,7 +721,7 @@ where
 }
 
 /// The app the tests send their requests to: all routes, all middleware, no prefix.
-pub fn create_test_app(app_ctx: PostgresContext<NoTls>) -> axum::Router {
+pub fn create_test_app(app_ctx: PostgresContext) -> axum::Router {
     crate::server::app(
         "",
         crate::server::api(true, &crate::util::route_filter::RouteFilter::all()).router,
@@ -745,7 +745,7 @@ pub const TEST_SERVER_INFO: ServerInfo = ServerInfo {
 /// # Panics
 ///
 /// Never, the router is infallible.
-pub async fn send_test_request(req: TestRequest, app_ctx: PostgresContext<NoTls>) -> TestResponse {
+pub async fn send_test_request(req: TestRequest, app_ctx: PostgresContext) -> TestResponse {
     use tower::ServiceExt;
 
     create_test_app(app_ctx)
@@ -1797,7 +1797,7 @@ pub async fn load_mock_model_from_disk() -> Result<String, std::io::Error> {
 ///
 pub async fn with_temp_context<F, Fut, R>(f: F) -> R
 where
-    F: FnOnce(PostgresContext<NoTls>, DatabaseConnectionConfig) -> Fut
+    F: FnOnce(PostgresContext, DatabaseConnectionConfig) -> Fut
         + std::panic::UnwindSafe
         + Send
         + 'static,
@@ -1829,7 +1829,7 @@ pub async fn with_temp_context_from_spec<F, Fut, R>(
     gdal_process_pool_config: crate::config::GdalProcessPool,
 ) -> R
 where
-    F: FnOnce(PostgresContext<NoTls>, DatabaseConnectionConfig) -> Fut
+    F: FnOnce(PostgresContext, DatabaseConnectionConfig) -> Fut
         + std::panic::UnwindSafe
         + Send
         + 'static,

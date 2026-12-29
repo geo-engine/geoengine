@@ -8,10 +8,6 @@ use async_trait::async_trait;
 use chrono::{NaiveDate, Utc};
 use deadpool_postgres::{Object, Transaction};
 use geoengine_datatypes::{dataset::DataProviderId, error::BoxedResultExt};
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 use wkt::to_wkt::ToWkt;
 
 pub trait DatasetInDb {
@@ -85,13 +81,7 @@ pub trait WildliveDbCache: Send + Sync {
 }
 
 #[async_trait]
-impl<Tls> WildliveDbCache for crate::contexts::PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl WildliveDbCache for crate::contexts::PostgresDb {
     async fn has_projects(
         &self,
         provider_id: DataProviderId,

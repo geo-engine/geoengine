@@ -54,10 +54,9 @@ mod tests {
         },
     };
     use axum::http::header;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_requires_admin_and_completes_clearance(app_ctx: PostgresContext<NoTls>) {
+    async fn it_requires_admin_and_completes_clearance(app_ctx: PostgresContext) {
         let response =
             send_test_request(TestRequest::post().uri("/cache/clear"), app_ctx.clone()).await;
         assert_eq!(response.status(), 401);
@@ -89,7 +88,7 @@ mod tests {
 
     /// With `[cache] block_reads` reading its files through blocks, the second map reads its blocks and header again.
     #[ge_context::test]
-    async fn it_renders_the_same_map_after_clearing(app_ctx: PostgresContext<NoTls>) {
+    async fn it_renders_the_same_map_after_clearing(app_ctx: PostgresContext) {
         let admin = admin_login(&app_ctx).await;
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
         let auth = (header::AUTHORIZATION, Bearer::new(admin.id().to_string()));

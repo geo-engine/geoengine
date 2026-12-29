@@ -524,7 +524,6 @@ mod tests {
     };
     use axum::http::header;
     use std::time::{Duration, Instant};
-    use tokio_postgres::NoTls;
 
     /// Status and body of a request to `app` with the session of `session`.
     async fn send(
@@ -550,7 +549,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_switches_off_the_denied_routes(app_ctx: PostgresContext<NoTls>) {
+    async fn it_switches_off_the_denied_routes(app_ctx: PostgresContext) {
         use crate::util::route_filter::RouteFilter;
         use crate::util::server::AppState;
         use crate::util::tests::TEST_SERVER_INFO;
@@ -640,7 +639,7 @@ mod tests {
     /// and details, so they must not change by accident.
     #[ge_context::test]
     #[allow(clippy::too_many_lines)] // one table of all cases
-    async fn it_keeps_the_error_responses_stable(app_ctx: PostgresContext<NoTls>) {
+    async fn it_keeps_the_error_responses_stable(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let auth = (header::AUTHORIZATION, Bearer::new(session.id().to_string()));
 

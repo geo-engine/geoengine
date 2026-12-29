@@ -668,7 +668,7 @@ mod tests {
         // its database handle without touching PostgreSQL or a remote STAC API.
         let pool = create_pool(tokio_postgres::Config::new(), NoTls, 1);
         let request_registry = StacRequestRegistry::new();
-        let db = crate::contexts::PostgresDb::<NoTls>::new(
+        let db = crate::contexts::PostgresDb::new(
             pool,
             crate::users::UserSession::admin_session(),
             Arc::new(crate::layers::provider_registry::DataConnectorRegistry::default()),
@@ -1077,19 +1077,18 @@ mod tests {
             secret_key: Some(SECRET_REPLACEMENT.into()),
         });
 
-        let result =
-            DataProviderDefinition::<crate::contexts::PostgresDb<tokio_postgres::NoTls>>::update(
-                &provider,
-                TypedDataProviderDefinition::StacDataProviderDefinition(provider.clone()),
-            )
-            .await;
+        let result = DataProviderDefinition::<crate::contexts::PostgresDb>::update(
+            &provider,
+            TypedDataProviderDefinition::StacDataProviderDefinition(provider.clone()),
+        )
+        .await;
 
         assert!(result.is_err());
     }
 
     #[crate::ge_context::test]
     async fn it_round_trips_coarser_assets_through_database_and_api(
-        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+        app_ctx: crate::contexts::PostgresContext,
     ) {
         use crate::contexts::{ApplicationContext, SessionContext};
         use crate::layers::storage::LayerProviderDb;
@@ -1169,7 +1168,7 @@ mod tests {
 
     #[crate::ge_context::test]
     async fn grid_configuration_round_trips_through_database_and_api_and_rejects_invalid_updates(
-        app_ctx: crate::contexts::PostgresContext<tokio_postgres::NoTls>,
+        app_ctx: crate::contexts::PostgresContext,
     ) {
         use crate::contexts::{ApplicationContext, SessionContext};
         use crate::layers::storage::LayerProviderDb;

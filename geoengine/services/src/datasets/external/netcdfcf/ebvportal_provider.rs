@@ -711,7 +711,6 @@ mod tests {
     use geoengine_datatypes::test_data;
     use httptest::{Expectation, matchers::request, responders::status_code};
     use std::str::FromStr;
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_parses_layer_collection_ids() {
@@ -814,7 +813,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn test_get_classes(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_get_classes(ctx: PostgresSessionContext) {
         let mock_server = httptest::Server::run();
         mock_server.expect(
             Expectation::matching(request::method_path("GET", "/api/v1/ebv-map")).respond_with(
@@ -958,7 +957,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_get_class(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn test_get_class(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let mock_server = httptest::Server::run();
         mock_server.expect(
             Expectation::matching(request::method_path("GET", "/api/v1/ebv-map")).respond_with(
@@ -1075,7 +1074,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_get_ebv(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn test_get_ebv(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let mock_server = httptest::Server::run();
 
         mock_server.expect(
@@ -1221,7 +1220,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_get_dataset(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_get_dataset(ctx: PostgresSessionContext) {
         let mock_server = httptest::Server::run();
 
         mock_server.expect(
@@ -1475,7 +1474,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_get_groups(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn test_get_groups(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         // crate::util::tests::initialize_debugging_in_test(); // TODO: remove
 
         let mock_server = httptest::Server::run();

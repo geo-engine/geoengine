@@ -205,10 +205,9 @@ mod tests {
     };
     use pretty_assertions::assert_eq;
     use std::collections::HashSet;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_lists_custom_tile_matrix_set(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_custom_tile_matrix_set(app_ctx: PostgresContext) {
         let server_url = "http://127.0.0.1:3030";
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -274,7 +273,7 @@ mod tests {
     }
 
     fn tiling_grid_size(
-        execution_context: &ExecutionContextImpl<PostgresDb<NoTls>>,
+        execution_context: &ExecutionContextImpl<PostgresDb>,
         descriptor: &RasterResultDescriptor,
     ) -> GridShape2D {
         let tiling_grid_definition =
@@ -356,17 +355,19 @@ mod tests {
         reason = "Test should be comprehensive and readable"
     )]
     #[ge_context::test]
-    async fn it_returns_custom_4326_tile_matrix_set_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_custom_4326_tile_matrix_set_definition(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph, execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph,
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let req = TestRequest::get()
             .uri(&format!(
@@ -482,17 +483,19 @@ mod tests {
         reason = "Test should be comprehensive and readable"
     )]
     #[ge_context::test]
-    async fn it_returns_custom_3857_tile_matrix_set_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_custom_3857_tile_matrix_set_definition(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_3857_layer_id(&app_ctx).await;
         let session = app_ctx.session_by_id(session_id).await.unwrap();
         let ctx = app_ctx.session_context(session);
         let execution_context = ctx.execution_context().unwrap();
         let layer = ctx.db().load_layer(&layer_id.clone().into()).await.unwrap();
-        let descriptor = raster_processing_graph_metadata::<
-            crate::contexts::PostgresSessionContext<NoTls>,
-        >(layer.processing_graph, execution_context)
-        .await
-        .unwrap();
+        let descriptor =
+            raster_processing_graph_metadata::<crate::contexts::PostgresSessionContext>(
+                layer.processing_graph,
+                execution_context,
+            )
+            .await
+            .unwrap();
 
         let req = TestRequest::get()
             .uri(&format!(
@@ -620,7 +623,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_returns_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) =
             session_and_esri_102033_layer_id(&app_ctx).await;
@@ -654,7 +657,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_returns_the_custom_tile_matrix_set_definition_in_a_spatial_reference(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
 
@@ -682,7 +685,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_returns_the_custom_tile_matrix_set_definition_in_a_non_epsg_crs(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) =
             session_and_esri_102033_layer_id(&app_ctx).await;
@@ -718,7 +721,7 @@ mod tests {
     /// matrix set is one tile over that area of use
     #[ge_context::test]
     async fn it_returns_one_tile_for_a_layer_outside_of_the_spatial_reference(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) = session_and_utm32n_layer_id(&app_ctx).await;
 
@@ -750,7 +753,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_returns_not_found_for_a_custom_tile_matrix_set_in_an_unknown_crs(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
@@ -777,7 +780,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_not_found_for_unknown_tile_matrix_set(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_not_found_for_unknown_tile_matrix_set(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()
@@ -802,9 +805,7 @@ mod tests {
         reason = "Test should be comprehensive and readable"
     )]
     #[ge_context::test]
-    async fn it_returns_a_webmercator_quad_tile_matrix_set_definition(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_returns_a_webmercator_quad_tile_matrix_set_definition(app_ctx: PostgresContext) {
         let (session_id, data_connector_id, layer_id) = session_and_4326_layer_id(&app_ctx).await;
 
         let req = TestRequest::get()

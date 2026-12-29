@@ -405,9 +405,8 @@ mod tests {
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use geoengine_datatypes::util::test::TestDefault;
     use serde_json::json;
-    use tokio_postgres::NoTls;
 
-    async fn create_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
+    async fn create_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -432,7 +431,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn create(app_ctx: PostgresContext<NoTls>) {
+    async fn create(app_ctx: PostgresContext) {
         let res = create_test_helper(app_ctx, Method::POST).await;
 
         assert_eq!(res.status(), 200);
@@ -441,7 +440,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn create_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn create_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| create_test_helper(app_ctx.clone(), method),
             &[Method::POST],
@@ -450,7 +449,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn create_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn create_invalid_body(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -472,7 +471,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn create_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn create_missing_fields(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -499,7 +498,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn create_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn create_missing_header(app_ctx: PostgresContext) {
         let create = json!({
             "description": "Foo".to_string(),
             "bounds": STRectangle::new(SpatialReference::epsg_4326(), 0., 0., 1., 1., 0, 1).unwrap(),
@@ -518,7 +517,7 @@ mod tests {
         assert_eq!(problem.causes, Vec::<String>::new());
     }
 
-    async fn list_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
+    async fn list_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -550,7 +549,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn list(app_ctx: PostgresContext<NoTls>) {
+    async fn list(app_ctx: PostgresContext) {
         let res = list_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -560,7 +559,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn list_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn list_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| list_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -569,7 +568,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn list_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn list_missing_header(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -605,7 +604,7 @@ mod tests {
         assert_eq!(problem.causes, Vec::<String>::new());
     }
 
-    async fn load_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
+    async fn load_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -621,7 +620,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load(app_ctx: PostgresContext<NoTls>) {
+    async fn load(app_ctx: PostgresContext) {
         let res = load_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -630,7 +629,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn load_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| load_test_helper(app_ctx.clone(), method),
             &[Method::GET, Method::PATCH, Method::DELETE],
@@ -639,7 +638,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn load_missing_header(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let project = create_project_helper(&ctx).await;
@@ -660,7 +659,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_not_found(app_ctx: PostgresContext<NoTls>) {
+    async fn load_not_found(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -681,7 +680,7 @@ mod tests {
     }
 
     async fn update_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> (UserSession, ProjectId, TestResponse) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -712,7 +711,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn update(app_ctx: PostgresContext<NoTls>) {
+    async fn update(app_ctx: PostgresContext) {
         let (session, project, res) = update_test_helper(app_ctx.clone(), Method::PATCH).await;
 
         assert_eq!(res.status(), 200);
@@ -735,7 +734,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn update_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn update_invalid_body(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -761,7 +760,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn update_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn update_missing_fields(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -788,7 +787,7 @@ mod tests {
     /// Sends a layer or plot update (`field` is `layers` or `plots`) and returns the layers or
     /// plots of the response, after checking that they match the stored project.
     async fn send_layer_update(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
         project_id: ProjectId,
         field: &str,
@@ -805,7 +804,7 @@ mod tests {
     }
 
     async fn update_and_load_latest(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
         project_id: ProjectId,
         field: &str,
@@ -837,7 +836,7 @@ mod tests {
     }
 
     #[allow(clippy::too_many_lines)]
-    async fn check_layer_updates(app_ctx: PostgresContext<NoTls>, field: &str) {
+    async fn check_layer_updates(app_ctx: PostgresContext, field: &str) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1033,17 +1032,17 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn update_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn update_layers(app_ctx: PostgresContext) {
         check_layer_updates(app_ctx, "layers").await;
     }
 
     #[ge_context::test]
-    async fn update_plots(app_ctx: PostgresContext<NoTls>) {
+    async fn update_plots(app_ctx: PostgresContext) {
         check_layer_updates(app_ctx, "plots").await;
     }
 
     #[ge_context::test]
-    async fn it_loads_shared_projects_with_read_permission(app_ctx: PostgresContext<NoTls>) {
+    async fn it_loads_shared_projects_with_read_permission(app_ctx: PostgresContext) {
         let owner_session = app_ctx.create_anonymous_session().await.unwrap();
         let owner_ctx = app_ctx.session_context(owner_session.clone());
         let project = create_project_helper(&owner_ctx).await;
@@ -1108,7 +1107,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_inaccessible_projects_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_inaccessible_projects_like_unknown_ones(app_ctx: PostgresContext) {
         let owner_session = app_ctx.create_anonymous_session().await.unwrap();
         let owner_ctx = app_ctx.session_context(owner_session.clone());
         let project = create_project_helper(&owner_ctx).await;
@@ -1146,7 +1145,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn delete(app_ctx: PostgresContext<NoTls>) {
+    async fn delete(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1183,7 +1182,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_version(app_ctx: PostgresContext<NoTls>) {
+    async fn load_version(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1225,7 +1224,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_version_not_found(app_ctx: PostgresContext<NoTls>) {
+    async fn load_version_not_found(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let project = create_project_helper(&ctx).await;
@@ -1249,7 +1248,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn list_versions(app_ctx: PostgresContext<NoTls>) {
+    async fn list_versions(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 

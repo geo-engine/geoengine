@@ -482,11 +482,10 @@ mod tests {
             GdalMetaDataRegular, OgrSourceErrorSpec,
         },
     };
-    use tokio_postgres::NoTls;
 
     #[ge_context::test(user = "admin")]
     #[allow(clippy::too_many_lines)]
-    async fn it_searches(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_searches(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let db = ctx.db();
 
         let provider = DatasetLayerListingProviderDefinition {
@@ -606,7 +605,7 @@ mod tests {
     }
 
     #[ge_context::test(user = "admin")]
-    async fn it_autocompletes(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_autocompletes(ctx: PostgresSessionContext) {
         let db = ctx.db();
 
         let provider = DatasetLayerListingProviderDefinition {
@@ -707,7 +706,7 @@ mod tests {
         );
     }
 
-    async fn add_two_datasets(db: &PostgresDb<NoTls>) {
+    async fn add_two_datasets(db: &PostgresDb) {
         let vector_descriptor = VectorResultDescriptor {
             data_type: VectorDataType::Data,
             spatial_reference: SpatialReferenceOption::Unreferenced,

@@ -182,7 +182,6 @@ mod tests {
     use geoengine_error::ErrorSource;
     use serde_json::json;
     use std::{pin::Pin, sync::Arc};
-    use tokio_postgres::NoTls;
 
     struct NopTask {
         complete_rx: Arc<Mutex<oneshot::Receiver<()>>>,
@@ -356,7 +355,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_get_status(app_ctx: PostgresContext<NoTls>) {
+    async fn test_get_status(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -414,7 +413,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_get_status_with_admin_session(app_ctx: PostgresContext<NoTls>) {
+    async fn test_get_status_with_admin_session(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -444,7 +443,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_get_list(app_ctx: PostgresContext<NoTls>) {
+    async fn test_get_list(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -479,7 +478,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_abort_task(app_ctx: PostgresContext<NoTls>) {
+    async fn test_abort_task(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -535,7 +534,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_force_abort_task(app_ctx: PostgresContext<NoTls>) {
+    async fn test_force_abort_task(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -588,7 +587,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_abort_after_abort(app_ctx: PostgresContext<NoTls>) {
+    async fn test_abort_after_abort(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -668,7 +667,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_duplicate(app_ctx: PostgresContext<NoTls>) {
+    async fn test_duplicate(app_ctx: PostgresContext) {
         let unique_id = "highlander".to_string();
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -685,7 +684,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_duplicate_after_finish(app_ctx: PostgresContext<NoTls>) {
+    async fn test_duplicate_after_finish(app_ctx: PostgresContext) {
         let unique_id = "highlander".to_string();
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -713,7 +712,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_notify(app_ctx: PostgresContext<NoTls>) {
+    async fn test_notify(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let tasks = app_ctx.session_context(session).tasks();
@@ -740,7 +739,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn abort_subtasks(app_ctx: PostgresContext<NoTls>) {
+    async fn abort_subtasks(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -831,7 +830,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_failing_task_with_failing_cleanup(app_ctx: PostgresContext<NoTls>) {
+    async fn test_failing_task_with_failing_cleanup(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 

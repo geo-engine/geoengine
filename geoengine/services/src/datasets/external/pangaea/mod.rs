@@ -299,7 +299,6 @@ mod tests {
     use std::path::PathBuf;
     use tokio::fs::OpenOptions;
     use tokio::io::AsyncReadExt;
-    use tokio_postgres::NoTls;
     use url::Url;
 
     pub fn test_data_path(file_name: &str) -> PathBuf {
@@ -451,7 +450,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_meta_data(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_creates_meta_data(ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.909550";
 
         let mut server = Server::run();
@@ -477,7 +476,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_no_geometry(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads_no_geometry(ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.909550";
 
         let mut server = Server::run();
@@ -540,7 +539,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_default_point(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads_default_point(ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.933024";
 
         let mut server = Server::run();
@@ -615,7 +614,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_default_polygon(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads_default_polygon(ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.913417";
 
         let mut server = Server::run();
@@ -686,7 +685,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_points(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads_points(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.921338";
 
         let mut server = Server::run();
@@ -753,7 +752,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_provenance(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_creates_provenance(ctx: PostgresSessionContext) {
         let doi = "10.1594/PANGAEA.921338";
 
         let mut server = Server::run();

@@ -27,20 +27,10 @@ use geoengine_operators::meta::quota::ComputationUnit;
 use oauth2::AccessToken;
 use pwhash::bcrypt;
 use snafu::{ResultExt, ensure};
-use tokio_postgres::{
-    Socket,
-    tls::{MakeTlsConnect, TlsConnect},
-};
 use uuid::Uuid;
 
 #[async_trait]
-impl<Tls> UserAuth for PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl UserAuth for PostgresContext {
     // TODO: clean up expired sessions?
 
     async fn register_user(&self, user: UserRegistration) -> Result<UserId> {
@@ -467,13 +457,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> SessionTokenStore for PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl SessionTokenStore for PostgresContext {
     async fn store_oidc_session_tokens(
         &self,
         session: SessionId,
@@ -696,13 +680,7 @@ pub(crate) async fn oidc_access_token_of_session(
 }
 
 #[async_trait]
-impl<Tls> UserDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl UserDb for PostgresDb {
     // TODO: clean up expired sessions?
 
     async fn logout(&self) -> Result<()> {
@@ -1146,13 +1124,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> RoleDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl RoleDb for PostgresDb {
     async fn add_role(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
         let mut conn = self.conn_pool.get().await.context(PostgresPool)?;
 

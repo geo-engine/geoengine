@@ -175,7 +175,6 @@ mod tests {
     use geoengine_operators::mock::{MockPointSource, MockPointSourceParams};
     use geoengine_operators::plot::{Statistics, StatisticsParams};
     use serde_json::Value;
-    use tokio_postgres::NoTls;
 
     fn layer_update(
         name: &str,
@@ -197,7 +196,7 @@ mod tests {
 
     /// Creates a project with a point layer and a statistics plot of the points.
     async fn create_project_with_layer_and_plot(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
     ) -> Project {
         let ctx = app_ctx.session_context(session.clone());
@@ -255,11 +254,7 @@ mod tests {
         .unwrap()
     }
 
-    async fn get_json(
-        app_ctx: &PostgresContext<NoTls>,
-        session: &UserSession,
-        uri: &str,
-    ) -> (u16, Value) {
+    async fn get_json(app_ctx: &PostgresContext, session: &UserSession, uri: &str) -> (u16, Value) {
         let req = TestRequest::get()
             .uri(uri)
             .append_header((header::AUTHORIZATION, Bearer::new(session.id().to_string())));
@@ -282,7 +277,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_the_projects_data_connector(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_the_projects_data_connector(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let (status, root) =
@@ -296,9 +291,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_project_layers_with_the_permissions_of_the_project(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_loads_project_layers_with_the_permissions_of_the_project(app_ctx: PostgresContext) {
         let owner = app_ctx.create_anonymous_session().await.unwrap();
         let other = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -366,7 +359,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_returns_the_latest_version_of_a_project_layer(app_ctx: PostgresContext<NoTls>) {
+    async fn it_returns_the_latest_version_of_a_project_layer(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let project = create_project_with_layer_and_plot(&app_ctx, &session).await;
         let layer = &project.layers[0];
@@ -404,7 +397,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_queries_project_layers_via_wfs(app_ctx: PostgresContext<NoTls>) {
+    async fn it_queries_project_layers_via_wfs(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let project = create_project_with_layer_and_plot(&app_ctx, &session).await;
         let layer_id = &project.layers[0].layer.id.layer_id;
@@ -435,7 +428,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_plots_project_plots(app_ctx: PostgresContext<NoTls>) {
+    async fn it_plots_project_plots(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let project = create_project_with_layer_and_plot(&app_ctx, &session).await;
         let plot_id = &project.plots[0].layer.id.layer_id;

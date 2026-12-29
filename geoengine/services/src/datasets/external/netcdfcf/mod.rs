@@ -1632,7 +1632,6 @@ mod tests {
         },
         processing::{Expression, ExpressionParams},
     };
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_parses_netcdf_layer_collection_ids() {
@@ -1714,7 +1713,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_listing(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn test_listing(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let provider = Box::new(NetCdfCfDataProviderDefinition {
             name: "NetCdfCfDataProvider".to_string(),
             description: "NetCdfCfProviderDefinition".to_string(),
@@ -1803,7 +1802,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_listing_from_netcdf_m(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_listing_from_netcdf_m(ctx: PostgresSessionContext) {
         let provider = Box::new(NetCdfCfDataProviderDefinition {
             name: "NetCdfCfDataProvider".to_string(),
             description: "NetCdfCfProviderDefinition".to_string(),
@@ -1862,7 +1861,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_listing_from_netcdf_sm(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_listing_from_netcdf_sm(ctx: PostgresSessionContext) {
         let provider = Box::new(NetCdfCfDataProviderDefinition {
             name: "NetCdfCfDataProvider".to_string(),
             description: "NetCdfCfProviderDefinition".to_string(),
@@ -1945,7 +1944,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_metadata_from_netcdf_sm(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_metadata_from_netcdf_sm(ctx: PostgresSessionContext) {
         let provider = NetCdfCfDataProvider {
             id: NETCDF_CF_PROVIDER_ID,
             name: "Test Provider".to_string(),
@@ -2045,7 +2044,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::unused_async)]
-    async fn list_files(_app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+    async fn list_files(_app_ctx: PostgresContext, ctx: PostgresSessionContext) {
         let provider = NetCdfCfDataProvider {
             id: NETCDF_CF_PROVIDER_ID,
             name: "Test Provider".to_string(),
@@ -2071,7 +2070,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_loading_info_from_index(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_loading_info_from_index(ctx: PostgresSessionContext) {
         hide_gdal_errors();
 
         let overview_folder = tempfile::tempdir().unwrap();
@@ -2176,7 +2175,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_listing_from_netcdf_sm_from_index(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_listing_from_netcdf_sm_from_index(ctx: PostgresSessionContext) {
         hide_gdal_errors();
 
         let overview_folder = tempfile::tempdir().unwrap();
@@ -2195,7 +2194,7 @@ mod tests {
 
         provider
             .as_any()
-            .downcast_ref::<NetCdfCfDataProvider<PostgresDb<NoTls>>>()
+            .downcast_ref::<NetCdfCfDataProvider<PostgresDb>>()
             .unwrap()
             .create_overviews(Path::new("dataset_sm.nc"), None, NopTaskContext)
             .await
@@ -2272,7 +2271,7 @@ mod tests {
 
     #[ge_context::test(user = "admin")]
     #[allow(clippy::too_many_lines)]
-    async fn test_irregular_time_series(ctx: PostgresSessionContext<NoTls>) {
+    async fn test_irregular_time_series(ctx: PostgresSessionContext) {
         let land_cover_dataset_name = add_land_cover_to_datasets(&ctx.db()).await;
 
         let provider_definition = EbvPortalDataProviderDefinition {
@@ -2404,7 +2403,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_with_and_without_overviews(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_lists_with_and_without_overviews(ctx: PostgresSessionContext) {
         async fn get_all_collections(
             provider: &dyn DataProvider,
             root_id: LayerCollectionId,
@@ -2474,7 +2473,7 @@ mod tests {
 
             provider
                 .as_any()
-                .downcast_ref::<NetCdfCfDataProvider<PostgresDb<NoTls>>>()
+                .downcast_ref::<NetCdfCfDataProvider<PostgresDb>>()
                 .unwrap()
                 .create_overviews(Path::new(file_name), None, NopTaskContext)
                 .await
@@ -2493,7 +2492,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_with_and_without_overviews(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_loads_with_and_without_overviews(ctx: PostgresSessionContext) {
         hide_gdal_errors();
 
         let overview_folder = tempfile::tempdir().unwrap();
@@ -2519,7 +2518,7 @@ mod tests {
 
         provider
             .as_any()
-            .downcast_ref::<NetCdfCfDataProvider<PostgresDb<NoTls>>>()
+            .downcast_ref::<NetCdfCfDataProvider<PostgresDb>>()
             .unwrap()
             .create_overviews(Path::new(file_name), None, NopTaskContext)
             .await
@@ -2550,9 +2549,9 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_refreshes_metadata_only(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_refreshes_metadata_only(ctx: PostgresSessionContext) {
         async fn query_collection_name(
-            provider: &NetCdfCfDataProvider<PostgresDb<NoTls>>,
+            provider: &NetCdfCfDataProvider<PostgresDb>,
             id: &LayerCollectionId,
         ) -> String {
             let collection = provider
@@ -2589,7 +2588,7 @@ mod tests {
 
         let provider = provider
             .as_any()
-            .downcast_ref::<NetCdfCfDataProvider<PostgresDb<NoTls>>>()
+            .downcast_ref::<NetCdfCfDataProvider<PostgresDb>>()
             .unwrap();
 
         provider
@@ -2674,9 +2673,9 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_handles_esri_in_creation_and_refresh(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_handles_esri_in_creation_and_refresh(ctx: PostgresSessionContext) {
         async fn query_collection_name(
-            provider: &NetCdfCfDataProvider<PostgresDb<NoTls>>,
+            provider: &NetCdfCfDataProvider<PostgresDb>,
             id: &LayerCollectionId,
         ) -> String {
             let collection = provider
@@ -2713,7 +2712,7 @@ mod tests {
 
         let provider = provider
             .as_any()
-            .downcast_ref::<NetCdfCfDataProvider<PostgresDb<NoTls>>>()
+            .downcast_ref::<NetCdfCfDataProvider<PostgresDb>>()
             .unwrap();
 
         provider

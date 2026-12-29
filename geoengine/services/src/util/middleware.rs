@@ -145,7 +145,6 @@ mod tests {
             tests::{Bearer, TestRequest, TestResponse, send_test_request},
         },
     };
-    use tokio_postgres::NoTls;
 
     fn request_id_header(res: &TestResponse) -> Option<String> {
         res.headers()
@@ -155,7 +154,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_sends_the_request_id_of_failed_requests(app_ctx: PostgresContext<NoTls>) {
+    async fn it_sends_the_request_id_of_failed_requests(app_ctx: PostgresContext) {
         let req = TestRequest::get().uri("/asdf1234_notfound");
 
         let res = send_test_request(req, app_ctx).await;
@@ -165,7 +164,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_hides_the_request_id_of_successful_requests(app_ctx: PostgresContext<NoTls>) {
+    async fn it_hides_the_request_id_of_successful_requests(app_ctx: PostgresContext) {
         let req = TestRequest::get().uri("/available");
 
         let res = send_test_request(req, app_ctx).await;
@@ -175,7 +174,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_unknown_routes_with_problem_details(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_unknown_routes_with_problem_details(app_ctx: PostgresContext) {
         let req = TestRequest::get().uri("/asdf1234_notfound");
 
         let res = send_test_request(req, app_ctx).await;
@@ -194,7 +193,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_disallowed_methods_with_problem_details(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_disallowed_methods_with_problem_details(app_ctx: PostgresContext) {
         let req = TestRequest::get().uri("/anonymous");
 
         let res = send_test_request(req, app_ctx).await;
@@ -209,7 +208,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_malformed_json_with_problem_details(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_malformed_json_with_problem_details(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_TYPE, "application/json"))
@@ -230,7 +229,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_a_wrong_content_type_with_problem_details(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_a_wrong_content_type_with_problem_details(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_TYPE, "text/plain"))
@@ -249,7 +248,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_an_unsupported_content_encoding_with_problem_details(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let req = TestRequest::post()
             .uri("/login")
@@ -269,7 +268,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_malformed_queries_with_problem_details(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_malformed_queries_with_problem_details(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let req = TestRequest::get()
             .uri("/datasets?offset=abc&limit=10&order=NameAsc")
@@ -288,7 +287,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_unknown_ids_with_not_found(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_unknown_ids_with_not_found(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let req = TestRequest::get()
             .uri("/processingGraphs/1bbc5d75-5bd0-49d4-8b3d-7fd2bbb4fca5")

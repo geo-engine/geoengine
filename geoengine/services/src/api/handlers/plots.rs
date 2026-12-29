@@ -222,14 +222,13 @@ mod tests {
     use geoengine_datatypes::raster::TileSize;
     use geoengine_datatypes::raster::TilingSpecification;
     use serde_json::{Value, json};
-    use tokio_postgres::NoTls;
 
     fn json_tiling_spec() -> TilingSpecification {
         TilingSpecification::new(TileSize::new_unchecked(3, 2))
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
-    async fn json(app_ctx: PostgresContext<NoTls>) {
+    async fn json(app_ctx: PostgresContext) {
         let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -312,10 +311,7 @@ mod tests {
 
     /// Registers a statistics plot on the NDVI dataset (native resolution 0.1°),
     /// queries it with `params` and returns the statistics row of the `ndvi` band.
-    async fn query_ndvi_statistics(
-        app_ctx: PostgresContext<NoTls>,
-        params: &[(&str, &str)],
-    ) -> Value {
+    async fn query_ndvi_statistics(app_ctx: PostgresContext, params: &[(&str, &str)]) -> Value {
         let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -372,7 +368,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
-    async fn it_uses_native_resolution_without_spatial_resolution(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uses_native_resolution_without_spatial_resolution(app_ctx: PostgresContext) {
         let statistics = query_ndvi_statistics(
             app_ctx,
             &[
@@ -387,7 +383,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
-    async fn it_uses_the_data_crs_without_crs(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uses_the_data_crs_without_crs(app_ctx: PostgresContext) {
         let statistics = query_ndvi_statistics(
             app_ctx,
             &[("bbox", "51,10,52,11"), ("time", "2014-05-01T00:00:00.0Z")],
@@ -399,7 +395,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
-    async fn it_uses_overview_for_coarse_spatial_resolution(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uses_overview_for_coarse_spatial_resolution(app_ctx: PostgresContext) {
         let statistics = query_ndvi_statistics(
             app_ctx,
             &[
@@ -417,9 +413,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "json_tiling_spec")]
-    async fn it_uses_overview_for_coarse_spatial_resolution_in_other_crs(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_uses_overview_for_coarse_spatial_resolution_in_other_crs(app_ctx: PostgresContext) {
         let statistics = query_ndvi_statistics(
             app_ctx,
             &[
@@ -446,7 +440,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "The test setup is necessarily verbose"
     )]
-    async fn json_vega(app_ctx: PostgresContext<NoTls>) {
+    async fn json_vega(app_ctx: PostgresContext) {
         let (_, dataset_name) = add_ndvi_to_datasets(&app_ctx).await;
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -595,9 +589,9 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn check_request_types(app_ctx: PostgresContext<NoTls>) {
+    async fn check_request_types(app_ctx: PostgresContext) {
         async fn get_processing_graph_json(
-            app_ctx: PostgresContext<NoTls>,
+            app_ctx: PostgresContext,
             method: Method,
         ) -> TestResponse {
             let session = app_ctx.create_anonymous_session().await.unwrap();

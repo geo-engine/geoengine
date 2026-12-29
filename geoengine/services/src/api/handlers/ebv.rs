@@ -689,10 +689,9 @@ mod tests {
     use geoengine_datatypes::util::gdal::hide_gdal_errors;
     use serde_json::json;
     use std::path::Path;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn test_remove_overviews(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_overviews(app_ctx: PostgresContext) {
         fn is_empty(directory: &Path) -> bool {
             directory.read_dir().unwrap().next().is_none()
         }
@@ -785,7 +784,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_overviews_non_existing(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_overviews_non_existing(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let session_id = session.id();
 
@@ -835,7 +834,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_create_non_existing_overview(app_ctx: PostgresContext<NoTls>) {
+    async fn test_create_non_existing_overview(app_ctx: PostgresContext) {
         fn is_empty(directory: &Path) -> bool {
             directory.read_dir().unwrap().next().is_none()
         }
@@ -903,7 +902,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_refresh_overview(app_ctx: PostgresContext<NoTls>) {
+    async fn test_refresh_overview(app_ctx: PostgresContext) {
         hide_gdal_errors();
 
         let session = admin_login(&app_ctx).await;

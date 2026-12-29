@@ -9,7 +9,6 @@ use crate::util::Identifier;
 use crate::util::server::AppState;
 use geoengine_datatypes::primitives::DateTime;
 use serde::{Deserialize, Serialize};
-use tokio_postgres::NoTls;
 use utoipa::ToSchema;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Clone, ToSchema)]
@@ -78,12 +77,12 @@ impl Session for UserSession {
     }
 }
 
-impl axum::extract::FromRequestParts<AppState<PostgresContext<NoTls>>> for UserSession {
+impl axum::extract::FromRequestParts<AppState<PostgresContext>> for UserSession {
     type Rejection = error::Error;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
-        state: &AppState<PostgresContext<NoTls>>,
+        state: &AppState<PostgresContext>,
     ) -> Result<Self, error::Error> {
         let token = get_token(&parts.headers)?;
         state.app_ctx.session_by_id(token).await

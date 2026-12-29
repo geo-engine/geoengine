@@ -355,7 +355,7 @@ fn parse_inputs(inputs: &Punctuated<FnArg, syn::token::Comma>) -> Result<Inputs>
         let syn::Type::Path(ty) = &*input.ty else {
             return Err(syn::Error::new_spanned(
                 input,
-                "Type must be a path (e.g. `PostgresContext<NoTls>`)",
+                "Type must be a path (e.g. `PostgresContext`)",
             ));
         };
 
@@ -408,7 +408,7 @@ mod tests {
     #[test]
     fn test_codegen_no_attrs() {
         let input = quote! {
-            async fn it_works(app_ctx: PostgresContext<NoTls>) {
+            async fn it_works(app_ctx: PostgresContext) {
                 assert_eq!(1, 1);
             }
         };
@@ -418,7 +418,7 @@ mod tests {
             #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
             #[serial_test::parallel]
             async fn it_works() {
-                async fn it_works(app_ctx: PostgresContext<NoTls>) {
+                async fn it_works(app_ctx: PostgresContext) {
                     assert_eq!(1, 1);
                 }
 
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn test_codegen_with_user() {
         let input = quote! {
-            async fn it_works(app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+            async fn it_works(app_ctx: PostgresContext, ctx: PostgresSessionContext) {
                 assert_eq!(1, 1);
             }
         };
@@ -465,7 +465,7 @@ mod tests {
             #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
             #[serial_test::parallel]
             async fn it_works() {
-                async fn it_works(app_ctx: PostgresContext<NoTls>, ctx: PostgresSessionContext<NoTls>) {
+                async fn it_works(app_ctx: PostgresContext, ctx: PostgresSessionContext) {
                     assert_eq!(1, 1);
                 }
 
@@ -486,7 +486,7 @@ mod tests {
                     oidc_db,
                     #[allow(clippy::used_underscore_binding)]
                     |app_ctx, _| async move {
-                        let ctx: PostgresSessionContext<NoTls> = {
+                        let ctx: PostgresSessionContext = {
                             use crate::contexts::ApplicationContext;
                             use crate::users::UserAuth;
                             let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn test_codegen_with_admin_and_db() {
         let input = quote! {
-            async fn it_works(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext<NoTls>) {
+            async fn it_works(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext) {
                 assert_eq!(1, 1);
             }
         };
@@ -520,7 +520,7 @@ mod tests {
             #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
             #[serial_test::parallel]
             async fn it_works() {
-                async fn it_works(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext<NoTls>) {
+                async fn it_works(db_config: DatabaseConnectionConfig, ctx: PostgresSessionContext) {
                     assert_eq!(1, 1);
                 }
 
@@ -541,7 +541,7 @@ mod tests {
                     oidc_db,
                     #[allow(clippy::used_underscore_binding)]
                     |_app_ctx, db_config| async move {
-                        let ctx: PostgresSessionContext<NoTls> = {
+                        let ctx: PostgresSessionContext = {
                             use crate::contexts::ApplicationContext;
                             let session = crate::util::tests::admin_login(&_app_ctx).await;
                             _app_ctx.session_context(session)
@@ -562,7 +562,7 @@ mod tests {
     #[test]
     fn test_codegen_with_attrs() {
         let input = quote! {
-            async fn it_works(app_ctx: PostgresContext<NoTls>) {
+            async fn it_works(app_ctx: PostgresContext) {
                 assert_eq!(1, 1);
             }
         };
@@ -582,7 +582,7 @@ mod tests {
             #[should_panic(expected = "panic!!!")]
             #[serial_test::serial]
             async fn it_works() {
-                async fn it_works(app_ctx: PostgresContext<NoTls>) {
+                async fn it_works(app_ctx: PostgresContext) {
                     assert_eq!(1, 1);
                 }
 

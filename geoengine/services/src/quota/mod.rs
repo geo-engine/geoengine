@@ -227,10 +227,9 @@ mod tests {
         users::{UserAuth, UserCredentials, UserRegistration},
         util::tests::{MockQuotaTracking, admin_login},
     };
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_tracks_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_tracks_quota(app_ctx: PostgresContext) {
         let _user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),
@@ -283,7 +282,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_tracks_quota_buffered(app_ctx: PostgresContext<NoTls>) {
+    async fn it_tracks_quota_buffered(app_ctx: PostgresContext) {
         let _user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),
@@ -339,7 +338,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_tracks_quota_buffered_timeout(app_ctx: PostgresContext<NoTls>) {
+    async fn it_tracks_quota_buffered_timeout(app_ctx: PostgresContext) {
         let _user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),

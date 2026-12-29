@@ -948,14 +948,13 @@ mod tests {
     use httptest::responders::status_code;
     use httptest::{Expectation, Server};
     use serde_json::json;
-    use tokio_postgres::NoTls;
     use url::Url;
     use uuid::Uuid;
 
     const DUMMY_REDIRECT_URI: &str = "http://dummy.redirect-uri.com";
 
     async fn register_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
         email: &str,
     ) -> TestResponse {
@@ -975,7 +974,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register(app_ctx: PostgresContext<NoTls>) {
+    async fn register(app_ctx: PostgresContext) {
         let res = register_test_helper(app_ctx, Method::POST, "foo@example.com").await;
 
         assert_eq!(res.status(), 200);
@@ -984,7 +983,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_fail(app_ctx: PostgresContext<NoTls>) {
+    async fn register_fail(app_ctx: PostgresContext) {
         let res = register_test_helper(app_ctx, Method::POST, "notanemail").await;
 
         ProblemDetails::assert(
@@ -997,7 +996,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_duplicate_email(app_ctx: PostgresContext<NoTls>) {
+    async fn register_duplicate_email(app_ctx: PostgresContext) {
         register_test_helper(app_ctx.clone(), Method::POST, "foo@example.com").await;
 
         // register user
@@ -1013,7 +1012,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn register_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| register_test_helper(app_ctx.clone(), method, "foo@example.com"),
             &[Method::POST],
@@ -1022,7 +1021,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn register_invalid_body(app_ctx: PostgresContext) {
         // register user
         let req = TestRequest::post()
             .uri("/user")
@@ -1040,7 +1039,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn register_missing_fields(app_ctx: PostgresContext) {
         let user = json!({
             "password": "secret123",
             "real_name": " Foo Bar",
@@ -1064,7 +1063,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_invalid_type(app_ctx: PostgresContext<NoTls>) {
+    async fn register_invalid_type(app_ctx: PostgresContext) {
         // register user
         let req = TestRequest::post()
             .uri("/user")
@@ -1082,7 +1081,7 @@ mod tests {
     }
 
     async fn login_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
         password: &str,
     ) -> TestResponse {
@@ -1112,7 +1111,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn login(app_ctx: PostgresContext<NoTls>) {
+    async fn login(app_ctx: PostgresContext) {
         let res = login_test_helper(app_ctx, Method::POST, "secret123").await;
 
         assert_eq!(res.status(), 200);
@@ -1121,7 +1120,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn login_fail(app_ctx: PostgresContext<NoTls>) {
+    async fn login_fail(app_ctx: PostgresContext) {
         let res = login_test_helper(app_ctx, Method::POST, "wrongpassword").await;
 
         let problem = ProblemDetails::assert(
@@ -1135,7 +1134,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn login_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn login_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| login_test_helper(app_ctx.clone(), method, "secret123"),
             &[Method::POST],
@@ -1144,7 +1143,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn login_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn login_invalid_body(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/login")
             .append_header((header::CONTENT_LENGTH, 0))
@@ -1163,7 +1162,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn login_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn login_missing_fields(app_ctx: PostgresContext) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -1193,7 +1192,7 @@ mod tests {
         .await;
     }
 
-    async fn logout_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
+    async fn logout_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -1219,7 +1218,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout(app_ctx: PostgresContext<NoTls>) {
+    async fn logout(app_ctx: PostgresContext) {
         let res = logout_test_helper(app_ctx, Method::POST).await;
 
         assert_eq!(res.status(), 200);
@@ -1227,7 +1226,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn logout_missing_header(app_ctx: PostgresContext) {
         let req = TestRequest::post().uri("/logout");
         let res = send_test_request(req, app_ctx).await;
 
@@ -1242,7 +1241,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout_wrong_token(app_ctx: PostgresContext<NoTls>) {
+    async fn logout_wrong_token(app_ctx: PostgresContext) {
         let req = TestRequest::post().uri("/logout").append_header((
             header::AUTHORIZATION,
             Bearer::new("6ecff667-258e-4108-9dc9-93cb8c64793c"),
@@ -1255,7 +1254,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout_wrong_scheme(app_ctx: PostgresContext<NoTls>) {
+    async fn logout_wrong_scheme(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/logout")
             .append_header((header::AUTHORIZATION, "7e855f3c-b0cd-46d1-b5b3-19e6e3f9ea5"));
@@ -1272,7 +1271,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout_invalid_token(app_ctx: PostgresContext<NoTls>) {
+    async fn logout_invalid_token(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/logout")
             .append_header((header::AUTHORIZATION, format!("Bearer {}", "no uuid")));
@@ -1289,7 +1288,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn logout_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn logout_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| logout_test_helper(app_ctx.clone(), method),
             &[Method::POST],
@@ -1298,7 +1297,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn session(app_ctx: PostgresContext<NoTls>) {
+    async fn session(app_ctx: PostgresContext) {
         let session = create_session_helper(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1323,7 +1322,7 @@ mod tests {
     }
 
     async fn read_status_test_helper(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
     ) -> Vec<ProcessingGraphReadStatus> {
         let req = TestRequest::get()
@@ -1336,7 +1335,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_reports_the_rate_limited_reads_of_the_queries_of_a_session(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
@@ -1381,7 +1380,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_reports_rate_limited_reads_as_the_processing_graph_the_user_knows(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         use crate::util::Identifier;
         use geoengine_operators::source::gdal_worker_process::{
@@ -1410,7 +1409,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn session_view_project(app_ctx: PostgresContext<NoTls>) {
+    async fn session_view_project(app_ctx: PostgresContext) {
         let (session, project) = create_project_helper2(&app_ctx).await;
 
         let req = TestRequest::post()
@@ -1451,9 +1450,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_a_foreign_session_project_like_an_unknown_one(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_answers_a_foreign_session_project_like_an_unknown_one(app_ctx: PostgresContext) {
         let (_owner_session, project) = create_project_helper2(&app_ctx).await;
         let unknown_project = ProjectId(uuid::Uuid::new_v4());
         let other_session = app_ctx.create_anonymous_session().await.unwrap();
@@ -1491,7 +1488,7 @@ mod tests {
     }
 
     #[ge_context::test(test_execution = "serial")]
-    async fn it_disables_anonymous_access(app_ctx: PostgresContext<NoTls>) {
+    async fn it_disables_anonymous_access(app_ctx: PostgresContext) {
         let req = TestRequest::post().uri("/anonymous");
         let res = send_test_request(req, app_ctx.clone()).await;
 
@@ -1516,7 +1513,7 @@ mod tests {
     }
 
     #[ge_context::test(test_execution = "serial")]
-    async fn it_disables_user_registration(app_ctx: PostgresContext<NoTls>) {
+    async fn it_disables_user_registration(app_ctx: PostgresContext) {
         let user_reg = UserRegistration {
             email: "foo@example.com".to_owned(),
             password: "secret123".to_owned(),
@@ -1571,7 +1568,7 @@ mod tests {
         OidcManager::from_oidc_with_static_tokens(oidc_config)
     }
 
-    async fn oidc_init_test_helper(method: Method, ctx: PostgresContext<NoTls>) -> TestResponse {
+    async fn oidc_init_test_helper(method: Method, ctx: PostgresContext) -> TestResponse {
         let req = TestRequest::default()
             .method(method)
             .uri(&format!("/oidcInit?redirectUri={DUMMY_REDIRECT_URI}"))
@@ -1581,7 +1578,7 @@ mod tests {
 
     async fn oidc_login_test_helper(
         method: Method,
-        ctx: PostgresContext<NoTls>,
+        ctx: PostgresContext,
         auth_code_response: AuthCodeResponse,
     ) -> TestResponse {
         let req = TestRequest::default()
@@ -1602,7 +1599,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_attr_for_test")]
-    async fn oidc_init(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_init(app_ctx: PostgresContext) {
         let res = oidc_init_test_helper(Method::POST, app_ctx).await;
 
         assert_eq!(res.status(), 200);
@@ -1637,7 +1634,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_bad_server")]
-    async fn oidc_illegal_provider(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_illegal_provider(app_ctx: PostgresContext) {
         let res = oidc_init_test_helper(Method::POST, app_ctx).await;
 
         ProblemDetails::assert(
@@ -1650,7 +1647,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn oidc_init_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_init_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| oidc_init_test_helper(method, app_ctx.clone()),
             &[Method::POST],
@@ -1681,7 +1678,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_login_oidc_db")]
-    async fn oidc_login(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1715,7 +1712,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_login_illegal_request_oidc_db")]
-    async fn oidc_login_illegal_request(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_illegal_request(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1753,7 +1750,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_login_fail_oidc_db")]
-    async fn oidc_login_fail(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_fail(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1783,7 +1780,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn oidc_login_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_invalid_method(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1798,7 +1795,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn oidc_login_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_invalid_body(app_ctx: PostgresContext) {
         let req = TestRequest::post()
             .uri("/oidcLogin")
             .append_header((header::CONTENT_LENGTH, 0))
@@ -1815,7 +1812,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn oidc_login_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_missing_fields(app_ctx: PostgresContext) {
         let auth_code_response = json!({
             "sessionState": "",
             "code": "",
@@ -1839,7 +1836,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn oidc_login_invalid_type(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_invalid_type(app_ctx: PostgresContext) {
         // register user
         let req = TestRequest::post()
             .uri("/oidcLogin")
@@ -1876,7 +1873,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_refresh")]
-    async fn oidc_login_refresh_session(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_refresh_session(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1939,7 +1936,7 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_short_duration")]
-    async fn oidc_login_no_refresh(app_ctx: PostgresContext<NoTls>) {
+    async fn oidc_login_no_refresh(app_ctx: PostgresContext) {
         let auth_code_response = AuthCodeResponse {
             session_state: String::new(),
             code: String::new(),
@@ -1975,7 +1972,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_gets_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_gets_quota(app_ctx: PostgresContext) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -2035,9 +2032,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_the_quota_of_an_unknown_user_with_not_found(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_answers_the_quota_of_an_unknown_user_with_not_found(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let unknown_user = UserId(uuid::Uuid::new_v4());
 
@@ -2071,7 +2066,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_updates_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_updates_quota(app_ctx: PostgresContext) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -2122,7 +2117,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_checks_quota_before_querying(app_ctx: PostgresContext<NoTls>) {
+    async fn it_checks_quota_before_querying(app_ctx: PostgresContext) {
         let admin_db = app_ctx.session_context(UserSession::admin_session()).db();
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -2217,7 +2212,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_adds_and_removes_role(app_ctx: PostgresContext<NoTls>) {
+    async fn it_adds_and_removes_role(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let add = AddRole {
@@ -2248,7 +2243,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_assigns_and_revokes_role(app_ctx: PostgresContext<NoTls>) {
+    async fn it_assigns_and_revokes_role(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let user_id = app_ctx
@@ -2300,7 +2295,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_gets_role_descriptions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_gets_role_descriptions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let admin_db = app_ctx.session_context(admin_session.clone()).db();
         let role_id = admin_db.add_role("foo").await.unwrap();
@@ -2366,7 +2361,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_logs_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_logs_quota(app_ctx: PostgresContext) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),
@@ -2428,7 +2423,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_logs_data_usage(app_ctx: PostgresContext<NoTls>) {
+    async fn it_logs_data_usage(app_ctx: PostgresContext) {
         let user = UserRegistration {
             email: "foo@example.com".to_string(),
             password: "secret123".to_string(),

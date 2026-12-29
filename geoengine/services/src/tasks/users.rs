@@ -155,10 +155,9 @@ mod tests {
         ge_context,
         users::UserAuth,
     };
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_lists(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let ctx = app_ctx.session_context(session);

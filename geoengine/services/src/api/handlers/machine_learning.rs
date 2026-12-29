@@ -159,7 +159,6 @@ mod tests {
         MlModelInputDimOrder, MlModelInputNoDataHandling, MlModelMetadata,
         MlModelOutputNoDataHandling,
     };
-    use tokio_postgres::NoTls;
 
     #[tokio::test]
     async fn it_answers_worker_faults_as_server_errors() {
@@ -194,7 +193,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_stores_ml_models_for_application(app_ctx: PostgresContext<NoTls>) {
+    async fn it_stores_ml_models_for_application(app_ctx: PostgresContext) {
         let app_ctx = app_ctx.with_inference_environment(
             geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
                 geoengine_operators::util::test::test_inference_config(
@@ -284,7 +283,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_uploads_models_with_the_bands_first(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uploads_models_with_the_bands_first(app_ctx: PostgresContext) {
         let app_ctx = app_ctx.with_inference_environment(
             geoengine_operators::machine_learning::inference::InferenceEnvironment::new(
                 geoengine_operators::util::test::test_inference_config(

@@ -872,12 +872,11 @@ mod tests {
     use serde_json::json;
     use std::io::Read;
     use std::sync::Arc;
-    use tokio_postgres::NoTls;
     use tokio_tungstenite::tungstenite::Message;
     use zip::ZipArchive;
     use zip::read::ZipFile;
 
-    async fn register_test_helper(app_ctx: PostgresContext<NoTls>, method: Method) -> TestResponse {
+    async fn register_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -910,7 +909,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register(app_ctx: PostgresContext<NoTls>) {
+    async fn register(app_ctx: PostgresContext) {
         let res = register_test_helper(app_ctx, Method::POST).await;
 
         assert_eq!(res.status(), 200);
@@ -919,7 +918,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn register_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| register_test_helper(app_ctx.clone(), method),
             &[Method::POST],
@@ -928,7 +927,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn register_missing_header(app_ctx: PostgresContext) {
         let processing_graph = ServicesProcessingGraph {
             operator: TypedOperator::Vector(VectorOperator::MockPointSource(MockPointSource {
                 r#type: Default::default(),
@@ -968,7 +967,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_invalid_body(app_ctx: PostgresContext<NoTls>) {
+    async fn register_invalid_body(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -993,7 +992,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn register_missing_fields(app_ctx: PostgresContext<NoTls>) {
+    async fn register_missing_fields(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1019,7 +1018,7 @@ mod tests {
     }
 
     async fn load_test_helper(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         method: Method,
     ) -> (ServicesProcessingGraph, TestResponse) {
         let session = admin_login(&app_ctx).await;
@@ -1051,7 +1050,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load(app_ctx: PostgresContext<NoTls>) {
+    async fn load(app_ctx: PostgresContext) {
         let (processing_graph, res) = load_test_helper(app_ctx, Method::GET).await;
 
         assert_eq!(res.status(), 200);
@@ -1062,7 +1061,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn load_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods2(
             |method| load_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -1072,7 +1071,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn load_missing_header(app_ctx: PostgresContext) {
         let (_, id) = register_ndvi_processing_graph_helper(&app_ctx).await;
 
         let req = TestRequest::get().uri(&format!("/processingGraphs/{id}"));
@@ -1089,7 +1088,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn load_not_exist(app_ctx: PostgresContext<NoTls>) {
+    async fn load_not_exist(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1122,10 +1121,7 @@ mod tests {
         .await;
     }
 
-    async fn vector_metadata_test_helper(
-        app_ctx: PostgresContext<NoTls>,
-        method: Method,
-    ) -> TestResponse {
+    async fn vector_metadata_test_helper(app_ctx: PostgresContext, method: Method) -> TestResponse {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1165,7 +1161,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn vector_metadata(app_ctx: PostgresContext<NoTls>) {
+    async fn vector_metadata(app_ctx: PostgresContext) {
         let res = vector_metadata_test_helper(app_ctx, Method::GET).await;
 
         let res_status = res.status();
@@ -1199,7 +1195,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn raster_metadata(app_ctx: PostgresContext<NoTls>) {
+    async fn raster_metadata(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1291,7 +1287,7 @@ mod tests {
     /// A raster graph with a tile at 0 to 1000 ms and one at 1000 to 2000 ms. Both cover the pixels
     /// 0 to 1 of band 0.
     async fn register_footprints_test_graph(
-        ctx: &<PostgresContext<NoTls> as ApplicationContext>::SessionContext,
+        ctx: &<PostgresContext as ApplicationContext>::SessionContext,
     ) -> ServicesProcessingGraphId {
         let tile = |start| geoengine_datatypes::raster::RasterTile2D::<u8> {
             time: TimeInterval::new_unchecked(start, start + 1000),
@@ -1344,7 +1340,7 @@ mod tests {
         "spatialBounds=0,-10,10,0&timeInterval=1970-01-01T00:00:00.000Z/1970-01-01T00:00:01.000Z";
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
-    async fn it_footprints(app_ctx: PostgresContext<NoTls>) {
+    async fn it_footprints(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let id = register_footprints_test_graph(&ctx).await;
@@ -1370,7 +1366,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
-    async fn it_footprints_without_areas(app_ctx: PostgresContext<NoTls>) {
+    async fn it_footprints_without_areas(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let id = register_footprints_test_graph(&ctx).await;
@@ -1394,7 +1390,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
-    async fn it_footprints_in_pages(app_ctx: PostgresContext<NoTls>) {
+    async fn it_footprints_in_pages(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let id = register_footprints_test_graph(&ctx).await;
@@ -1441,7 +1437,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_footprints_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn it_footprints_missing_header(app_ctx: PostgresContext) {
         let req = TestRequest::get().uri(&format!(
             "/processingGraphs/{}/footprints?{FOOTPRINTS_QUERY}&attributes=0",
             ServicesProcessingGraphId::new()
@@ -1459,7 +1455,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "footprints_test_tiling_spec")]
-    async fn it_footprints_of_a_band_that_does_not_exist(app_ctx: PostgresContext<NoTls>) {
+    async fn it_footprints_of_a_band_that_does_not_exist(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let id = register_footprints_test_graph(&ctx).await;
@@ -1481,7 +1477,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn metadata_invalid_method(app_ctx: PostgresContext<NoTls>) {
+    async fn metadata_invalid_method(app_ctx: PostgresContext) {
         check_allowed_http_methods(
             |method| vector_metadata_test_helper(app_ctx.clone(), method),
             &[Method::GET],
@@ -1490,7 +1486,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn metadata_missing_header(app_ctx: PostgresContext<NoTls>) {
+    async fn metadata_missing_header(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1528,7 +1524,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn plot_metadata(app_ctx: PostgresContext<NoTls>) {
+    async fn plot_metadata(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1587,7 +1583,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn provenance(app_ctx: PostgresContext<NoTls>) {
+    async fn provenance(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1641,7 +1637,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_does_not_register_invalid_processing_graph(app_ctx: PostgresContext<NoTls>) {
+    async fn it_does_not_register_invalid_processing_graph(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
         let session_id = ctx.session().id();
@@ -1688,7 +1684,7 @@ mod tests {
 
     #[ge_context::test(tiling_spec = "test_download_all_metadata_zip_tiling_spec")]
     #[allow(clippy::too_many_lines)]
-    async fn test_download_all_metadata_zip(app_ctx: PostgresContext<NoTls>) {
+    async fn test_download_all_metadata_zip(app_ctx: PostgresContext) {
         fn zip_file_to_json<R: std::io::Read>(mut zip_file: ZipFile<R>) -> serde_json::Value {
             let mut bytes = Vec::new();
             zip_file.read_to_end(&mut bytes).unwrap();
@@ -1826,7 +1822,7 @@ mod tests {
 
     #[ge_context::test(tiling_spec = "dataset_from_processing_graph_task_success_tiling_spec")]
     #[allow(clippy::too_many_lines)]
-    async fn dataset_from_processing_graph_task_success(app_ctx: PostgresContext<NoTls>) {
+    async fn dataset_from_processing_graph_task_success(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1949,7 +1945,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_serves_raster_streams_via_websockets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_serves_raster_streams_via_websockets(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2004,7 +2000,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_serves_vector_streams_via_websockets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_serves_vector_streams_via_websockets(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 

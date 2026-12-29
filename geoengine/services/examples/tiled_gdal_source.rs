@@ -40,7 +40,6 @@ use geoengine_services::{
     },
 };
 use std::{env, str::FromStr};
-use tokio_postgres::NoTls;
 
 const RUNS: usize = 10;
 
@@ -191,7 +190,7 @@ where
     (secs, result)
 }
 
-async fn add_ndvi_multi_tile_dataset(app_ctx: &PostgresContext<NoTls>) -> DatasetName {
+async fn add_ndvi_multi_tile_dataset(app_ctx: &PostgresContext) -> DatasetName {
     let dataset_name = DatasetName {
         namespace: None,
         name: "NDVI_multi_tile".to_string(),

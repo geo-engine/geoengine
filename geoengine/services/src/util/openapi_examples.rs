@@ -8,7 +8,6 @@ use crate::util::tests::{Bearer, TestRequest, TestResponse, read_body_json_as};
 use axum::http::{Method, header};
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
-use tokio_postgres::NoTls;
 use utoipa::PartialSchema;
 use utoipa::openapi::path::{Parameter, ParameterIn};
 use utoipa::openapi::schema::SchemaType;
@@ -228,16 +227,9 @@ fn resolve_component<'c, T>(
 /// # Panics
 ///
 /// panics if the creation of an anonymous session fails or the example contains a Ref which is not yet supported.
-pub async fn can_run_examples<F, Fut>(
-    app_ctx: PostgresContext<NoTls>,
-    api: OpenApi,
-    send_test_request: F,
-) where
-    F: Fn(TestRequest, PostgresContext<NoTls>) -> Fut
-        + Send
-        + std::panic::UnwindSafe
-        + 'static
-        + Clone,
+pub async fn can_run_examples<F, Fut>(app_ctx: PostgresContext, api: OpenApi, send_test_request: F)
+where
+    F: Fn(TestRequest, PostgresContext) -> Fut + Send + std::panic::UnwindSafe + 'static + Clone,
     Fut: Future<Output = TestResponse>,
 {
     let components = api.components.expect("api has at least one component");
@@ -347,10 +339,7 @@ mod tests {
         StatusCode::OK
     }
 
-    async fn dummy_send_test_request(
-        req: TestRequest,
-        _ctx: PostgresContext<NoTls>,
-    ) -> TestResponse {
+    async fn dummy_send_test_request(req: TestRequest, _ctx: PostgresContext) -> TestResponse {
         use tower::ServiceExt;
 
         let app = axum::Router::new()
@@ -361,7 +350,7 @@ mod tests {
             .expect("the router is infallible")
     }
 
-    async fn run_dummy_example(app_ctx: PostgresContext<NoTls>, example: serde_json::Value) {
+    async fn run_dummy_example(app_ctx: PostgresContext, example: serde_json::Value) {
         Box::pin(can_run_examples(
             app_ctx,
             OpenApiBuilder::new()
@@ -425,12 +414,12 @@ mod tests {
     }
 
     #[ge_context::test(expect_panic = "invalid-body")]
-    async fn detects_bodydeserializeerror(app_ctx: PostgresContext<NoTls>) {
+    async fn detects_bodydeserializeerror(app_ctx: PostgresContext) {
         run_dummy_example(app_ctx, json!({"path": "note-name_field_missing"})).await;
     }
 
     #[ge_context::test]
-    async fn successfull_example_run(app_ctx: PostgresContext<NoTls>) {
+    async fn successfull_example_run(app_ctx: PostgresContext) {
         run_dummy_example(app_ctx, json!({"name": "Files", "path": "/path/to/files"})).await;
     }
 }

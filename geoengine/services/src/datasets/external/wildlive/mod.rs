@@ -1257,7 +1257,6 @@ mod tests {
         responders,
     };
     use std::path::Path;
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_serializes_collection_ids() {
@@ -1336,7 +1335,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_shows_an_overview_of_all_projects(
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
         db_config: DatabaseConnectionConfig,
     ) {
         let mock_server = httptest::Server::run();
@@ -1658,7 +1657,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_queries_with_the_login_of_the_session(ctx: PostgresSessionContext<NoTls>) {
+    async fn it_queries_with_the_login_of_the_session(ctx: PostgresSessionContext) {
         use crate::util::tests::mock_oidc::{MockTokenConfig, mock_jwks, mock_token_response};
 
         let mock_server = httptest::Server::run();
@@ -1936,7 +1935,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_shows_a_captures_dataset(
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
         db_config: DatabaseConnectionConfig,
     ) {
         let mock_server = httptest::Server::run();

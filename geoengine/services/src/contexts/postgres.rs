@@ -45,7 +45,6 @@ use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
 use std::{
-    marker::PhantomData,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -81,13 +80,7 @@ async fn first_connection(pool: &Pool) -> Result<Object> {
 
 /// A contex with references to Postgres backends of the dbs. Automatically migrates schema on instantiation
 #[derive(Clone)]
-pub struct PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+pub struct PostgresContext {
     thread_pool: Arc<ThreadPool>,
     exe_ctx_tiling_spec: TilingSpecification,
     query_ctx_chunk_size: ChunkByteSize,
@@ -97,7 +90,6 @@ where
     oidc_manager: OidcManager,
     quota: QuotaTrackingFactory,
     pub(crate) pool: Pool,
-    tls: PhantomData<Tls>,
     volumes: Volumes,
     tile_cache: Arc<SharedCache>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
@@ -133,13 +125,7 @@ pub struct ContextSpec<Tls> {
     pub expression_environment: ExpressionEnvironment,
 }
 
-impl<Tls> PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl PostgresContext {
     /// Uses another inference worker, e.g. a test worker for tests that run models.
     #[cfg(test)]
     #[must_use]
@@ -168,7 +154,7 @@ where
         Ok(StacRequestRegistry::new().with_config(config))
     }
 
-    pub async fn new_with_context_spec(
+    pub async fn new_with_context_spec<Tls>(
         ContextSpec {
             config,
             tls,
@@ -180,7 +166,13 @@ where
             inference_environment,
             expression_environment,
         }: ContextSpec<Tls>,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
+        <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+        <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
+        <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+    {
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
         Self::create_pro_database(first_connection(&pool).await?).await?;
@@ -195,7 +187,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::<Tls>::new(
+        let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -227,7 +219,6 @@ where
             oidc_manager,
             quota,
             pool,
-            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(SharedCache::test_default()),
             new_raster_cache,
@@ -257,7 +248,7 @@ where
         clippy::missing_panics_doc,
         reason = "the arguments are parts of the config; the cache config was validated"
     )]
-    pub async fn new_with_oidc(
+    pub async fn new_with_oidc<Tls>(
         config: Config,
         tls: Tls,
         oidc_db: OidcManager,
@@ -266,7 +257,13 @@ where
         gdal_process_pool_config: crate::config::GdalProcessPool,
         inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
+        <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+        <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
+        <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+    {
         cache_config.validate()?;
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
@@ -282,7 +279,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::<Tls>::new(
+        let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -311,7 +308,6 @@ where
             oidc_manager: oidc_db,
             quota,
             pool,
-            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(
                 SharedCache::new(
@@ -349,7 +345,7 @@ where
         clippy::missing_panics_doc,
         reason = "the arguments are parts of the config; the cache config was validated"
     )]
-    pub async fn new_with_data(
+    pub async fn new_with_data<Tls>(
         config: Config,
         tls: Tls,
         dataset_defs_path: PathBuf,
@@ -365,7 +361,13 @@ where
         gdal_process_pool_config: crate::config::GdalProcessPool,
         inference_environment: InferenceEnvironment,
         expression_environment: ExpressionEnvironment,
-    ) -> Result<Self> {
+    ) -> Result<Self>
+    where
+        Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
+        <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
+        <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send + Sync,
+        <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+    {
         cache_config.validate()?;
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
@@ -381,7 +383,7 @@ where
             gdal_process_pool_config.worker.into(),
         );
         let stac_request_registry = Self::stac_request_registry()?;
-        let db = PostgresDb::<Tls>::new(
+        let db = PostgresDb::new(
             pool.clone(),
             UserSession::admin_session(),
             provider_registry.clone(),
@@ -410,7 +412,6 @@ where
             oidc_manager: OidcManager::from(oidc_config),
             quota,
             pool,
-            tls: PhantomData,
             volumes: Default::default(),
             tile_cache: Arc::new(
                 SharedCache::new(
@@ -539,13 +540,7 @@ where
     }
 }
 
-impl<Tls> GdalProcessPoolAccess for PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl GdalProcessPoolAccess for PostgresContext {
     fn get_gdal_pool(&self) -> &Arc<GdalProcessPool> {
         &self.gdal_process_pool
     }
@@ -564,14 +559,8 @@ enum DatabaseStatus {
 }
 
 #[async_trait]
-impl<Tls> ApplicationContext for PostgresContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
-    type SessionContext = PostgresSessionContext<Tls>;
+impl ApplicationContext for PostgresContext {
+    type SessionContext = PostgresSessionContext;
     type Session = UserSession;
 
     fn session_context(&self, session: Self::Session) -> Self::SessionContext {
@@ -617,27 +606,15 @@ where
 }
 
 #[derive(Clone)]
-pub struct PostgresSessionContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+pub struct PostgresSessionContext {
     session: UserSession,
-    context: PostgresContext<Tls>,
+    context: PostgresContext,
 }
 
 #[async_trait]
-impl<Tls> SessionContext for PostgresSessionContext<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl SessionContext for PostgresSessionContext {
     type Session = UserSession;
-    type GeoEngineDB = PostgresDb<Tls>;
+    type GeoEngineDB = PostgresDb;
 
     type TaskContext = SimpleTaskManagerContext;
     type TaskManager = UserTaskManager; // this does not persist across restarts
@@ -698,7 +675,7 @@ where
     }
 
     fn execution_context(&self) -> Result<Self::ExecutionContext> {
-        Ok(ExecutionContextImpl::<PostgresDb<Tls>>::new(
+        Ok(ExecutionContextImpl::<PostgresDb>::new(
             self.db(),
             self.context.thread_pool.clone(),
             self.context.exe_ctx_tiling_spec,
@@ -740,15 +717,8 @@ where
 }
 
 #[derive(Debug, Clone)]
-pub struct PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+pub struct PostgresDb {
     pub(crate) conn_pool: Pool,
-    pub(crate) tls: PhantomData<Tls>,
     pub(crate) session: UserSession,
     pub(crate) provider_registry: Arc<DataConnectorRegistry>,
     pub(crate) stac_request_registry: StacRequestRegistry,
@@ -756,13 +726,7 @@ where
     pub(crate) oidc_manager: OidcManager,
 }
 
-impl<Tls> PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl PostgresDb {
     pub fn new(
         conn_pool: Pool,
         session: UserSession,
@@ -773,7 +737,6 @@ where
     ) -> Self {
         Self {
             conn_pool,
-            tls: PhantomData,
             session,
             provider_registry,
             stac_request_registry,
@@ -814,23 +777,10 @@ where
     }
 }
 
-impl<Tls> GeoEngineDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
-}
+impl GeoEngineDb for PostgresDb {}
 
 #[async_trait]
-impl<Tls> DataConnectorSession for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl DataConnectorSession for PostgresDb {
     fn session_id(&self) -> SessionId {
         self.session.id
     }
@@ -954,9 +904,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_clears_operator_cache_even_if_gdal_clearance_fails(
-        mut app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_clears_operator_cache_even_if_gdal_clearance_fails(mut app_ctx: PostgresContext) {
         use geoengine_datatypes::{
             primitives::{BandSelection, CacheHint},
             raster::{Grid2D, RasterTile2D},
@@ -1040,7 +988,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test(app_ctx: PostgresContext<NoTls>) {
+    async fn test(app_ctx: PostgresContext) {
         anonymous(&app_ctx).await;
 
         let _user_id = user_reg_login(&app_ctx).await;
@@ -1069,7 +1017,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_external(app_ctx: PostgresContext<NoTls>) {
+    async fn test_external(app_ctx: PostgresContext) {
         anonymous(&app_ctx).await;
 
         let session = external_user_login_twice(&app_ctx).await;
@@ -1097,7 +1045,7 @@ mod tests {
         }
     }
 
-    async fn set_session(app_ctx: &PostgresContext<NoTls>, projects: &[ProjectListing]) {
+    async fn set_session(app_ctx: &PostgresContext, projects: &[ProjectListing]) {
         let credentials = UserCredentials {
             email: "foo@example.com".into(),
             password: "secret123".into(),
@@ -1108,7 +1056,7 @@ mod tests {
         set_session_in_database(app_ctx, projects, session).await;
     }
 
-    async fn set_session_external(app_ctx: &PostgresContext<NoTls>, projects: &[ProjectListing]) {
+    async fn set_session_external(app_ctx: &PostgresContext, projects: &[ProjectListing]) {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -1127,7 +1075,7 @@ mod tests {
     }
 
     async fn set_session_in_database(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         projects: &[ProjectListing],
         session: UserSession,
     ) {
@@ -1149,7 +1097,7 @@ mod tests {
     }
 
     async fn delete_project(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
         project_id: ProjectId,
     ) {
@@ -1161,7 +1109,7 @@ mod tests {
     }
 
     async fn add_permission(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
         project_id: ProjectId,
     ) {
@@ -1229,7 +1177,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     async fn update_projects(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
         project_id: ProjectId,
     ) {
@@ -1353,7 +1301,7 @@ mod tests {
     }
 
     async fn list_projects(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         session: &UserSession,
     ) -> Vec<ProjectListing> {
         let options = ProjectListOptions {
@@ -1372,7 +1320,7 @@ mod tests {
         projects
     }
 
-    async fn create_projects(app_ctx: &PostgresContext<NoTls>, session: &UserSession) {
+    async fn create_projects(app_ctx: &PostgresContext, session: &UserSession) {
         let db = app_ctx.session_context(session.clone()).db();
 
         for i in 0..10 {
@@ -1395,7 +1343,7 @@ mod tests {
         }
     }
 
-    async fn user_reg_login(app_ctx: &PostgresContext<NoTls>) -> UserId {
+    async fn user_reg_login(app_ctx: &PostgresContext) -> UserId {
         let user_registration = UserRegistration {
             email: "foo@example.com".into(),
             password: "secret123".into(),
@@ -1422,7 +1370,7 @@ mod tests {
         user_id
     }
 
-    async fn external_user_login_twice(app_ctx: &PostgresContext<NoTls>) -> UserSession {
+    async fn external_user_login_twice(app_ctx: &PostgresContext) -> UserSession {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -1477,7 +1425,7 @@ mod tests {
         result
     }
 
-    async fn anonymous(app_ctx: &PostgresContext<NoTls>) {
+    async fn anonymous(app_ctx: &PostgresContext) {
         let now: DateTime = chrono::offset::Utc::now().into();
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let then: DateTime = chrono::offset::Utc::now().into();
@@ -1495,7 +1443,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_runs_queries_on_the_runtime_it_was_created_on(app_ctx: PostgresContext<NoTls>) {
+    async fn it_runs_queries_on_the_runtime_it_was_created_on(app_ctx: PostgresContext) {
         use geoengine_operators::engine::QueryContext;
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -1511,7 +1459,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_persists_processing_graphs(app_ctx: PostgresContext<NoTls>) {
+    async fn it_persists_processing_graphs(app_ctx: PostgresContext) {
         let processing_graph = ProcessingGraph {
             operator: TypedOperator::Vector(
                 MockPointSource {
@@ -1558,7 +1506,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_persists_datasets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_persists_datasets(app_ctx: PostgresContext) {
         let loading_info = OgrSourceDataset {
             file_name: PathBuf::from("test.csv"),
             layer_name: "test.csv".to_owned(),
@@ -1717,7 +1665,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_persists_uploads(app_ctx: PostgresContext<NoTls>) {
+    async fn it_persists_uploads(app_ctx: PostgresContext) {
         let id = UploadId::from_str("2de18cd8-4a38-4111-a445-e3734bc18a80").unwrap();
         let input = Upload {
             id,
@@ -1741,7 +1689,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_persists_layer_providers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_persists_layer_providers(app_ctx: PostgresContext) {
         let db = app_ctx.session_context(UserSession::admin_session()).db();
 
         let provider = NetCdfCfDataProviderDefinition {
@@ -1791,7 +1739,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_only_permitted_datasets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_only_permitted_datasets(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -1865,7 +1813,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_shows_only_permitted_provenance(app_ctx: PostgresContext<NoTls>) {
+    async fn it_shows_only_permitted_provenance(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -1917,7 +1865,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_updates_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_updates_permissions(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -1975,7 +1923,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_uses_roles_for_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uses_roles_for_permissions(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -2033,7 +1981,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_secures_meta_data(app_ctx: PostgresContext<NoTls>) {
+    async fn it_secures_meta_data(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -2104,7 +2052,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_loads_all_meta_data_types(app_ctx: PostgresContext<NoTls>) {
+    async fn it_loads_all_meta_data_types(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let db = app_ctx.session_context(session.clone()).db();
@@ -2285,7 +2233,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_secures_uploads(app_ctx: PostgresContext<NoTls>) {
+    async fn it_secures_uploads(app_ctx: PostgresContext) {
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
         let session2 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -2312,7 +2260,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_collects_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_collects_layers(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let layer_db = app_ctx.session_context(session).db();
@@ -2513,7 +2461,7 @@ mod tests {
 
     /// The order follows the collation of the database.
     #[ge_context::test]
-    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_collections_in_en_us_order(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let layer_db = app_ctx.session_context(session).db();
         let root_collection_id = layer_db.get_root_layer_collection_id().await.unwrap();
@@ -2554,7 +2502,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_searches_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_searches_layers(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let layer_db = app_ctx.session_context(session).db();
@@ -2908,7 +2856,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_searches_layers_with_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_searches_layers_with_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let admin_layer_db = app_ctx.session_context(admin_session).db();
 
@@ -3433,7 +3381,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_autocompletes_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_autocompletes_layers(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let layer_db = app_ctx.session_context(session).db();
@@ -3611,7 +3559,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_autocompletes_layers_with_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_autocompletes_layers_with_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let admin_layer_db = app_ctx.session_context(admin_session).db();
 
@@ -3885,7 +3833,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_reports_search_capabilities(app_ctx: PostgresContext<NoTls>) {
+    async fn it_reports_search_capabilities(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let layer_db = app_ctx.session_context(session).db();
@@ -3993,7 +3941,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_tracks_used_quota_in_postgres(app_ctx: PostgresContext<NoTls>) {
+    async fn it_tracks_used_quota_in_postgres(app_ctx: PostgresContext) {
         let _user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),
@@ -4044,7 +3992,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_tracks_available_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_tracks_available_quota(app_ctx: PostgresContext) {
         let user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),
@@ -4102,7 +4050,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_updates_quota_in_postgres(app_ctx: PostgresContext<NoTls>) {
+    async fn it_updates_quota_in_postgres(app_ctx: PostgresContext) {
         let user = app_ctx
             .register_user(UserRegistration {
                 email: "foo@example.com".to_string(),
@@ -4149,7 +4097,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_removes_layer_collections(app_ctx: PostgresContext<NoTls>) {
+    async fn it_removes_layer_collections(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let layer_db = app_ctx.session_context(session).db();
@@ -4317,7 +4265,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_removes_collections_from_collections(app_ctx: PostgresContext<NoTls>) {
+    async fn it_removes_collections_from_collections(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let db = app_ctx.session_context(session).db();
@@ -4399,7 +4347,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_removes_layers_from_collections(app_ctx: PostgresContext<NoTls>) {
+    async fn it_removes_layers_from_collections(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let db = app_ctx.session_context(session).db();
@@ -4527,7 +4475,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_deletes_dataset(app_ctx: PostgresContext<NoTls>) {
+    async fn it_deletes_dataset(app_ctx: PostgresContext) {
         let loading_info = OgrSourceDataset {
             file_name: PathBuf::from("test.csv"),
             layer_name: "test.csv".to_owned(),
@@ -4619,7 +4567,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_deletes_admin_dataset(app_ctx: PostgresContext<NoTls>) {
+    async fn it_deletes_admin_dataset(app_ctx: PostgresContext) {
         let dataset_name = DatasetName::new(None, "my_dataset");
 
         let loading_info = OgrSourceDataset {
@@ -4711,7 +4659,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_adding_an_unknown_layer_to_a_collection_with_not_found(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let session = admin_login(&app_ctx).await;
         let db = app_ctx.session_context(session).db();
@@ -4733,7 +4681,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_answers_adding_an_unknown_collection_to_a_parent_with_not_found(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let session = admin_login(&app_ctx).await;
         let db = app_ctx.session_context(session).db();
@@ -4754,7 +4702,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_missing_layer_dataset_in_collection_listing(app_ctx: PostgresContext<NoTls>) {
+    async fn test_missing_layer_dataset_in_collection_listing(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let db = app_ctx.session_context(session).db();
 
@@ -4810,7 +4758,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_restricts_layer_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_restricts_layer_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let session1 = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -4877,9 +4825,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_assigning_an_unknown_role_or_user_with_not_found(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_answers_assigning_an_unknown_role_or_user_with_not_found(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let admin_db = app_ctx.session_context(admin_session.clone()).db();
 
@@ -4909,9 +4855,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_a_permission_for_an_unknown_role_with_not_found(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_answers_a_permission_for_an_unknown_role_with_not_found(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let db = app_ctx.session_context(session).db();
 
@@ -4949,7 +4893,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_handles_user_roles(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_user_roles(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let user_id = app_ctx
             .register_user(UserRegistration {
@@ -5110,7 +5054,7 @@ mod tests {
 
     #[allow(clippy::too_many_lines)]
     #[ge_context::test]
-    async fn it_updates_project_layer_symbology(app_ctx: PostgresContext<NoTls>) {
+    async fn it_updates_project_layer_symbology(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let (_, processing_graph_id) = register_ndvi_processing_graph_helper(&app_ctx).await;
@@ -5427,7 +5371,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_resolves_dataset_names_to_ids(app_ctx: PostgresContext<NoTls>) {
+    async fn it_resolves_dataset_names_to_ids(app_ctx: PostgresContext) {
         let admin_session = UserSession::admin_session();
         let db = app_ctx.session_context(admin_session.clone()).db();
 
@@ -5555,7 +5499,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_bulk_updates_quota(app_ctx: PostgresContext<NoTls>) {
+    async fn it_bulk_updates_quota(app_ctx: PostgresContext) {
         let admin_session = UserSession::admin_session();
         let db = app_ctx.session_context(admin_session.clone()).db();
 
@@ -5591,7 +5535,7 @@ mod tests {
         assert_eq!(db.quota_used_by_user(&user2).await.unwrap(), 3);
     }
 
-    async fn it_handles_oidc_tokens(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_oidc_tokens(app_ctx: PostgresContext) {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -5648,12 +5592,12 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
-    async fn it_handles_oidc_tokens_without_encryption(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_oidc_tokens_without_encryption(app_ctx: PostgresContext) {
         it_handles_oidc_tokens(app_ctx).await;
     }
 
     #[ge_context::test(oidc_db = "oidc_only_refresh")]
-    async fn it_refreshes_oidc_tokens_of_concurrent_requests_once(app_ctx: PostgresContext<NoTls>) {
+    async fn it_refreshes_oidc_tokens_of_concurrent_requests_once(app_ctx: PostgresContext) {
         let external_user_claims = UserClaims {
             external_id: SubjectIdentifier::new("Foo bar Id".into()),
             email: "foo@bar.de".into(),
@@ -5703,13 +5647,13 @@ mod tests {
     }
 
     #[ge_context::test(oidc_db = "oidc_only_refresh_with_encryption")]
-    async fn it_handles_oidc_tokens_with_encryption(app_ctx: PostgresContext<NoTls>) {
+    async fn it_handles_oidc_tokens_with_encryption(app_ctx: PostgresContext) {
         it_handles_oidc_tokens(app_ctx).await;
     }
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_resolves_ml_model_names_to_ids(app_ctx: PostgresContext<NoTls>) {
+    async fn it_resolves_ml_model_names_to_ids(app_ctx: PostgresContext) {
         let admin_session = UserSession::admin_session();
         let db = app_ctx.session_context(admin_session.clone()).db();
 
@@ -5765,7 +5709,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_keeps_the_classified_error_of_an_unknown_data_connector_below_the_meta_data_error(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         use geoengine_error::{ClassifiedError, ErrorKind};
 

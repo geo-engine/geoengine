@@ -1284,10 +1284,9 @@ mod tests {
     };
 
     use std::sync::Arc;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn test_add_layer_to_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_add_layer_to_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1339,7 +1338,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_add_existing_layer_to_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_add_existing_layer_to_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1406,7 +1405,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_add_layer_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_add_layer_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1434,7 +1433,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_update_layer_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_update_layer_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1475,7 +1474,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_update_layer(app_ctx: PostgresContext<NoTls>) {
+    async fn test_update_layer(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1554,7 +1553,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_checks_for_processing_graph_validity(app_ctx: PostgresContext<NoTls>) {
+    async fn it_checks_for_processing_graph_validity(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1634,7 +1633,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_layer(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_layer(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1682,7 +1681,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_add_existing_collection_to_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_add_existing_collection_to_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1735,7 +1734,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_layer_from_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_layer_from_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1798,7 +1797,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1842,7 +1841,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_remove_collection_from_collection(app_ctx: PostgresContext<NoTls>) {
+    async fn test_remove_collection_from_collection(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1888,7 +1887,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_search_capabilities(app_ctx: PostgresContext<NoTls>) {
+    async fn test_search_capabilities(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let session_id = session.id();
@@ -1902,7 +1901,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_search(app_ctx: PostgresContext<NoTls>) {
+    async fn test_search(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1921,7 +1920,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_search_autocomplete(app_ctx: PostgresContext<NoTls>) {
+    async fn test_search_autocomplete(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1967,7 +1966,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_list_providers(app_ctx: PostgresContext<NoTls>) {
+    async fn test_list_providers(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2037,7 +2036,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_list_root_collections(app_ctx: PostgresContext<NoTls>) {
+    async fn test_list_root_collections(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2150,7 +2149,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_get_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_get_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2185,7 +2184,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_add_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_add_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2219,7 +2218,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_update_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_update_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2281,7 +2280,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_delete_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_delete_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2316,7 +2315,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_cannot_add_existing_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_cannot_add_existing_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2354,7 +2353,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_cannot_update_provider_id(app_ctx: PostgresContext<NoTls>) {
+    async fn test_cannot_update_provider_id(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2398,7 +2397,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_cannot_update_provider_type(app_ctx: PostgresContext<NoTls>) {
+    async fn test_cannot_update_provider_type(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2447,7 +2446,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_cannot_update_non_existing_provider(app_ctx: PostgresContext<NoTls>) {
+    async fn test_cannot_update_non_existing_provider(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let session_id = session.id();
@@ -2475,7 +2474,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_inaccessible_providers_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_inaccessible_providers_like_unknown_ones(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
         let provider = default_dataset_layer_listing_provider_definition();
         let provider_id = provider.id;
@@ -2538,7 +2537,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn test_cannot_get_non_existing_provider_definition(app_ctx: PostgresContext<NoTls>) {
+    async fn test_cannot_get_non_existing_provider_definition(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         let session_id = session.id();
@@ -2559,9 +2558,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_invalid_stac_definitions_with_their_reason(
-        app_ctx: PostgresContext<NoTls>,
-    ) {
+    async fn it_rejects_invalid_stac_definitions_with_their_reason(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let session_id = session.id();
 
@@ -2618,7 +2615,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_unsupported_search_types(app_ctx: PostgresContext<NoTls>) {
+    async fn it_rejects_unsupported_search_types(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let provider = default_dataset_layer_listing_provider_definition();
         let provider_id = provider.id;
@@ -2753,7 +2750,7 @@ mod tests {
             }
         }
 
-        async fn create_layer_in_context(&self, app_ctx: &PostgresContext<NoTls>) -> Layer {
+        async fn create_layer_in_context(&self, app_ctx: &PostgresContext) -> Layer {
             let session = admin_login(app_ctx).await;
             let ctx = app_ctx.session_context(session.clone());
 
@@ -2793,7 +2790,7 @@ mod tests {
     }
 
     async fn send_dataset_creation_test_request(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         layer: Layer,
         session_id: SessionId,
     ) -> TestResponse {
@@ -2809,7 +2806,7 @@ mod tests {
     }
 
     async fn create_dataset_request_with_result_success(
-        ctx: PostgresContext<NoTls>,
+        ctx: PostgresContext,
         layer: Layer,
         session: UserSession,
     ) -> RasterDatasetFromProcessingGraphResult {
@@ -2839,7 +2836,7 @@ mod tests {
     }
 
     async fn raster_layer_to_dataset_success(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         mock_source: MockRasterProcessingGraphLayerDescription,
     ) {
         let session = admin_login(&app_ctx).await;
@@ -2885,7 +2882,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "test_raster_layer_to_dataset_success_tiling_spec")]
-    async fn test_raster_layer_to_dataset_success(app_ctx: PostgresContext<NoTls>) {
+    async fn test_raster_layer_to_dataset_success(app_ctx: PostgresContext) {
         let mock_source = MockRasterProcessingGraphLayerDescription::new(true, 0);
         raster_layer_to_dataset_success(app_ctx, mock_source).await;
     }
@@ -2898,7 +2895,7 @@ mod tests {
     #[ge_context::test(
         tiling_spec = "test_raster_layer_with_timeshift_to_dataset_success_tiling_spec"
     )]
-    async fn test_raster_layer_with_timeshift_to_dataset_success(app_ctx: PostgresContext<NoTls>) {
+    async fn test_raster_layer_with_timeshift_to_dataset_success(app_ctx: PostgresContext) {
         let mock_source: MockRasterProcessingGraphLayerDescription =
             MockRasterProcessingGraphLayerDescription::new(true, 1_000);
         raster_layer_to_dataset_success(app_ctx, mock_source).await;
@@ -2910,7 +2907,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "test_raster_layer_to_dataset_no_time_interval_tiling_spec")]
-    async fn test_raster_layer_to_dataset_no_time_interval(app_ctx: PostgresContext<NoTls>) {
+    async fn test_raster_layer_to_dataset_no_time_interval(app_ctx: PostgresContext) {
         let mock_source = MockRasterProcessingGraphLayerDescription::new(false, 0);
 
         let session = admin_login(&app_ctx).await;

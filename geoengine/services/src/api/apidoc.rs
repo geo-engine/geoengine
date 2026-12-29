@@ -381,7 +381,7 @@ pub struct ApiSpecs {
 /// Builds the OpenAPI documents from the routes of the API. This needs a concrete context, but no
 /// database: the router is only built, never served.
 pub fn api_specs() -> ApiSpecs {
-    crate::server::api::<crate::contexts::PostgresContext<tokio_postgres::NoTls>>(
+    crate::server::api::<crate::contexts::PostgresContext>(
         true,
         &crate::util::route_filter::RouteFilter::all(),
     )
@@ -441,7 +441,6 @@ mod tests {
         ge_context,
         util::{openapi_examples::can_run_examples, tests::send_test_request},
     };
-    use tokio_postgres::NoTls;
 
     #[test]
     fn can_resolve_api() {
@@ -477,7 +476,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_can_run_examples(app_ctx: PostgresContext<NoTls>) {
+    async fn it_can_run_examples(app_ctx: PostgresContext) {
         Box::pin(can_run_examples(
             app_ctx,
             api_specs().openapi,

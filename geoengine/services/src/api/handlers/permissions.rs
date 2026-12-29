@@ -368,11 +368,10 @@ mod tests {
         source::{GdalSource, GdalSourceParameters, OgrSource, OgrSourceParameters},
     };
     use serde_json::{Value, json};
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_checks_permission_during_intialization(app_ctx: PostgresContext<NoTls>) {
+    async fn it_checks_permission_during_intialization(app_ctx: PostgresContext) {
         // create user and sessions
 
         let user_id = app_ctx
@@ -473,7 +472,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_lists_dataset_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_dataset_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let (_dataset_id, dataset_name) = add_ndvi_to_datasets2(&app_ctx, true, true).await;
@@ -532,7 +531,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_lists_ml_model_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_ml_model_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let db = app_ctx.session_context(admin_session.clone()).db();
@@ -602,7 +601,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_lists_layer_collection_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_layer_collection_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let db = app_ctx.session_context(admin_session.clone()).db();
@@ -664,7 +663,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_lists_layer_permissions(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_layer_permissions(app_ctx: PostgresContext) {
         let admin_session = admin_login(&app_ctx).await;
 
         let db = app_ctx.session_context(admin_session.clone()).db();

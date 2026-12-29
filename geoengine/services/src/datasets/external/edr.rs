@@ -1316,7 +1316,6 @@ mod tests {
     use geoengine_operators::{engine::ResultDescriptor, source::GdalDatasetGeoTransform};
     use httptest::{Expectation, Server, matchers::*, responders::status_code};
     use std::{ops::Range, path::PathBuf};
-    use tokio_postgres::NoTls;
 
     const DEMO_PROVIDER_ID: DataProviderId =
         DataProviderId::from_u128(0xdc2d_dc34_b0d9_4ee0_bf3e_414f_01a8_05ad);
@@ -1412,7 +1411,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_root_collection(ctx: PostgresSessionContext<NoTls>) -> Result<()> {
+    async fn it_loads_root_collection(ctx: PostgresSessionContext) -> Result<()> {
         let root_collection_id = LayerCollectionId("collections".to_string());
         let datasets = load_layer_collection(&root_collection_id, ctx.db()).await?;
 
@@ -1496,9 +1495,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_raster_parameter_collection(
-        ctx: PostgresSessionContext<NoTls>,
-    ) -> Result<()> {
+    async fn it_loads_raster_parameter_collection(ctx: PostgresSessionContext) -> Result<()> {
         let collection_id = LayerCollectionId("collections!GFS_isobaric".to_string());
         let datasets = load_layer_collection(&collection_id, ctx.db()).await?;
 
@@ -1532,7 +1529,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_vector_height_collection(ctx: PostgresSessionContext<NoTls>) -> Result<()> {
+    async fn it_loads_vector_height_collection(ctx: PostgresSessionContext) -> Result<()> {
         let collection_id = LayerCollectionId("collections!PointsInFrance".to_string());
         let datasets = load_layer_collection(&collection_id, ctx.db()).await?;
 
@@ -1576,7 +1573,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn vector_without_height_collection_invalid(ctx: PostgresSessionContext<NoTls>) {
+    async fn vector_without_height_collection_invalid(ctx: PostgresSessionContext) {
         let collection_id = LayerCollectionId("collections!PointsInGermany".to_string());
         let res = load_layer_collection(&collection_id, ctx.db()).await;
 
@@ -1584,7 +1581,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_raster_height_collection(ctx: PostgresSessionContext<NoTls>) -> Result<()> {
+    async fn it_loads_raster_height_collection(ctx: PostgresSessionContext) -> Result<()> {
         let collection_id = LayerCollectionId("collections!GFS_isobaric!temperature".to_string());
         let datasets = load_layer_collection(&collection_id, ctx.db()).await?;
 
@@ -1632,9 +1629,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn vector_with_parameter_collection_invalid(
-        ctx: PostgresSessionContext<NoTls>,
-    ) -> Result<()> {
+    async fn vector_with_parameter_collection_invalid(ctx: PostgresSessionContext) -> Result<()> {
         let collection_id = LayerCollectionId("collections!PointsInGermany!ID".to_string());
         let res = load_layer_collection(&collection_id, ctx.db()).await;
 
@@ -1645,7 +1640,7 @@ mod tests {
 
     #[ge_context::test]
     async fn raster_with_parameter_without_height_collection_invalid(
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) -> Result<()> {
         let collection_id =
             LayerCollectionId("collections!GFS_single-level!temperature_max-wind".to_string());
@@ -1658,7 +1653,7 @@ mod tests {
 
     #[ge_context::test]
     async fn collection_with_parameter_and_height_invalid(
-        ctx: PostgresSessionContext<NoTls>,
+        ctx: PostgresSessionContext,
     ) -> Result<()> {
         let collection_id =
             LayerCollectionId("collections!GFS_isobaric!temperature!1000".to_string());
@@ -1701,13 +1696,13 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn generate_ogr_metadata(ctx: PostgresSessionContext<NoTls>) {
+    async fn generate_ogr_metadata(ctx: PostgresSessionContext) {
         let mut server = Server::run();
         let meta = load_metadata::<
             OgrSourceDataset,
             VectorResultDescriptor,
             VectorQueryRectangle,
-            PostgresDb<NoTls>,
+            PostgresDb,
         >(&mut server, "PointsInGermany", ctx.db())
         .await
         .unwrap();
@@ -1779,7 +1774,7 @@ mod tests {
 
     #[ge_context::test(test_execution = "serial")]
     #[allow(clippy::too_many_lines, clippy::print_stderr)]
-    async fn generate_gdal_metadata(ctx: PostgresSessionContext<NoTls>) {
+    async fn generate_gdal_metadata(ctx: PostgresSessionContext) {
         /// TODO: This test is flaky in the CI, so we run it but do not fail the test suite.
         ///       Instead, we print the error message to the stderr.
         ///
@@ -1800,7 +1795,7 @@ mod tests {
         ///     },
         /// ]
         /// ```
-        async fn generate_gdal_metadata_(ctx: PostgresSessionContext<NoTls>) {
+        async fn generate_gdal_metadata_(ctx: PostgresSessionContext) {
             // we do not use it after unwinding
             let mut server = Server::run();
             setup_url(
@@ -1829,7 +1824,7 @@ mod tests {
                         GdalLoadingInfo,
                         RasterResultDescriptor,
                         RasterQueryRectangle,
-                        PostgresDb<NoTls>,
+                        PostgresDb,
                     >(&mut server, "GFS_isobaric!temperature!1000", ctx.db())
                     .await;
 

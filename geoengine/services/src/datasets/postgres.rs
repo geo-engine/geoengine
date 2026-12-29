@@ -39,17 +39,9 @@ use geoengine_operators::source::{
     MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint, TileFile,
 };
 use postgres_types::{FromSql, ToSql};
-use tokio_postgres::Socket;
-use tokio_postgres::tls::{MakeTlsConnect, TlsConnect};
 
 #[async_trait]
-pub trait PostgresStorable<Tls>: Send + Sync
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+pub trait PostgresStorable: Send + Sync {
     fn to_typed_metadata(&self) -> Result<DatasetMetaData<'_>>;
 }
 
@@ -156,24 +148,11 @@ impl From<FileUpload> for crate::datasets::upload::FileUpload {
     }
 }
 
-impl<Tls> DatasetDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
-}
+impl DatasetDb for PostgresDb {}
 
 #[expect(clippy::too_many_lines, reason = "TODO: split the queries")]
 #[async_trait]
-impl<Tls> DatasetProvider for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl DatasetProvider for PostgresDb {
     async fn list_datasets(&self, options: DatasetListOptions) -> Result<Vec<DatasetListing>> {
         let conn = self.conn_pool.get().await?;
 
@@ -477,14 +456,9 @@ where
 }
 
 #[async_trait]
-impl<Tls>
+impl
     MetaDataProvider<MockDatasetDataSourceLoadingInfo, VectorResultDescriptor, VectorQueryRectangle>
-    for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+    for PostgresDb
 {
     async fn meta_data(
         &self,
@@ -503,13 +477,8 @@ where
 }
 
 #[async_trait]
-impl<Tls> MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
-    for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle>
+    for PostgresDb
 {
     async fn meta_data(
         &self,
@@ -592,13 +561,8 @@ where
 }
 
 #[async_trait]
-impl<Tls> MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
-    for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
+impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
+    for PostgresDb
 {
     async fn meta_data(
         &self,
@@ -671,13 +635,7 @@ where
 }
 
 #[async_trait]
-impl<Tls> MultiBandGdalMetaDataProvider for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl MultiBandGdalMetaDataProvider for PostgresDb {
     async fn multi_band_gdal_meta_data(
         &self,
         data_id: &DataId,
@@ -762,20 +720,14 @@ where
 }
 
 #[derive(Debug, Clone)]
-pub struct MultiBandGdalLoadingInfoProvider<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+pub struct MultiBandGdalLoadingInfoProvider {
     dataset_id: DatasetId,
     result_descriptor: RasterResultDescriptor,
     dataset_cache_ttl: Option<geoengine_datatypes::primitives::CacheTtlSeconds>,
     data_path: DataPath,
     /// The most time steps of one answer, see `loading_info_part_steps` in the settings.
     part_steps: usize,
-    db: PostgresDb<Tls>,
+    db: PostgresDb,
 }
 
 async fn create_gap_free_time_steps(
@@ -959,13 +911,7 @@ async fn collect_timesteps_in_query(
 }
 
 #[async_trait]
-impl<Tls> MultiBandGdalMetaData for MultiBandGdalLoadingInfoProvider<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl MultiBandGdalMetaData for MultiBandGdalLoadingInfoProvider {
     async fn result_descriptor(
         &self,
     ) -> Result<RasterResultDescriptor, geoengine_operators::error::Error> {
@@ -1086,13 +1032,7 @@ where
     }
 }
 
-impl<Tls> MultiBandGdalLoadingInfoProvider<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl MultiBandGdalLoadingInfoProvider {
     /// One part of the answer to `query`: some of its time steps in a row and their files.
     async fn part(
         &self,
@@ -1271,13 +1211,7 @@ struct TileEntry {
 }
 
 #[async_trait]
-impl<Tls> DatasetStore for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl DatasetStore for PostgresDb {
     async fn add_dataset(
         &self,
         dataset: AddDataset,
@@ -1766,13 +1700,7 @@ async fn update_dataset_extents(
 }
 
 #[async_trait]
-impl<Tls> UploadDb for PostgresDb<Tls>
-where
-    Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
-    <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
-    <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
-    <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
-{
+impl UploadDb for PostgresDb {
     async fn load_upload(&self, upload: UploadId) -> Result<Upload> {
         let conn = self.conn_pool.get().await?;
 
@@ -1874,7 +1802,6 @@ mod tests {
             OgrSourceDurationSpec, OgrSourceErrorSpec, OgrSourceTimeFormat,
         },
     };
-    use tokio_postgres::NoTls;
 
     #[test]
     fn it_initializes_missing_dataset_time_bounds_from_the_first_tile() {
@@ -1909,7 +1836,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_autocompletes_datasets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_autocompletes_datasets(app_ctx: PostgresContext) {
         let session_a = app_ctx.create_anonymous_session().await.unwrap();
         let session_b = app_ctx.create_anonymous_session().await.unwrap();
 
@@ -1958,7 +1885,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_own_datasets(app_ctx: PostgresContext<NoTls>) {
+    async fn it_loads_own_datasets(app_ctx: PostgresContext) {
         let session_a = app_ctx.create_anonymous_session().await.unwrap();
 
         let db_a = app_ctx.session_context(session_a.clone()).db();
@@ -1979,7 +1906,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_a_rename_to_a_name_in_use_with_a_conflict(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_a_rename_to_a_name_in_use_with_a_conflict(app_ctx: PostgresContext) {
         use geoengine_error::{ClassifiedError, ErrorKind};
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -2013,7 +1940,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_does_not_rename_a_dataset_into_the_namespace_of_another_user(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) {
         let session_a = app_ctx.create_anonymous_session().await.unwrap();
         let session_b = app_ctx.create_anonymous_session().await.unwrap();
@@ -2042,7 +1969,7 @@ mod tests {
         );
     }
 
-    async fn add_single_dataset(db: &PostgresDb<NoTls>, session: &UserSession) -> DatasetIdAndName {
+    async fn add_single_dataset(db: &PostgresDb, session: &UserSession) -> DatasetIdAndName {
         let loading_info = OgrSourceDataset {
             file_name: PathBuf::from("test.csv"),
             layer_name: "test.csv".to_owned(),

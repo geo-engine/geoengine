@@ -1769,10 +1769,9 @@ mod tests {
     use httptest::{Expectation, Server, all_of, matchers::request, responders::status_code};
     use serde_json::{Value, json};
     use std::str::FromStr;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_accepts_json_bodies_up_to_the_dataset_limit(app_ctx: PostgresContext<NoTls>) {
+    async fn it_accepts_json_bodies_up_to_the_dataset_limit(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
 
         // larger than the default JSON limit of 2 MiB, smaller than the dataset limit
@@ -1793,7 +1792,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn test_list_datasets(app_ctx: PostgresContext<NoTls>) {
+    async fn test_list_datasets(app_ctx: PostgresContext) {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -1946,7 +1945,7 @@ mod tests {
     }
 
     async fn upload_ne_10m_ports_files(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         session_id: SessionId,
     ) -> Result<UploadId> {
         let files = vec![
@@ -1976,7 +1975,7 @@ mod tests {
     }
 
     pub async fn construct_dataset_from_upload(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
         upload_id: UploadId,
         session_id: SessionId,
     ) -> DatasetName {
@@ -2089,7 +2088,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "ctx_tiling_spec_600x600")]
-    async fn create_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn create_dataset(app_ctx: PostgresContext) -> Result<()> {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -2152,7 +2151,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_system_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_creates_system_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let volume = VolumeName("test_data".to_string());
@@ -2205,7 +2204,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_external_gdal_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_creates_external_gdal_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let mut meta_data = create_ndvi_meta_data();
@@ -2743,7 +2742,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_inaccessible_datasets_like_unknown_ones(app_ctx: PostgresContext<NoTls>) {
+    async fn it_answers_inaccessible_datasets_like_unknown_ones(app_ctx: PostgresContext) {
         let (dataset_id, dataset_name) =
             crate::util::tests::add_ndvi_to_datasets2(&app_ctx, false, false).await;
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -2793,7 +2792,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn get_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn get_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -2878,7 +2877,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_suggests_metadata(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_suggests_metadata(app_ctx: PostgresContext) -> Result<()> {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -3042,7 +3041,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_deletes_system_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_deletes_system_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3103,7 +3102,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_gets_loading_info(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_gets_loading_info(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3193,7 +3192,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_updates_loading_info(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_updates_loading_info(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3278,7 +3277,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_gets_updates_symbology(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_gets_updates_symbology(app_ctx: PostgresContext) -> Result<()> {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3327,7 +3326,7 @@ mod tests {
     }
 
     #[ge_context::test()]
-    async fn it_updates_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_updates_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3364,7 +3363,7 @@ mod tests {
     }
 
     #[ge_context::test()]
-    async fn it_updates_provenance(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_updates_provenance(app_ctx: PostgresContext) -> Result<()> {
         let session = admin_login(&app_ctx).await;
         let ctx = app_ctx.session_context(session.clone());
 
@@ -3448,7 +3447,7 @@ mod tests {
     }
 
     #[ge_context::test(test_execution = "serial")]
-    async fn it_lists_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_layers(app_ctx: PostgresContext) {
         let changed_workdir = TestWorkdirChanger::go_to_workspace("services");
 
         let session = admin_login(&app_ctx).await;
@@ -3488,7 +3487,7 @@ mod tests {
     }
 
     #[ge_context::test(tiling_spec = "create_dataset_tiling_specification")]
-    async fn create_datasets(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn create_datasets(app_ctx: PostgresContext) -> Result<()> {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -3546,7 +3545,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_creates_volume_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_creates_volume_dataset(app_ctx: PostgresContext) -> Result<()> {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         let volume = VolumeName("test_data".to_string());
@@ -3600,7 +3599,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_deletes_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_deletes_dataset(app_ctx: PostgresContext) -> Result<()> {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -3639,7 +3638,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_deletes_dataset_with_additional_read_permission(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
@@ -3692,7 +3691,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_deletes_volume_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_deletes_volume_dataset(app_ctx: PostgresContext) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
         let mut meta_data = create_ndvi_meta_data();
@@ -3755,7 +3754,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_adds_tiles_to_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_adds_tiles_to_dataset(app_ctx: PostgresContext) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
         // add data
@@ -3982,7 +3981,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_adds_tiles_to_external_dataset(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_adds_tiles_to_external_dataset(app_ctx: PostgresContext) -> Result<()> {
         // Start a mock HTTP server that serves the tile files (GDAL reads them via /vsicurl/)
         let mock_server = httptest::Server::run();
 
@@ -4221,10 +4220,10 @@ mod tests {
     }
 
     async fn add_multi_tile_dataset(
-        app_ctx: &PostgresContext<NoTls>,
+        app_ctx: &PostgresContext,
         reverse_z_order: bool,
         as_regular_dataset: bool,
-    ) -> Result<(PostgresSessionContext<NoTls>, DatasetName)> {
+    ) -> Result<(PostgresSessionContext, DatasetName)> {
         // add data
         let create: CreateDataset = if as_regular_dataset {
             serde_json::from_str(&std::fs::read_to_string(test_data!(
@@ -4283,7 +4282,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_multi_band_multi_file_mosaics(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_loads_multi_band_multi_file_mosaics(app_ctx: PostgresContext) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
 
         let operator = MultiBandGdalSource {
@@ -4379,7 +4378,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_loads_multi_band_multi_file_mosaics_2_bands(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 
@@ -4485,7 +4484,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_loads_multi_band_multi_file_mosaics_2_bands_2_timesteps(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 
@@ -4617,7 +4616,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_loads_multi_band_multi_file_mosaics_with_time_gaps_regular(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
 
@@ -4847,7 +4846,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_loads_multi_band_multi_file_mosaics_with_time_gaps_irregular(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 
@@ -5074,7 +5073,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_loads_multi_band_multi_file_mosaics_reverse_z_index(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, true, false).await?;
 
@@ -5172,7 +5171,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_loads_multi_band_nodata_only(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_loads_multi_band_nodata_only(app_ctx: PostgresContext) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 
         let operator = MultiBandGdalSource {
@@ -5248,7 +5247,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_checks_tile_times_regular_before_adding_to_dataset(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
@@ -5346,7 +5345,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_checks_tile_times_irregular_before_adding_to_dataset(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
@@ -5444,7 +5443,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_checks_tile_z_indexes_before_adding_to_dataset(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
@@ -5539,7 +5538,7 @@ mod tests {
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
     async fn it_extends_dataset_bounds_when_inserting_new_tiles(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let volume = VolumeName("test_data".to_string());
 
@@ -5787,7 +5786,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_answers_a_long_time_range_in_parts(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_answers_a_long_time_range_in_parts(app_ctx: PostgresContext) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
         let db = ctx.db();
         let dataset_id = db
@@ -5866,7 +5865,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_tells_the_footprints_of_a_dataset_like_its_files(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, true).await?;
         let db = ctx.db();
@@ -5939,7 +5938,7 @@ mod tests {
 
     #[ge_context::test]
     #[allow(clippy::too_many_lines)]
-    async fn it_answers_multiband_time_queries(app_ctx: PostgresContext<NoTls>) -> Result<()> {
+    async fn it_answers_multiband_time_queries(app_ctx: PostgresContext) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 
         let operator = MultiBandGdalSource {
@@ -6031,7 +6030,7 @@ mod tests {
 
     #[ge_context::test]
     async fn it_loads_time_gap_in_multi_band_multi_file_mosaics(
-        app_ctx: PostgresContext<NoTls>,
+        app_ctx: PostgresContext,
     ) -> Result<()> {
         let (ctx, dataset_name) = add_multi_tile_dataset(&app_ctx, false, false).await?;
 

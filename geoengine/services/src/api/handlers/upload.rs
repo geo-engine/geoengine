@@ -212,10 +212,9 @@ mod tests {
     use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
     use crate::util::tests::{SetMultipartBody, TestDataUploads, send_test_request};
     use axum::http::header;
-    use tokio_postgres::NoTls;
 
     #[ge_context::test]
-    async fn it_uploads_files_larger_than_the_default_body_limit(app_ctx: PostgresContext<NoTls>) {
+    async fn it_uploads_files_larger_than_the_default_body_limit(app_ctx: PostgresContext) {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -236,7 +235,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_rejects_bodies_that_are_not_multipart(app_ctx: PostgresContext<NoTls>) {
+    async fn it_rejects_bodies_that_are_not_multipart(app_ctx: PostgresContext) {
         let session = app_ctx.create_anonymous_session().await.unwrap();
 
         for content_type in [None, Some("application/json"), Some("multipart/form-data")] {
@@ -255,7 +254,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn upload(app_ctx: PostgresContext<NoTls>) {
+    async fn upload(app_ctx: PostgresContext) {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
@@ -297,7 +296,7 @@ mod tests {
     }
 
     #[ge_context::test]
-    async fn it_lists_layers(app_ctx: PostgresContext<NoTls>) {
+    async fn it_lists_layers(app_ctx: PostgresContext) {
         let mut test_data = TestDataUploads::default(); // remember created folder and remove them on drop
 
         let session = app_ctx.create_anonymous_session().await.unwrap();
