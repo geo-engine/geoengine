@@ -1,4 +1,4 @@
-#![allow(clippy::print_stdout)]
+#![expect(clippy::print_stdout, reason = "okay in CLI")]
 
 use crate::{
     api::{
@@ -432,7 +432,11 @@ fn collect_files(
     Ok(())
 }
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "TODO: split function and reduce arguments"
+)]
 async fn add_dataset_and_tiles_to_geoengine(
     session_id: &str,
     client: &reqwest::Client,

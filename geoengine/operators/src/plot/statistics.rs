@@ -57,7 +57,6 @@ pub struct StatisticsParams {
 }
 
 #[async_trait]
-#[allow(clippy::too_many_lines)]
 impl PlotOperator for Statistics {
     async fn _initialize(
         self: Box<Self>,

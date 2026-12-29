@@ -100,7 +100,7 @@ pub enum TemporalAggregationMethod {
     Mean,
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "TODO: split `_initialize`")]
 #[async_trait]
 impl VectorOperator for RasterVectorJoin {
     async fn _initialize(
