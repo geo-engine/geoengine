@@ -49,9 +49,7 @@ impl RasterOperator for ReTile {
         path: ProcessingGraphOperatorPath,
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
-        context
-            .tiling_specification()
-            .check_limits(self.params.tile_size)?;
+        context.tile_size_limits().check(self.params.tile_size)?;
         let name = CanonicOperatorName::from(&self);
         let initialized_source = self
             .sources
