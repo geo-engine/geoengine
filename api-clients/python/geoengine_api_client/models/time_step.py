@@ -30,7 +30,7 @@ class TimeStep(BaseModel):
     TimeStep
     """ # noqa: E501
     granularity: TimeGranularity
-    step: Annotated[int, Field(strict=True, ge=0)]
+    step: Annotated[int, Field(strict=True, ge=1)]
     __properties: ClassVar[List[str]] = ["granularity", "step"]
 
     model_config = ConfigDict(

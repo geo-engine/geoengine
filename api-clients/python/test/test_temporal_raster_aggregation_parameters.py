@@ -38,7 +38,7 @@ class TestTemporalRasterAggregationParameters(unittest.TestCase):
                 aggregation = None,
                 window = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 window_reference = 56,
                 output_type = 'U8'
             )
@@ -47,7 +47,7 @@ class TestTemporalRasterAggregationParameters(unittest.TestCase):
                 aggregation = None,
                 window = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
         )
         """
 

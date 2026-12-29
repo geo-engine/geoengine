@@ -38,14 +38,14 @@ class TestRegularTimeDimension(unittest.TestCase):
                 origin = 56,
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, )
+                    step = 1, )
             )
         else:
             return RegularTimeDimension(
                 origin = 56,
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
         )
         """
 

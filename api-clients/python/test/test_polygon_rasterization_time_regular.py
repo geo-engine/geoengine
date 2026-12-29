@@ -38,7 +38,7 @@ class TestPolygonRasterizationTimeRegular(unittest.TestCase):
                 type = 'regular',
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 reference = 56
             )
         else:
@@ -46,7 +46,7 @@ class TestPolygonRasterizationTimeRegular(unittest.TestCase):
                 type = 'regular',
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
         )
         """
 

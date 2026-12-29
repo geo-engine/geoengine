@@ -51,7 +51,7 @@ class TestCreateProject(unittest.TestCase):
                         end = 56, ), ),
                 time_step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, )
+                    step = 1, )
             )
         else:
             return CreateProject(

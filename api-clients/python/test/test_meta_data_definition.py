@@ -94,7 +94,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                     end = 56, ),
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 cache_ttl = 0,
                 time = geoengine_api_client.models.time_interval.TimeInterval(
                     start = 56, 
@@ -164,7 +164,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                     end = 56, ),
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 start = 56,
                 end = 56,
                 band_offset = 0,

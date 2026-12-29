@@ -37,14 +37,14 @@ class TestTimeProjectionParameters(unittest.TestCase):
             return TimeProjectionParameters(
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 step_reference = 56
             )
         else:
             return TimeProjectionParameters(
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
         )
         """
 

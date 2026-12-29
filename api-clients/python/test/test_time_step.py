@@ -36,12 +36,12 @@ class TestTimeStep(unittest.TestCase):
         if include_optional:
             return TimeStep(
                 granularity = 'millis',
-                step = 0
+                step = 1
             )
         else:
             return TimeStep(
                 granularity = 'millis',
-                step = 0,
+                step = 1,
         )
         """
 

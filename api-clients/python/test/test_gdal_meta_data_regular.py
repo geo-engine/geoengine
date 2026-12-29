@@ -106,7 +106,7 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                     end = 56, ),
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
                 cache_ttl = 0
             )
         else:
@@ -182,7 +182,7 @@ class TestGdalMetaDataRegular(unittest.TestCase):
                     end = 56, ),
                 step = geoengine_api_client.models.time_step.TimeStep(
                     granularity = 'millis', 
-                    step = 0, ),
+                    step = 1, ),
         )
         """
 

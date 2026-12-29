@@ -29,6 +29,16 @@ Our query rectangle points to February.
 Then, the operator shifts the query rectangle to January.
 The data, originally valid for January, is shifted forward to February again, to fit into the original query rectangle, which is February.
 
+Shifts by months or years keep the day and the time of day.
+Since months differ in length, some days have no counterpart in the other month:
+
+- If the result has more days than the source, the last day of the source is shown until the end of the month.
+  For instance, daily data shifted by one month to the past shows February 28 from March 28 to March 31, as one time step.
+- If the result has fewer days than the source, the additional days of the source are left out.
+  For instance, January 29 to 31 do not appear in a February with 28 days, which shows January 28 on its last day.
+
+The same holds for February 29 in shifts by years.
+
 ## Parameters
 
 | Name         | Type            | Description                                   | Examples     |
