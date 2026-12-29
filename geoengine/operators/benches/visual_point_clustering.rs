@@ -7,6 +7,11 @@
 //! It is not part of the CI benchmarks, because its cases take too long.
 //!
 //! `cargo bench -p geoengine-operators --bench visual_point_clustering`
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
 
 mod common;

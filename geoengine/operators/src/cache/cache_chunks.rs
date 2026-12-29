@@ -6,7 +6,6 @@ use super::shared_cache::{
     VectorLandingQueryEntry,
 };
 use crate::util::Result;
-use arrow::array::StructArray;
 use arrow::ipc::reader::FileReader;
 use arrow::ipc::writer::{FileWriter, IpcWriteOptions};
 use arrow::record_batch::RecordBatch;
@@ -385,7 +384,7 @@ where
             cache_hint,
         } = collection.into();
 
-        let data = C::compress_array(table)?;
+        let data = C::compress_batch(&table)?;
 
         let compressed: CompressedFeatureCollectionImpl<G, C> = CompressedFeatureCollectionImpl {
             data,
@@ -401,7 +400,7 @@ where
     }
 
     pub fn to_collection(&self) -> Result<FeatureCollection<G>, CacheError> {
-        let table = C::decompress_array(&self.data)?;
+        let table = C::decompress_batch(&self.data)?;
 
         let collection_internals = FeatureCollectionInternals {
             table,
@@ -417,25 +416,23 @@ where
 }
 
 pub trait ChunkCompression {
-    fn compress_array(collection: StructArray) -> Result<Vec<u8>, CacheError>
+    fn compress_batch(table: &RecordBatch) -> Result<Vec<u8>, CacheError>
     where
         Self: Sized;
 
-    fn decompress_array(compressed: &[u8]) -> Result<StructArray, CacheError>
+    fn decompress_batch(compressed: &[u8]) -> Result<RecordBatch, CacheError>
     where
         Self: Sized;
 
-    fn array_to_bytes(table: StructArray) -> Result<Vec<u8>, CacheError> {
-        let record_batch = RecordBatch::from(&table);
-
+    fn batch_to_bytes(table: &RecordBatch) -> Result<Vec<u8>, CacheError> {
         let mut file_writer = FileWriter::try_new_with_options(
             Vec::new(),
-            record_batch.schema().as_ref(),
+            table.schema_ref(),
             IpcWriteOptions::default(), // TODO: Add ".try_with_compression(COMPRESSION)?," once arrow provides a way to ensure that the decompressed data has the same size as the original data.
         )
         .map_err(|source| CacheError::CouldNotWriteElementToBytes { source })?;
         file_writer
-            .write(&record_batch)
+            .write(table)
             .map_err(|source| CacheError::CouldNotWriteElementToBytes { source })?;
         file_writer
             .finish()
@@ -446,15 +443,13 @@ pub trait ChunkCompression {
             .map_err(|source| CacheError::CouldNotWriteElementToBytes { source })
     }
 
-    fn bytes_to_array(bytes: &[u8]) -> Result<StructArray, CacheError> {
+    fn bytes_to_batch(bytes: &[u8]) -> Result<RecordBatch, CacheError> {
         let mut reader = FileReader::try_new(Cursor::new(bytes), None)
             .map_err(|source| CacheError::CouldNotReadElementFromBytes { source })?;
-        let record_batch = reader
+        reader
             .next()
             .expect("We only call next once so there must be a record batch")
-            .map_err(|source| CacheError::CouldNotReadElementFromBytes { source })?;
-
-        Ok(StructArray::from(record_batch))
+            .map_err(|source| CacheError::CouldNotReadElementFromBytes { source })
     }
 }
 
@@ -462,23 +457,22 @@ pub trait ChunkCompression {
 pub struct Lz4FlexCompression;
 
 impl ChunkCompression for Lz4FlexCompression {
-    fn compress_array(collection: StructArray) -> Result<Vec<u8>, CacheError>
+    fn compress_batch(table: &RecordBatch) -> Result<Vec<u8>, CacheError>
     where
         Self: Sized,
     {
-        let bytes = Self::array_to_bytes(collection)?;
+        let bytes = Self::batch_to_bytes(table)?;
         let compressed = lz4_flex::compress_prepend_size(&bytes);
         Ok(compressed)
     }
 
-    fn decompress_array(compressed: &[u8]) -> Result<StructArray, CacheError>
+    fn decompress_batch(compressed: &[u8]) -> Result<RecordBatch, CacheError>
     where
         Self: Sized,
     {
         let bytes = lz4_flex::decompress_size_prepended(compressed)
             .map_err(|source| CacheError::CouldNotDecompressElement { source })?;
-        let array = Self::bytes_to_array(&bytes)?;
-        Ok(array)
+        Self::bytes_to_batch(&bytes)
     }
 }
 

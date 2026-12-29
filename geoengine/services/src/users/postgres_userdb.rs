@@ -244,7 +244,6 @@ where
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn login_external(
         &self,
         user: UserClaims,
@@ -887,7 +886,6 @@ where
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn quota_used_by_computations(
         &self,
         offset: usize,

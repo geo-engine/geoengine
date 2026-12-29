@@ -567,7 +567,10 @@ impl GdalProcessPool {
     /// - `max_parallel_per_dataset`: The maximum number of active requests allowed concurrently for the same dataset, enforcing per-dataset concurrency limits.
     /// # Panics
     /// This function will panic if any of the worker processes fail to spawn successfully.
-    #[allow(clippy::needless_pass_by_value)] // value is cloned into spawn block, ref would need lifetime workaround
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the value is cloned into the spawned task, a reference would need a lifetime workaround"
+    )]
     pub fn new_with_tokio_handle(
         handle: &tokio::runtime::Handle,
         number_of_processes: usize,
@@ -887,7 +890,7 @@ impl GdalProcessPool {
         });
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one arm per command")]
     async fn broker_loop(
         mut rx: mpsc::Receiver<BrokerCommand>,
         workers: Vec<WorkerProcess>,

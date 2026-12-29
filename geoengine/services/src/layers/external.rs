@@ -247,7 +247,7 @@ impl DataProvider for SharedDataConnector {
 
 #[derive(PartialEq, Debug, Serialize, Deserialize, Clone)]
 #[serde(tag = "type")] // TODO: rename_all = "camelCase"
-#[allow(clippy::enum_variant_names)] // TODO: think about better names
+#[expect(clippy::enum_variant_names, reason = "TODO: think about better names")]
 pub enum TypedDataProviderDefinition {
     CopernicusDataspaceDataProviderDefinition(CopernicusDataspaceDataProviderDefinition),
     DatasetLayerListingProviderDefinition(DatasetLayerListingProviderDefinition),

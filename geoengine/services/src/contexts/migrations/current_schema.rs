@@ -42,7 +42,7 @@ impl CurrentSchemaMigration {
     ///
     /// Panics if the password hash for the admin user cannot be created.
     ///
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one block per table that is filled")]
     pub async fn populate_current_schema(
         &self,
         tx: &Transaction<'_>,

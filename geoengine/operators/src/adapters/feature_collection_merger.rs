@@ -197,14 +197,20 @@ mod tests {
 
         let stream = processor.query(qrect, &cx).await.unwrap();
 
-        let chunk_byte_size = MultiPointCollection::from_data(
-            MultiPoint::many(coordinates[0..5].to_vec()).unwrap(),
-            vec![TimeInterval::default(); 5],
-            Default::default(),
-            CacheHint::no_cache(),
-        )
-        .unwrap()
-        .byte_size();
+        let source_chunk = |range: std::ops::Range<usize>| {
+            MultiPointCollection::from_data(
+                MultiPoint::many(coordinates[range.clone()].to_vec()).unwrap(),
+                vec![TimeInterval::default(); range.len()],
+                Default::default(),
+                CacheHint::no_cache(),
+            )
+            .unwrap()
+        };
+        // appending fits the memory to the data, so we measure an appended collection as the merger does
+        let chunk_byte_size = source_chunk(0..2)
+            .append(&source_chunk(2..5))
+            .unwrap()
+            .byte_size();
 
         let stream = FeatureCollectionChunkMerger::new(stream.fuse(), chunk_byte_size);
 
