@@ -1184,7 +1184,8 @@ CREATE TYPE "MlModelMetadata" AS (
     input_no_data_handling "MlModelInputNoDataHandling",
     output_no_data_handling "MlModelOutputNoDataHandling",
     output_measurement "Measurement",
-    input_dim_order "MlModelInputDimOrder"
+    input_dim_order "MlModelInputDimOrder",
+    resolution_independent boolean
 );
 
 CREATE TYPE "MlModelName" AS (namespace text, name text);

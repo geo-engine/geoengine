@@ -52,7 +52,8 @@ class TestMlModelMetadata(unittest.TestCase):
                     variant = 'encodedNoData', 
                     no_data_value = 1.337, ),
                 output_measurement = None,
-                input_dim_order = 'bandsLast'
+                input_dim_order = 'bandsLast',
+                resolution_independent = True
             )
         else:
             return MlModelMetadata(

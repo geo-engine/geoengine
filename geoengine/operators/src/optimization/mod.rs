@@ -21,8 +21,9 @@ pub enum OptimizationError {
     /// one too.
     #[error(internal)]
     SourceOverviewLevelMustBePowerOfTwo { data: String, overview_level: u32 },
+    /// The operator computes only on the resolution of its input, so it has no overview levels.
     #[error(internal)]
-    OptimizationNotYetImplementedForOperator { operator: String },
+    OptimizationNotSupported { operator: String },
     #[error(internal, caused_by, recover(crate::error::Error))]
     ProjectionOptimizationFailed { source: Box<dyn ErrorSource> },
 }

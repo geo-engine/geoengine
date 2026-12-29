@@ -93,6 +93,11 @@ export interface MlModelMetadata {
      * The order of the model's tensor dimensions
      */
     inputDimOrder: MlModelInputDimOrder;
+    /**
+     * The model also gives meaningful results on coarser pixels than its training data, so it
+     * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+     */
+    resolutionIndependent?: boolean;
 }
 
 
@@ -130,6 +135,7 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputNoDataHandling': MlModelOutputNoDataHandlingFromJSON(json['outputNoDataHandling']),
         'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
+        'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
 
@@ -152,6 +158,7 @@ export function MlModelMetadataToJSONTyped(value?: MlModelMetadata | null, ignor
         'outputNoDataHandling': MlModelOutputNoDataHandlingToJSON(value['outputNoDataHandling']),
         'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
+        'resolutionIndependent': value['resolutionIndependent'],
     };
 }
 

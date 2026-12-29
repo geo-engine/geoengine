@@ -11103,6 +11103,10 @@
           "inputDimOrder": {
             "$ref": "#/components/schemas/MlModelInputDimOrder",
             "description": "The order of the model's tensor dimensions"
+          },
+          "resolutionIndependent": {
+            "type": "boolean",
+            "description": "The model also gives meaningful results on coarser pixels than its training data, so it\nmay run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution."
           }
         }
       },
@@ -12252,7 +12256,7 @@
       "Onnx": {
         "type": "object",
         "title": "ONNX",
-        "description": "The `Onnx` operator applies a machine learning model to a raster stack.",
+        "description": "The `Onnx` operator applies a machine learning model to a raster stack.\n\nThe model gets all bands of its input as one tensor of its input data type, which must be the\ndata type of the input raster, in the dimension order of its metadata. A model with a 1×1 input\nand output is applied to every pixel. Any other model is applied to each output tile: it reads\nthe tile's pixels and a halo of neighbouring pixels around them, and its output becomes the\ntile. Model inputs and outputs may have at most as many rows and columns as the largest tile\nsize of the server (`max_tile_size_pixels`, 2048 by default).\n\n## Tiles and halo\n\nThe output tiles have the size of the model output.\nThe model reads `(input - output) / 2` pixels around each tile, per axis.\nThe difference must be non-negative and even, so the model keeps the resolution and its halo\nis symmetric. No-data pixels, also those of the halo outside the input's data, get the model's\nno-data value, or NaN for float and 0 for integer input if the model has none.\n\n| model input | model output | tile | halo |\n|---|---|---|---|\n| 512 | 512 | 512 | 0 |\n| 572 | 388 | 388 | 92 |\n| 1 | 1 | the input's tile size | 0 |\n\nA model with a single output pixel for a larger input is rejected, as it would run once per\npixel. The input may have any tile size; each band of a model window is read with one query,\nso the input tiles under a window are read by every window that touches them. A `ReTile` in\nfront of a source with much larger tiles than the model's therefore pays off only with the\nraster cache enabled.\nWhere the services (WMS, WCS, OGC API) need a `Warp` to reach the requested grid, it has tiles of\n512, and each of them computes all model tiles it touches: up to 4 for a model output of 640,\nwhose border pixels also see less context than its centre. Crop such a model to an output of\n512 inside the ONNX file. Output already on the requested grid is read in its own tiles.\n\n## Resolution\n\nA model that is registered as resolution independent runs on the resolution that is asked\nfor, e.g. on overview levels when zoomed out. Any other model runs on the full resolution of\nits input for every zoom level and its output is downsampled with the method the request asks\nfor, which is expensive when zoomed out. The whole graph is then computed on the full\nresolution, including inputs that do not lead to the model.",
         "required": [
           "type",
           "params",

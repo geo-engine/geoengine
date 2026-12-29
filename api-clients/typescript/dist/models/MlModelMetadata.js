@@ -61,6 +61,7 @@ function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputNoDataHandling': (0, MlModelOutputNoDataHandling_1.MlModelOutputNoDataHandlingFromJSON)(json['outputNoDataHandling']),
         'outputMeasurement': (0, Measurement_1.MeasurementFromJSON)(json['outputMeasurement']),
         'inputDimOrder': (0, MlModelInputDimOrder_1.MlModelInputDimOrderFromJSON)(json['inputDimOrder']),
+        'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
     };
 }
 function MlModelMetadataToJSON(json) {
@@ -79,5 +80,6 @@ function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputNoDataHandling': (0, MlModelOutputNoDataHandling_1.MlModelOutputNoDataHandlingToJSON)(value['outputNoDataHandling']),
         'outputMeasurement': (0, Measurement_1.MeasurementToJSON)(value['outputMeasurement']),
         'inputDimOrder': (0, MlModelInputDimOrder_1.MlModelInputDimOrderToJSON)(value['inputDimOrder']),
+        'resolutionIndependent': value['resolutionIndependent'],
     };
 }

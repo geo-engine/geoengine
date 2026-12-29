@@ -52,6 +52,11 @@ export interface MlModelMetadata {
      * The order of the model's tensor dimensions
      */
     inputDimOrder: MlModelInputDimOrder;
+    /**
+     * The model also gives meaningful results on coarser pixels than its training data, so it
+     * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+     */
+    resolutionIndependent?: boolean;
 }
 /**
  * Check if a given object implements the MlModelMetadata interface.

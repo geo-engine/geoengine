@@ -30,6 +30,9 @@ pub struct MlModelMetadata {
     /// The order of the model's tensor dimensions
     #[serde(rename = "inputDimOrder")]
     pub input_dim_order: models::MlModelInputDimOrder,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
+    #[serde(rename = "resolutionIndependent", skip_serializing_if = "Option::is_none")]
+    pub resolution_independent: Option<bool>,
 }
 
 impl MlModelMetadata {
@@ -43,6 +46,7 @@ impl MlModelMetadata {
             output_no_data_handling: Box::new(output_no_data_handling),
             output_measurement: Box::new(output_measurement),
             input_dim_order,
+            resolution_independent: None,
         }
     }
 }

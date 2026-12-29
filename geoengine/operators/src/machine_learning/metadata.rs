@@ -53,8 +53,6 @@ impl MlModelLoadingInfo {
     }
 }
 
-// For now we assume all models are pixel-wise, i.e., they take a single pixel with multiple bands as input and produce a single output value.
-// To support different inputs, we would need a more sophisticated logic to produce the inputs for the model.
 #[derive(Debug, Clone, PartialEq, ToSql, FromSql)]
 pub struct MlModelMetadata {
     pub input_type: RasterDataType,
@@ -66,6 +64,9 @@ pub struct MlModelMetadata {
     /// e.g. the class names of a classification; the model file does not contain them
     pub output_measurement: Measurement,
     pub input_dim_order: MlModelInputDimOrder,
+    /// The model also gives meaningful results on coarser pixels than its training data, so it
+    /// may run on overview levels.
+    pub resolution_independent: bool,
 }
 
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
@@ -96,5 +97,14 @@ impl MlModelMetadata {
 
     pub fn output_is_single_attribute(&self) -> bool {
         self.num_output_bands() == 1
+    }
+
+    /// The pixels `[y, x]` that the model reads beyond each side of its output, `(input - output) / 2`.
+    pub fn halo(&self) -> [usize; 2] {
+        let (input, output) = (self.input_shape, self.output_shape);
+        [
+            (input.y - output.y) as usize / 2,
+            (input.x - output.x) as usize / 2,
+        ]
     }
 }
