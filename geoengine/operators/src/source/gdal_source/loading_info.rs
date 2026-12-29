@@ -6,8 +6,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use geoengine_datatypes::primitives::{
-    CacheTtlSeconds, RasterQueryRectangle, TimeFilledItem, TimeInstance, TimeInterval, TimeStep,
-    TimeStepIter,
+    CacheTtlSeconds, RasterQueryRectangle, RegularTimeDimension, TimeFilledItem, TimeInstance,
+    TimeInterval, TimeStep, TimeStepIter,
 };
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,7 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
 
         // TODO: reverse one step?
         TimeStepIter::new_with_interval(data_time, step)?
-            .into_intervals(step, data_time.end())
+            .into_intervals(data_time.end())
             .for_each(|time_interval| {
                 if time_interval.contains(&query.time_interval()) {
                     let t1 = time_interval.start();
@@ -204,14 +204,8 @@ impl MetaData<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectangle>
             .await;
         }
 
-        let snapped_start = self
-            .step
-            .snap_relative(self.start, query.time_interval().start())?;
-
-        let snapped_interval =
-            TimeInterval::new_unchecked(snapped_start, query.time_interval().end()); // TODO: snap end?
-
-        let time_iterator = TimeStepIter::new_with_interval(snapped_interval, self.step)?;
+        let time_iterator =
+            TimeStepIter::new_relative(self.start, self.step, query.time_interval())?;
 
         Ok(GdalLoadingInfo::new_no_known_time_bounds(
             GdalLoadingInfoTemporalSliceIterator::NetCdfCf(
@@ -369,14 +363,14 @@ impl DynamicGdalLoadingInfoPartIterator {
 
         // depending on whether the query starts before, within or after the data, the time step iterator has to begin at a different point in time
         // because it only produces time steps within the data time. Before and after are handled separately.
-        let (snapped_start, state) = if query_time.start() < data_time.start() {
+        let (start, state) = if query_time.start() < data_time.start() {
             (
                 data_time.start(),
                 DynamicGdalLoadingInfoPartIteratorState::BeforeDataTime,
             )
         } else if query_time.start() < data_time.end() {
             (
-                step.snap_relative(data_time.start(), query_time.start())?,
+                query_time.start(),
                 DynamicGdalLoadingInfoPartIteratorState::WithinDataTime,
             )
         } else {
@@ -386,21 +380,14 @@ impl DynamicGdalLoadingInfoPartIterator {
             )
         };
 
-        // cap at end of data
-        let mut end = query_time.end().min(data_time.end());
+        // cap at end of data and ensure start <= end
+        let end = query_time.end().min(data_time.end()).max(start);
 
-        // snap the end time to the _next_ step within in the `data_time`
-        let snapped_end = step.snap_relative(data_time.start(), end)?;
-        if snapped_end < end {
-            end = (snapped_end + step)?;
-        }
-
-        // ensure start <= end
-        end = end.max(snapped_start);
-
-        let snapped_interval = TimeInterval::new_unchecked(snapped_start, end);
-
-        let time_step_iter = TimeStepIter::new_with_interval(snapped_interval, step)?;
+        let time_step_iter = TimeStepIter::new_relative(
+            data_time.start(),
+            step,
+            TimeInterval::new_unchecked(start, end),
+        )?;
 
         Ok(Self {
             time_step_iter,
@@ -434,8 +421,9 @@ impl Iterator for DynamicGdalLoadingInfoPartIterator {
             }
             DynamicGdalLoadingInfoPartIteratorState::WithinDataTime => {
                 if let Some(t) = self.time_step_iter.next() {
-                    let t2 = t + self.step;
-                    let t2 = t2.unwrap_or_else(|_| self.data_time.end());
+                    let t2 = RegularTimeDimension::new(self.data_time.start(), self.step)
+                        .containing_step(t)
+                        .map_or(self.data_time.end(), |step| step.end());
                     let time_interval = TimeInterval::new_unchecked(t, t2);
 
                     let loading_info_part = self
@@ -519,10 +507,12 @@ impl Iterator for NetCdfCfGdalLoadingInfoPartIterator {
         let t1 = self.time_step_iter.next()?;
 
         // snap t1 relative to reference time
-        let t1 = self.step.snap_relative(self.dataset_time_start, t1).ok()?;
+        let dimension = RegularTimeDimension::new(self.dataset_time_start, self.step);
+        let t1 = dimension.snap_prev(t1).ok()?;
 
-        let t2 = t1 + self.step;
-        let t2 = t2.unwrap_or(self.max_t2);
+        let t2 = dimension
+            .containing_step(t1)
+            .map_or(self.max_t2, |step| step.end());
 
         let time_interval = TimeInterval::new_unchecked(t1, t2);
 
@@ -775,6 +765,61 @@ mod tests {
                 bands: RasterBandDescriptors::new_single_band(),
             }
         );
+    }
+
+    #[tokio::test]
+    async fn it_loads_month_steps_from_the_last_day_of_a_month() {
+        let date = |month, day| TimeInstance::from(DateTime::new_utc(2020, month, day, 0, 0, 0));
+        let data_time = TimeInterval::new(date(1, 31), date(7, 31)).unwrap();
+        let step = TimeStep::months(1).unwrap();
+        // the steps from February 29 to April 30
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-1, 0], [-1, 0]).unwrap(),
+            TimeInterval::new(date(3, 15), date(4, 1)).unwrap(),
+            BandSelection::first(),
+        );
+        let expected_times = vec![
+            TimeInterval::new(date(2, 29), date(3, 31)).unwrap(),
+            TimeInterval::new(date(3, 31), date(4, 30)).unwrap(),
+        ];
+
+        let regular = GdalMetaDataRegular {
+            data_time,
+            step,
+            ..create_regular_metadata()
+        };
+        let loading_info = regular.loading_info(query.clone()).await.unwrap();
+        assert_eq!(loading_info.start_time_of_output_stream, Some(date(2, 29)));
+        assert_eq!(loading_info.end_time_of_output_stream, Some(date(4, 30)));
+        assert_eq!(
+            loading_info
+                .info
+                .map(|slice| slice.unwrap().time)
+                .collect::<Vec<_>>(),
+            expected_times
+        );
+
+        let net_cdf = GdalMetadataNetCdfCf {
+            result_descriptor: regular.result_descriptor,
+            params: regular.params,
+            start: data_time.start(),
+            end: data_time.end(),
+            step,
+            band_offset: 0,
+            cache_ttl: None,
+        };
+        let (times, bands): (Vec<_>, Vec<_>) = net_cdf
+            .loading_info(query)
+            .await
+            .unwrap()
+            .info
+            .map(|slice| {
+                let slice = slice.unwrap();
+                (slice.time, slice.params.unwrap().rasterband_channel)
+            })
+            .unzip();
+        assert_eq!(times, expected_times);
+        assert_eq!(bands, vec![2, 3]);
     }
 
     #[tokio::test]

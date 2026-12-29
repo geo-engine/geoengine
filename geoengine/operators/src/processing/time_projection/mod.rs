@@ -16,7 +16,9 @@ use geoengine_datatypes::collections::{
     FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications,
 };
 use geoengine_datatypes::primitives::{ColumnSelection, Geometry, SpatialResolution, TimeInterval};
-use geoengine_datatypes::primitives::{TimeInstance, TimeStep, VectorQueryRectangle};
+use geoengine_datatypes::primitives::{
+    RegularTimeDimension, TimeInstance, TimeStep, VectorQueryRectangle,
+};
 use geoengine_datatypes::util::arrow::ArrowTyped;
 use rayon::ThreadPool;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
@@ -108,8 +110,9 @@ fn rewrite_result_descriptor(
     step_reference: TimeInstance,
 ) -> Result<()> {
     if let Some(time) = result_descriptor.time {
-        let start = step.snap_relative(step_reference, time.start())?;
-        let end = (step.snap_relative(step_reference, time.end())? + step)?;
+        let steps = RegularTimeDimension::new(step_reference, step);
+        let start = steps.snap_prev(time.start())?;
+        let end = steps.containing_step(time.end())?.end();
 
         result_descriptor.time = Some(TimeInterval::new(start, end)?);
     }
@@ -285,16 +288,9 @@ fn expand_time_interval(
     time_interval: TimeInterval,
 ) -> Result<TimeInterval, TimeProjectionError> {
     let start = step.snap_relative_preserve_bounds(step_reference, time_interval.start());
-    let mut end = step.snap_relative_preserve_bounds(step_reference, time_interval.end());
-
-    // Since snap_relative snaps to the "left side", we have to add one step to the end
-    // This only applies if `time_interval.end()` is not the snap point itself.
-    if end < time_interval.end() {
-        end = match end + step {
-            Ok(end) => end,
-            Err(_) => TimeInstance::MAX, // `TimeInterval::MAX` can overflow
-        };
-    }
+    let end = RegularTimeDimension::new(step_reference, step)
+        .snap_next(time_interval.end())
+        .unwrap_or(TimeInstance::MAX); // `TimeInterval::MAX` can overflow
 
     TimeInterval::new(start, end).context(error::CannotExpandQueryRectangle)
 }
@@ -312,6 +308,21 @@ mod tests {
         spatial_reference::SpatialReference,
         util::test::TestDefault,
     };
+
+    #[test]
+    fn it_expands_to_month_steps_from_the_last_day_of_a_month() {
+        let date = |month, day| DateTime::new_utc(2020, month, day, 0, 0, 0);
+
+        assert_eq!(
+            expand_time_interval(
+                TimeStep::months(1).unwrap(),
+                date(1, 31).into(),
+                TimeInterval::new(date(3, 1), date(3, 15)).unwrap(),
+            )
+            .unwrap(),
+            TimeInterval::new(date(2, 29), date(3, 31)).unwrap()
+        );
+    }
 
     #[test]
     #[allow(clippy::too_many_lines)]

@@ -687,7 +687,7 @@ impl AssetGridMetadata {
 // ---------------------------------------------------------------------------
 
 /// Snap a timestamp to the previous step boundary of a regular time dimension and return
-/// the interval `[start, start + step)`.
+/// the interval of the step.
 ///
 /// Returns `None` for irregular dimensions or if the arithmetic fails. Both the STAC
 /// provider and the STAC harvester use this so that harvested tiles and provider-loaded
@@ -697,11 +697,7 @@ pub fn snap_time_interval(
     time_dimension: &TimeDimension,
 ) -> Option<TimeInterval> {
     match time_dimension {
-        TimeDimension::Regular(regular) => {
-            let start = regular.snap_prev(time).ok()?;
-            let end = (start + regular.step).ok()?;
-            TimeInterval::new(start, end).ok()
-        }
+        TimeDimension::Regular(regular) => regular.containing_step(time).ok(),
         TimeDimension::Irregular => None,
     }
 }

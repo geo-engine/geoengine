@@ -18,7 +18,7 @@ use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, BoundingBox2D, CacheTtlSeconds, QueryRectangle,
     RasterQueryRectangle, RegularTimeDimension, SpatialPartition2D, SpatialResolution,
-    TimeDimension, TimeInstance, TimeInterval, TimeStep, TimeStepIter, VectorQueryRectangle,
+    TimeDimension, TimeInstance, TimeInterval, TimeStep, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
@@ -1878,29 +1878,21 @@ fn regular_time_steps(
         );
     }
 
-    let iter = TimeStepIter::new_with_interval(interval, regular.step).map_err(|error| {
+    let steps = regular.intersecting_intervals(interval).map_err(|error| {
         geoengine_operators::error::Error::InvalidDataProviderConfig {
             reason: format!("could not iterate STAC regular time steps: {error}"),
         }
     })?;
-    Ok(iter.map(move |start| {
-        let end = (start + regular.step).map_err(|error| {
-            geoengine_operators::error::Error::InvalidDataProviderConfig {
-                reason: format!("STAC regular time step overflow: {error}"),
-            }
-        })?;
-        if end > interval.end() {
+    Ok(steps.map(move |step| {
+        if !interval.contains(&step) {
             return Err(
                 geoengine_operators::error::Error::InvalidDataProviderConfig {
-                    reason: "STAC time interval does not end on a regular step boundary".to_owned(),
+                    reason: "STAC time interval does not start and end on regular step boundaries"
+                        .to_owned(),
                 },
             );
         }
-        TimeInterval::new(start, end).map_err(|error| {
-            geoengine_operators::error::Error::InvalidDataProviderConfig {
-                reason: format!("invalid STAC time step interval: {error}"),
-            }
-        })
+        Ok(step)
     }))
 }
 
@@ -1933,13 +1925,16 @@ fn stac_query_time_interval(
             })?;
 
             let end = if end <= start {
-                (start + regular.step).map_err(|e| {
-                    geoengine_operators::error::Error::InvalidDataProviderConfig {
-                        reason: format!(
-                            "could not extend empty snapped query interval by one regular step: {e}"
-                        ),
-                    }
-                })?
+                regular
+                    .containing_step(start)
+                    .map_err(
+                        |e| geoengine_operators::error::Error::InvalidDataProviderConfig {
+                            reason: format!(
+                                "could not extend empty snapped query interval by one regular step: {e}"
+                            ),
+                        },
+                    )?
+                    .end()
             } else {
                 end
             };
@@ -2219,6 +2214,35 @@ mod tests {
                 step: 1,
             }));
         assert!(regular_time_steps(monthly, overflow_interval).is_err());
+    }
+
+    #[test]
+    fn it_steps_through_months_from_the_last_day_of_a_month() {
+        let date = |month, day| DateTime::new_utc(2020, month, day, 0, 0, 0);
+        let monthly = TimeDimension::Regular(RegularTimeDimension::new(
+            date(1, 31).into(),
+            TimeStep::months(1).unwrap(),
+        ));
+        let february = TimeInterval::new(date(2, 29), date(3, 31)).unwrap();
+        let march = TimeInterval::new(date(3, 31), date(4, 30)).unwrap();
+
+        assert_eq!(
+            common::snap_time_interval(date(3, 15).into(), &monthly),
+            Some(february)
+        );
+
+        let instant = TimeInterval::new_instant(date(2, 29)).unwrap();
+        assert_eq!(
+            stac_query_time_interval(instant, monthly).unwrap(),
+            february
+        );
+
+        let query = TimeInterval::new(date(3, 1), date(4, 1)).unwrap();
+        let steps = regular_time_steps(monthly, stac_query_time_interval(query, monthly).unwrap())
+            .unwrap()
+            .collect::<geoengine_operators::util::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(steps, vec![february, march]);
     }
 
     fn identity_tile() -> TileFile {

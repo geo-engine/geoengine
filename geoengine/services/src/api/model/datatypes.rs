@@ -1395,7 +1395,9 @@ impl From<TimeGranularity> for geoengine_datatypes::primitives::TimeGranularity 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, FromSql, ToSql)]
 pub struct TimeStep {
     pub granularity: TimeGranularity,
-    pub step: u32, // TODO: ensure on deserialization it is > 0
+    #[serde(deserialize_with = "geoengine_datatypes::primitives::deserialize_step")]
+    #[schema(minimum = 1)]
+    pub step: u32,
 }
 
 impl From<geoengine_datatypes::primitives::TimeStep> for TimeStep {
@@ -1418,9 +1420,29 @@ impl From<TimeStep> for geoengine_datatypes::primitives::TimeStep {
 
 /// Stores time intervals in ms in close-open semantic [start, end)
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, ToSql, FromSql, ToSchema)]
+#[serde(try_from = "UncheckedTimeInterval")]
 pub struct TimeInterval {
     pub start: TimeInstance,
     pub end: TimeInstance,
+}
+
+/// A [`TimeInterval`] as it is deserialized, before the check that it does not end before it starts
+#[derive(Deserialize)]
+struct UncheckedTimeInterval {
+    start: TimeInstance,
+    end: TimeInstance,
+}
+
+impl TryFrom<UncheckedTimeInterval> for TimeInterval {
+    type Error = geoengine_datatypes::error::Error;
+
+    fn try_from(value: UncheckedTimeInterval) -> Result<Self, Self::Error> {
+        geoengine_datatypes::primitives::TimeInterval::new::<
+            geoengine_datatypes::primitives::TimeInstance,
+            geoengine_datatypes::primitives::TimeInstance,
+        >(value.start.into(), value.end.into())
+        .map(Into::into)
+    }
 }
 
 impl From<TimeInterval> for geoengine_datatypes::primitives::TimeInterval {
@@ -2571,7 +2593,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known bug C6: a step of 0 is accepted"]
     fn it_rejects_a_time_step_of_zero() {
         use super::TimeStep;
 
@@ -2580,7 +2601,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "known bug C6: an interval that ends before it starts is accepted"]
     fn it_rejects_a_time_interval_that_ends_before_it_starts() {
         use super::TimeInterval;
 

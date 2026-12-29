@@ -90,6 +90,20 @@ impl TimeInstance {
         self == Self::MAX
     }
 
+    /// Adds calendar months (or subtracts them if `months` is negative) and keeps the day and the
+    /// time of day. A day that the target month does not have becomes the last day of that month.
+    /// Returns `None` if the result is out of range.
+    pub(super) fn add_months_clamped(self, months: i64) -> Option<DateTime> {
+        let date_time: chrono::DateTime<chrono::Utc> = self.as_date_time()?.into();
+        let magnitude = chrono::Months::new(u32::try_from(months.unsigned_abs()).ok()?);
+        if months.is_negative() {
+            date_time.checked_sub_months(magnitude)
+        } else {
+            date_time.checked_add_months(magnitude)
+        }
+        .map(Into::into)
+    }
+
     pub const MIN: Self = TimeInstance::from_millis_unchecked(-8_334_601_228_800_000);
     pub const MAX: Self = TimeInstance::from_millis_unchecked(8_210_266_876_799_999);
 

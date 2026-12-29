@@ -1,6 +1,8 @@
 use crate::{
     collections::FeatureCollectionError,
-    primitives::{BoundingBox2D, Coordinate2D, PrimitivesError, TimeInstance, TimeInterval},
+    primitives::{
+        BoundingBox2D, Coordinate2D, PrimitivesError, TimeInstance, TimeInterval, TimeStep,
+    },
     raster::RasterDataType,
     spatial_reference::{self, SpatialReference},
 };
@@ -229,11 +231,20 @@ pub enum Error {
     #[error(invalid_input, "NoDateTimeValid: {:?}", time_instance)]
     NoDateTimeValid { time_instance: TimeInstance },
 
+    #[error(invalid_input, "{steps} is not a valid number of time steps")]
+    InvalidNumberOfTimeSteps { steps: i64 },
+
     #[error(
         invalid_input,
-        "The datetime {year}-{month:02}-{day:02} is out of bounds."
+        "Step {index} of {} {:?} from {reference} is out of bounds",
+        step.step,
+        step.granularity
     )]
-    DateTimeOutOfBounds { year: i32, month: u32, day: u32 },
+    TimeStepOutOfBounds {
+        reference: TimeInstance,
+        step: TimeStep,
+        index: i64,
+    },
 
     #[error(
         invalid_input,
