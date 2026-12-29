@@ -1,10 +1,13 @@
 use crate::api::model::datatypes::{
     Coordinate2D, NonEmptyUniqueVec, NonEmptyUniqueVecError, VectorDataType,
 };
-use anyhow::Context;
+use crate::api::model::processing_graphs::error::{
+    ProcessingGraphConversionError, conversion_error,
+};
 use geoengine_datatypes::primitives::AxisAlignedRectangle;
 use geoengine_macros::type_tag;
 use serde::{Deserialize, Serialize, Serializer};
+use snafu::ResultExt;
 use std::collections::BTreeMap;
 use utoipa::ToSchema;
 
@@ -471,7 +474,7 @@ pub struct SpatialBoundsDeriveBounds {
 pub struct SpatialBoundsDeriveNone {}
 
 impl TryFrom<SpatialBoundsDerive> for geoengine_operators::mock::SpatialBoundsDerive {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: SpatialBoundsDerive) -> Result<Self, Self::Error> {
         Ok(match value {
             SpatialBoundsDerive::Derive(_) => {
@@ -518,13 +521,13 @@ pub struct BoundingBox2D {
 }
 
 impl TryFrom<BoundingBox2D> for geoengine_datatypes::primitives::BoundingBox2D {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: BoundingBox2D) -> Result<Self, Self::Error> {
         geoengine_datatypes::primitives::BoundingBox2D::new(
             value.lower_left_coordinate.into(),
             value.upper_right_coordinate.into(),
         )
-        .context("invalid bounding box")
+        .context(conversion_error::InvalidSpatialBounds)
     }
 }
 

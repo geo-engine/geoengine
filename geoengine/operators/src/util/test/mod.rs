@@ -1,4 +1,5 @@
 use super::Result;
+use crate::util::gdal::gdal_error::ReadTileFromFile;
 use crate::{
     engine::{ExecutionContext, ProcessingGraphOperatorPath, QueryContext, TypedRasterOperator},
     machine_learning::inference::{InferenceConfig, InferenceEnvironment},
@@ -6,7 +7,8 @@ use crate::{
     util::gdal::gdal_open_dataset,
 };
 use futures::StreamExt;
-use gdal::raster::GdalType;
+use gdal::errors::GdalError;
+use gdal::raster::{Buffer, GdalType};
 use geoengine_datatypes::{
     primitives::{CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{
@@ -16,6 +18,7 @@ use geoengine_datatypes::{
     util::test::assert_eq_two_list_of_tiles_u8,
 };
 use geoengine_expression::ExpressionDependencies;
+use snafu::ResultExt;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -161,8 +164,13 @@ pub fn raster_tile_from_file<T: Pixel + GdalType>(
     band: u32,
 ) -> Result<RasterTile2D<T>> {
     let ds = gdal_open_dataset(file_path)?;
+    let TileBuffers {
+        geo_transform,
+        data,
+        mask,
+    } = TileBuffers::<T>::read(&ds).context(ReadTileFromFile { path: file_path })?;
 
-    let gf: GeoTransform = ds.geo_transform()?.try_into()?;
+    let gf: GeoTransform = geo_transform.try_into()?;
 
     let tiling_strategy = tiling_spatial_grid.generate_data_tiling_strategy();
 
@@ -171,28 +179,12 @@ pub fn raster_tile_from_file<T: Pixel + GdalType>(
         tiling_geo_transform.coordinate_to_grid_idx_2d(gf.origin_coordinate);
     let tile_position = tiling_strategy.pixel_idx_to_tile_idx(tile_origin_pixel_idx);
 
-    let rasterband = ds.rasterband(1)?;
-
     let out_shape: GridShape2D = GridShape2D::new([ds.raster_size().0, ds.raster_size().1]);
 
-    let buffer = rasterband.read_as::<T>(
-        (0, 0),
-        ds.raster_size(),
-        ds.raster_size(), // or: tile_size
-        None,
-    )?;
-
-    let (_, buffer_data) = buffer.into_shape_and_vec();
+    let (_, buffer_data) = data.into_shape_and_vec();
     let data_grid = Grid::new(out_shape, buffer_data)?;
 
-    let mask_band = rasterband.open_mask_band()?;
-    let mask_buffer = mask_band.read_as::<u8>(
-        (0, 0),
-        ds.raster_size(),
-        ds.raster_size(), // or: tile_size
-        None,
-    )?;
-    let (_, mask_buffer_data) = mask_buffer.into_shape_and_vec();
+    let (_, mask_buffer_data) = mask.into_shape_and_vec();
     let mask_grid = Grid::new(out_shape, mask_buffer_data)?.map_elements(|p: u8| p > 0);
 
     let masked_grid = MaskedGrid::new(data_grid, mask_grid)?;
@@ -205,4 +197,25 @@ pub fn raster_tile_from_file<T: Pixel + GdalType>(
         GridOrEmpty::from(masked_grid),
         CacheHint::no_cache(),
     ))
+}
+
+/// The geo transform, the pixels of the first band and its mask of a whole dataset.
+struct TileBuffers<T: GdalType> {
+    geo_transform: gdal::GeoTransform,
+    data: Buffer<T>,
+    mask: Buffer<u8>,
+}
+
+impl<T: Pixel + GdalType> TileBuffers<T> {
+    fn read(ds: &gdal::Dataset) -> Result<Self, GdalError> {
+        let rasterband = ds.rasterband(1)?;
+        let size = ds.raster_size();
+        Ok(Self {
+            geo_transform: ds.geo_transform()?,
+            data: rasterband.read_as::<T>((0, 0), size, size, None)?,
+            mask: rasterband
+                .open_mask_band()?
+                .read_as::<u8>((0, 0), size, size, None)?,
+        })
+    }
 }

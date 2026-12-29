@@ -1,5 +1,5 @@
 use super::database_migration::{DatabaseVersion, Migration};
-use crate::error::Result;
+use crate::{error::Error, util::postgres::DbResult};
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
@@ -16,7 +16,7 @@ impl Migration for Migration0016MergeProviders {
         "0016_merge_providers".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0016_merge_providers.sql"))
             .await?;
 

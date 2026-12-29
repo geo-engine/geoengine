@@ -1,6 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
-    contexts::migrations::migration_0026_gdal_tiles::Migration0026GdalTiles, error::Result,
+    contexts::migrations::migration_0026_gdal_tiles::Migration0026GdalTiles, error::Error,
+    util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -18,7 +19,7 @@ impl Migration for Migration0027TileZIndex {
         "0027_tile_z_index".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0027_tile_z_index.sql"))
             .await?;
 

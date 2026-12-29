@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::contexts::migrations::Migration0020ProviderPermissions;
-use crate::error::Result;
 use crate::permissions::{Permission, Role};
+use crate::{error::Error, util::postgres::DbResult};
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
@@ -22,7 +22,7 @@ impl Migration for Migration0021DefaultPermissionsForExistingProviders {
         "0021_default_permissions_for_existing_providers".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.execute(
             "
             CREATE TEMP TABLE skip AS

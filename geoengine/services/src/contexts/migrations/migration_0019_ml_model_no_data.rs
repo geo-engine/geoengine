@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
-use crate::error::Result;
+use crate::{error::Error, util::postgres::DbResult};
 
 use super::database_migration::{DatabaseVersion, Migration};
 
@@ -18,7 +18,7 @@ impl Migration for Migration0019MlModelNoData {
         "0019_ml_model_no_data".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0019_ml_model_no_data.sql"))
             .await?;
         Ok(())

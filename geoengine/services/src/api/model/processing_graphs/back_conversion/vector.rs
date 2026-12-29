@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use crate::api::model::{
     datatypes::VectorDataType,
     processing_graphs::{
@@ -42,20 +43,20 @@ use geoengine_operators::{
 /// Converts a vector operator from `operators` into an API vector operator.
 pub fn vector_operator_from_runtime(
     operator: &OperatorsTypedVectorOperator,
-) -> anyhow::Result<VectorOperator> {
+) -> Result<VectorOperator, ProcessingGraphConversionError> {
     VectorOperator::try_from(operator)
 }
 
 fn raster_operator_from_runtime(
     operator: &OperatorsTypedRasterOperator,
-) -> anyhow::Result<crate::api::model::processing_graphs::RasterOperator> {
+) -> Result<crate::api::model::processing_graphs::RasterOperator, ProcessingGraphConversionError> {
     crate::api::model::processing_graphs::back_conversion::raster::raster_operator_from_runtime(
         operator,
     )
 }
 
 impl TryFrom<&OperatorsColumnRangeFilter> for ColumnRangeFilter {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsColumnRangeFilter) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -80,7 +81,7 @@ impl TryFrom<&OperatorsColumnRangeFilter> for ColumnRangeFilter {
 }
 
 impl TryFrom<&OperatorsLineSimplification> for LineSimplification {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsLineSimplification) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -105,7 +106,7 @@ impl TryFrom<&OperatorsLineSimplification> for LineSimplification {
 }
 
 impl TryFrom<&OperatorsMockPointSource> for MockPointSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsMockPointSource) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -125,7 +126,7 @@ impl TryFrom<&OperatorsMockPointSource> for MockPointSource {
 }
 
 impl TryFrom<&OperatorsOgrSource> for OgrSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsOgrSource) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -149,7 +150,7 @@ impl TryFrom<&OperatorsOgrSource> for OgrSource {
 }
 
 impl TryFrom<&OperatorsPointInPolygonFilter> for PointInPolygonFilter {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsPointInPolygonFilter) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -164,7 +165,7 @@ impl TryFrom<&OperatorsPointInPolygonFilter> for PointInPolygonFilter {
 }
 
 impl TryFrom<&OperatorsRasterVectorJoin> for RasterVectorJoin {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRasterVectorJoin) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -191,7 +192,7 @@ impl TryFrom<&OperatorsRasterVectorJoin> for RasterVectorJoin {
 }
 
 impl TryFrom<&OperatorsReprojection> for Reprojection {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsReprojection) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -229,7 +230,7 @@ impl TryFrom<&OperatorsReprojection> for Reprojection {
 }
 
 impl TryFrom<&OperatorsTimeProjection> for TimeProjection {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsTimeProjection) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -247,7 +248,7 @@ impl TryFrom<&OperatorsTimeProjection> for TimeProjection {
 }
 
 impl TryFrom<&OperatorsVectorExpression> for VectorExpression {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsVectorExpression) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -279,7 +280,7 @@ impl TryFrom<&OperatorsVectorExpression> for VectorExpression {
 }
 
 impl TryFrom<&OperatorsVectorJoin> for VectorJoin {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsVectorJoin) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -307,7 +308,7 @@ impl TryFrom<&OperatorsVectorJoin> for VectorJoin {
 }
 
 impl TryFrom<&OperatorsVisualPointClustering> for VisualPointClustering {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsVisualPointClustering) -> Result<Self, Self::Error> {
         Ok(Self {

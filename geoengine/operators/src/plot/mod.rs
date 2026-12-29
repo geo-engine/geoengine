@@ -23,8 +23,8 @@ pub use self::pie_chart::{
 };
 pub use self::scatter_plot::{InitializedScatterPlot, ScatterPlot, ScatterPlotParams};
 pub use self::statistics::{
-    InitializedStatistics, Statistics, StatisticsParams, StatisticsRasterQueryProcessor,
-    StatisticsVectorQueryProcessor,
+    InitializedStatistics, Statistics, StatisticsParams, StatisticsPlotError,
+    StatisticsRasterQueryProcessor, StatisticsVectorQueryProcessor,
 };
 pub use self::temporal_raster_mean_plot::{
     InitializedMeanRasterPixelValuesOverTime, MeanRasterPixelValuesOverTime,

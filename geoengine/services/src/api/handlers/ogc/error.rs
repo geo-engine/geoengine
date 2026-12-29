@@ -81,13 +81,10 @@ pub enum OgcApiError {
     #[error(invalid_input, internal_message, "Invalid bounding box: {source}")]
     InvalidBoundingBox { source: Box<dyn ErrorSource> },
 
-    #[error(
-        wrapping,
-        recover(geoengine_operators::error::Error),
-        fallback(internal),
-        "Error while initializing processing graph: {source}"
-    )]
-    InitializingProcessingGraph { source: Box<dyn ErrorSource> },
+    #[error(wrapping, "Cannot initialize the processing graph")]
+    InitializingProcessingGraph {
+        source: geoengine_operators::error::Error,
+    },
 
     #[error(invalid_input, "Missing spatial reference in result descriptor")]
     MissingSpatialReference,

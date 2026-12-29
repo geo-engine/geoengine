@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use crate::api::model::processing_graphs::parameters::AttributeSelection;
 use crate::api::model::processing_graphs::source_parameters::{
     SingleRasterOrVectorSource, SingleRasterSource, SingleVectorSource,
@@ -121,7 +122,7 @@ pub struct HistogramBucketsSquareRootChoiceRule {
 }
 
 impl TryFrom<Histogram> for geoengine_operators::plot::Histogram {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: Histogram) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::HistogramParams {
             attribute_name: value.params.column_name,
@@ -256,7 +257,7 @@ pub struct StatisticsParameters {
 }
 
 impl TryFrom<Statistics> for geoengine_operators::plot::Statistics {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: Statistics) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::StatisticsParams {
             column_names: value.params.attributes.into(),
@@ -364,7 +365,7 @@ pub struct BoxPlotParameters {
 }
 
 impl TryFrom<BoxPlot> for geoengine_operators::plot::BoxPlot {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: BoxPlot) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::BoxPlotParams {
             column_names: value.params.attributes.into(),
@@ -423,7 +424,7 @@ pub struct ClassHistogramParameters {
 }
 
 impl TryFrom<ClassHistogram> for geoengine_operators::plot::ClassHistogram {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: ClassHistogram) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::ClassHistogramParams {
             column_name: value.params.column_name,
@@ -495,7 +496,7 @@ pub struct FeatureAttributeValuesOverTimeParameters {
 impl TryFrom<FeatureAttributeValuesOverTime>
     for geoengine_operators::plot::FeatureAttributeValuesOverTime
 {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: FeatureAttributeValuesOverTime) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::FeatureAttributeValuesOverTimeParams {
             id_column: value.params.id_column,
@@ -577,7 +578,7 @@ pub enum MeanRasterPixelValuesOverTimePosition {
 impl TryFrom<MeanRasterPixelValuesOverTime>
     for geoengine_operators::plot::MeanRasterPixelValuesOverTime
 {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: MeanRasterPixelValuesOverTime) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::MeanRasterPixelValuesOverTimeParams {
             time_position: match value.params.time_position {
@@ -659,7 +660,7 @@ pub struct PieChartCountType {
 }
 
 impl TryFrom<PieChart> for geoengine_operators::plot::PieChart {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: PieChart) -> Result<Self, Self::Error> {
         let params = match value.params {
             PieChartParameters::Count(PieChartCountType {
@@ -722,7 +723,7 @@ pub struct ScatterPlotParameters {
 }
 
 impl TryFrom<ScatterPlot> for geoengine_operators::plot::ScatterPlot {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: ScatterPlot) -> Result<Self, Self::Error> {
         let params = geoengine_operators::plot::ScatterPlotParams {
             column_x: value.params.column_x,

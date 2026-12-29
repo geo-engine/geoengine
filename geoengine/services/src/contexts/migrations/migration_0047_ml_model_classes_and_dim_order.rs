@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -22,7 +22,7 @@ impl Migration for Migration0047MlModelClassesAndDimOrder {
         "0047_ml_model_classes_and_dim_order".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!(
             "migration_0047_ml_model_classes_and_dim_order.sql"
         ))

@@ -317,14 +317,19 @@ async fn read_file<T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType
         erodes,
         file_factor,
     } = file;
+    let file_path = params.file_path.clone();
+    let band = params.rasterband_channel;
+    let window = read_advise.gdal_read_widow;
     let read = match path {
         ReadPath::Blocks(blocks) => {
             blocks
                 .read::<T>(&params, read_advise, factor, file_factor, cache_hint)
-                .await?
+                .await
         }
-        ReadPath::Gdal => reader.read_tile_data::<T>(params, read_advise).await?,
+        ReadPath::Gdal => reader.read_tile_data::<T>(params, read_advise).await,
     };
+    let read = read
+        .map_err(|source| GdalProcessPoolError::of_failed_read(file_path, band, window, source))?;
     let read = match read {
         GdalProcessReadResult::Grid(read) if erodes => read,
         read => {

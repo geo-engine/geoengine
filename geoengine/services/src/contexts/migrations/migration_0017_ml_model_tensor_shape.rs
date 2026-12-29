@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
 
-use crate::error::Result;
+use crate::{error::Error, util::postgres::DbResult};
 
 use super::database_migration::{DatabaseVersion, Migration};
 
@@ -18,7 +18,7 @@ impl Migration for Migration0017MlModelTensorShape {
         "0017_ml_model_tensor_shape".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(
             r#"
                 CREATE TYPE "MlTensorShape3D" AS (

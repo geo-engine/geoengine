@@ -1,12 +1,28 @@
 use super::StacProviderAuthentication;
 use crate::error::Result;
+use crate::util::http::{RemoteRequestError, fetch_json};
+use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::RwLock;
 use tracing::{error, warn};
+
+/// Errors while the STAC data connector requests its authentication tokens.
+#[classified_error(module = stac_auth_error, strict)]
+pub enum StacAuthError {
+    #[error(
+        wrapping,
+        "Cannot request authentication tokens for the STAC API with the password grant"
+    )]
+    RequestTokens { source: RemoteRequestError },
+
+    #[error(wrapping, "Cannot refresh the authentication tokens for the STAC API")]
+    RefreshTokens { source: RemoteRequestError },
+}
 
 const TOKEN_REFRESH_FACTOR: f64 = 0.8;
 const TOKEN_REFRESH_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -83,39 +99,31 @@ impl StacAuthentication {
 async fn request_password_tokens(
     client: &reqwest::Client,
     config: &StacProviderAuthentication,
-) -> Result<TokenResponse> {
-    Ok(client
-        .post(&config.endpoint)
-        .form(&PasswordGrant {
-            grant_type: "password",
-            username: &config.username,
-            password: &config.password,
-            client_id: &config.client_id,
-        })
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
+) -> Result<TokenResponse, StacAuthError> {
+    let request = client.post(&config.endpoint).form(&PasswordGrant {
+        grant_type: "password",
+        username: &config.username,
+        password: &config.password,
+        client_id: &config.client_id,
+    });
+    fetch_json(request)
+        .await
+        .context(stac_auth_error::RequestTokens)
 }
 
 async fn request_refreshed_tokens(
     client: &reqwest::Client,
     config: &StacProviderAuthentication,
     refresh_token: &str,
-) -> Result<TokenResponse> {
-    let mut tokens: TokenResponse = client
-        .post(&config.endpoint)
-        .form(&RefreshTokenGrant {
-            grant_type: "refresh_token",
-            refresh_token,
-            client_id: &config.client_id,
-        })
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
+) -> Result<TokenResponse, StacAuthError> {
+    let request = client.post(&config.endpoint).form(&RefreshTokenGrant {
+        grant_type: "refresh_token",
+        refresh_token,
+        client_id: &config.client_id,
+    });
+    let mut tokens: TokenResponse = fetch_json(request)
+        .await
+        .context(stac_auth_error::RefreshTokens)?;
     if tokens.refresh_token.is_none() {
         tokens.refresh_token = Some(refresh_token.to_owned());
     }
@@ -165,7 +173,7 @@ async fn renew_tokens(
     client: &reqwest::Client,
     config: &StacProviderAuthentication,
     refresh_token: Option<&str>,
-) -> Result<TokenResponse> {
+) -> Result<TokenResponse, StacAuthError> {
     if let Some(refresh_token) = refresh_token {
         match request_refreshed_tokens(client, config, refresh_token).await {
             Ok(tokens) => return Ok(tokens),
@@ -180,6 +188,7 @@ async fn renew_tokens(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_error::ClassifiedError;
     use httptest::{
         Expectation, Server, all_of,
         matchers::{contains, request, url_decoded},
@@ -259,5 +268,49 @@ mod tests {
             .unwrap();
         assert_eq!(refreshed.access_token, "refreshed-access");
         assert_eq!(refreshed.refresh_token.as_deref(), Some("refresh"));
+    }
+
+    #[tokio::test]
+    async fn it_reports_a_refused_token_request_by_its_status() {
+        let server = Server::run();
+        let config = StacProviderAuthentication {
+            endpoint: server.url_str("/token"),
+            client_id: "client".into(),
+            username: "user".into(),
+            password: "password".into(),
+        };
+        server.expect(
+            Expectation::matching(request::method_path("POST", "/token"))
+                .times(2)
+                .respond_with(
+                    responders::status_code(401)
+                        .body(r#"{"error":"invalid_grant","error_description":"secret"}"#),
+                ),
+        );
+        let client = reqwest::Client::new();
+
+        let password_error = request_password_tokens(&client, &config)
+            .await
+            .err()
+            .expect("the token endpoint should refuse the password grant");
+        let refresh_error = request_refreshed_tokens(&client, &config, "refresh")
+            .await
+            .err()
+            .expect("the token endpoint should refuse the refresh token");
+
+        for error in [password_error, refresh_error] {
+            let (StacAuthError::RequestTokens { source } | StacAuthError::RefreshTokens { source }) =
+                &error;
+            assert!(matches!(
+                source,
+                RemoteRequestError::ErrorStatus {
+                    status: reqwest::StatusCode::UNAUTHORIZED,
+                    ..
+                }
+            ));
+            let report = geoengine_error::ErrorReport::new(&error).to_string();
+            assert!(!report.contains("secret"));
+            assert_eq!(error.kind(), geoengine_error::ErrorKind::External);
+        }
     }
 }

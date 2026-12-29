@@ -1,4 +1,5 @@
 use crate::collections::batch_builder::RawFeatureCollectionBuilder;
+use crate::collections::feature_collection::new_table;
 use crate::collections::{FeatureCollection, FeatureCollectionError, error};
 use crate::primitives::CacheHint;
 use crate::primitives::{FeatureDataType, FeatureDataValue, Geometry, TimeInstance, TimeInterval};
@@ -10,16 +11,13 @@ use arrow::array::{
     ArrayBuilder, ArrayRef, BooleanArray, BooleanBuilder, Date64Builder, Float64Builder,
     Int64Builder, PrimitiveArray, PrimitiveBuilder, StringArray, StringBuilder, UInt8Builder,
 };
-use arrow::datatypes::{
-    ArrowPrimitiveType, Date64Type, Field, Float64Type, Int64Type, Schema, UInt8Type,
-};
+use arrow::datatypes::{ArrowPrimitiveType, Date64Type, Field, Float64Type, Int64Type, UInt8Type};
 use arrow::record_batch::RecordBatch;
 use snafu::ensure;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::iter;
 use std::marker::PhantomData;
-use std::sync::Arc;
 
 pub trait BuilderProvider {
     type CollectionType: Geometry + ArrowTyped;
@@ -436,7 +434,7 @@ where
         }
 
         Ok(FeatureCollection::<CollectionType>::new_from_internals(
-            RecordBatch::try_new(Arc::new(Schema::new(columns)), arrays)?,
+            new_table(columns, arrays)?,
             self.types,
             self.cache_hint,
         ))

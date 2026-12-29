@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use crate::api::model::processing_graphs::{
     BandFilter, BandFilterParameters, BandNeighborhoodAggregate,
     BandNeighborhoodAggregateParameters, BandsByNameOrIndex, BandwiseExpression,
@@ -61,7 +62,7 @@ use geoengine_operators::{
 /// Converts a raster operator from `operators` into an API raster operator.
 pub fn raster_operator_from_runtime(
     operator: &OperatorsTypedRasterOperator,
-) -> anyhow::Result<RasterOperator> {
+) -> Result<RasterOperator, ProcessingGraphConversionError> {
     RasterOperator::try_from(operator)
 }
 
@@ -70,17 +71,18 @@ pub fn raster_operator_from_runtime(
 fn ensure_no_overview_level(
     data: &geoengine_datatypes::dataset::NamedData,
     overview_level: Option<std::num::NonZeroU32>,
-) -> anyhow::Result<()> {
+) -> Result<(), ProcessingGraphConversionError> {
     if let Some(overview_level) = overview_level.filter(|level| level.get() > 1) {
-        anyhow::bail!(
-            "the processing graph reads overview level {overview_level} of `{data}`, which the API cannot express"
-        );
+        return Err(ProcessingGraphConversionError::OverviewLevelNotInApi {
+            data: data.clone(),
+            overview_level,
+        });
     }
     Ok(())
 }
 
 impl TryFrom<&OperatorsGdalSource> for GdalSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsGdalSource) -> Result<Self, Self::Error> {
         ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
@@ -94,7 +96,7 @@ impl TryFrom<&OperatorsGdalSource> for GdalSource {
 }
 
 impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsMultiBandGdalSource) -> Result<Self, Self::Error> {
         ensure_no_overview_level(&value.params.data, value.params.overview_level)?;
@@ -108,7 +110,7 @@ impl TryFrom<&OperatorsMultiBandGdalSource> for MultiBandGdalSource {
 }
 
 impl TryFrom<&OperatorsExpression> for Expression {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsExpression) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -128,7 +130,7 @@ impl TryFrom<&OperatorsExpression> for Expression {
 }
 
 impl TryFrom<&OperatorsTemporalRasterAggregation> for TemporalRasterAggregation {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsTemporalRasterAggregation) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -199,7 +201,7 @@ impl TryFrom<&OperatorsTemporalRasterAggregation> for TemporalRasterAggregation 
 }
 
 impl TryFrom<&OperatorsRasterStacker> for RasterStacker {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRasterStacker) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -214,7 +216,7 @@ impl TryFrom<&OperatorsRasterStacker> for RasterStacker {
                         .rasters
                         .iter()
                         .map(raster_operator_from_runtime)
-                        .collect::<anyhow::Result<Vec<_>>>()?,
+                        .collect::<Result<Vec<_>, _>>()?,
                 }
                 .into(),
         })
@@ -222,7 +224,7 @@ impl TryFrom<&OperatorsRasterStacker> for RasterStacker {
 }
 
 impl TryFrom<&OperatorsRasterTypeConversion> for RasterTypeConversion {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRasterTypeConversion) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -239,7 +241,7 @@ impl TryFrom<&OperatorsRasterTypeConversion> for RasterTypeConversion {
 }
 
 impl TryFrom<&OperatorsInterpolation> for Interpolation {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsInterpolation) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -278,7 +280,7 @@ impl TryFrom<&OperatorsInterpolation> for Interpolation {
 }
 
 impl TryFrom<&OperatorsWarp> for Warp {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsWarp) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -311,7 +313,7 @@ impl TryFrom<&OperatorsWarp> for Warp {
 }
 
 impl TryFrom<&OperatorsDownsampling> for Downsampling {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsDownsampling) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -349,7 +351,7 @@ impl TryFrom<&OperatorsDownsampling> for Downsampling {
 }
 
 impl TryFrom<&OperatorsBandFilter> for BandFilter {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsBandFilter) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -373,7 +375,7 @@ impl TryFrom<&OperatorsBandFilter> for BandFilter {
 }
 
 impl TryFrom<&OperatorsBandNeighborhoodAggregate> for BandNeighborhoodAggregate {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsBandNeighborhoodAggregate) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -414,7 +416,7 @@ impl TryFrom<&OperatorsBandNeighborhoodAggregate> for BandNeighborhoodAggregate 
 }
 
 impl TryFrom<&OperatorsBandwiseExpression> for BandwiseExpression {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsBandwiseExpression) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -433,7 +435,7 @@ impl TryFrom<&OperatorsBandwiseExpression> for BandwiseExpression {
 }
 
 impl TryFrom<&OperatorsNeighborhoodAggregate> for NeighborhoodAggregate {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsNeighborhoodAggregate) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -477,7 +479,7 @@ impl TryFrom<&OperatorsNeighborhoodAggregate> for NeighborhoodAggregate {
 }
 
 impl TryFrom<&OperatorsOnnx> for Onnx {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsOnnx) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -494,7 +496,7 @@ impl TryFrom<&OperatorsOnnx> for Onnx {
 }
 
 impl TryFrom<&OperatorsRadiance> for Radiance {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRadiance) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -509,7 +511,7 @@ impl TryFrom<&OperatorsRadiance> for Radiance {
 }
 
 impl TryFrom<&OperatorsRasterScaling> for RasterScaling {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRasterScaling) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -578,7 +580,7 @@ impl TryFrom<&OperatorsRasterScaling> for RasterScaling {
 }
 
 impl TryFrom<&OperatorsRasterization> for Rasterization {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsRasterization) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -602,7 +604,7 @@ impl TryFrom<&OperatorsRasterization> for Rasterization {
 }
 
 impl TryFrom<&OperatorsPolygonRasterization> for PolygonRasterization {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsPolygonRasterization) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -626,7 +628,7 @@ impl TryFrom<&OperatorsPolygonRasterization> for PolygonRasterization {
 }
 
 impl TryFrom<&OperatorsReflectance> for Reflectance {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsReflectance) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -645,7 +647,7 @@ impl TryFrom<&OperatorsReflectance> for Reflectance {
 }
 
 impl TryFrom<&OperatorsTemperature> for Temperature {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsTemperature) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -662,7 +664,7 @@ impl TryFrom<&OperatorsTemperature> for Temperature {
 }
 
 impl TryFrom<&OperatorsTimeShift> for TimeShift {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: &OperatorsTimeShift) -> Result<Self, Self::Error> {
         Ok(Self {

@@ -1,7 +1,8 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0035_stac_grid::Migration0035StacGrid,
-    error::{ArunaProvidersExist, Result},
+    error::{ArunaProvidersExist, Error},
+    util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use snafu::ensure;
@@ -21,7 +22,7 @@ impl Migration for Migration0036RemoveArunaProvider {
         "0036_remove_aruna_provider".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         let providers: Vec<String> = tx
             .query(
                 "SELECT id, name FROM layer_providers WHERE ((definition).aruna_data_provider_definition).id IS NOT NULL",
@@ -54,6 +55,7 @@ mod tests {
             },
         },
         util::postgres::DatabaseConnectionConfig,
+        util::postgres::DbActionError,
     };
 
     use super::*;
@@ -92,10 +94,13 @@ mod tests {
         assert_eq!(aruna_provider_count, 1);
 
         let tx = conn.transaction().await.unwrap();
-        let err = Migration0036RemoveArunaProvider
+        let DbActionError::Domain(err) = Migration0036RemoveArunaProvider
             .migrate(&tx)
             .await
-            .unwrap_err();
+            .unwrap_err()
+        else {
+            panic!("the migration should fail because of the Aruna provider");
+        };
         assert!(
             err.to_string()
                 .contains("(ad12176c-29bd-43c2-a3db-05271386da61, Aruna test provider)"),

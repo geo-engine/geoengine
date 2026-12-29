@@ -1,13 +1,15 @@
 use super::{
-    Result, WildliveLayerId,
+    Result, WildliveError, WildliveLayerId,
     datasets::{CaptureFeature, ProjectFeature, StationFeature},
-    error,
+    error as wildlive_error,
     request_auth::WildliveAuthScope,
 };
+use crate::util::postgres::{DbResult, deferred_write_transaction};
 use async_trait::async_trait;
 use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
 use chrono::{NaiveDate, Utc};
-use geoengine_datatypes::{dataset::DataProviderId, error::BoxedResultExt};
+use geoengine_datatypes::dataset::DataProviderId;
+use geoengine_macros::db_action;
 use tokio_postgres::{
     Socket, Transaction,
     tls::{MakeTlsConnect, TlsConnect},
@@ -92,6 +94,7 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(wildlive_error::CheckCachedProjects)]
     async fn has_projects(
         &self,
         provider_id: DataProviderId,
@@ -100,7 +103,7 @@ where
         let current_date = Utc::now().date_naive();
 
         has_projects(
-            get_connection!(self.conn_pool),
+            self.conn_pool.get().await?,
             provider_id,
             scope,
             &current_date,
@@ -108,6 +111,7 @@ where
         .await
     }
 
+    #[db_action(wildlive_error::CacheProjects)]
     async fn insert_projects(
         &self,
         provider_id: DataProviderId,
@@ -116,19 +120,19 @@ where
     ) -> Result<()> {
         let current_date = Utc::now().date_naive();
 
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = deferred_write_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = deferred_write_transaction(&mut connection).await?;
 
         delete_old_cached_projects(&transaction, provider_id, scope, &current_date).await?;
 
         insert_projects(&transaction, provider_id, scope, &current_date, projects).await?;
 
-        transaction
-            .commit()
-            .await
-            .boxed_context(error::UnexpectedExecution)
+        transaction.commit().await?;
+
+        Ok(())
     }
 
+    #[db_action(with = || wildlive_error::CheckCachedStations { project: project_id.to_string() })]
     async fn has_stations(
         &self,
         provider_id: DataProviderId,
@@ -138,7 +142,7 @@ where
         let current_date = Utc::now().date_naive();
 
         has_stations(
-            get_connection!(self.conn_pool),
+            self.conn_pool.get().await?,
             provider_id,
             scope,
             &current_date,
@@ -147,6 +151,7 @@ where
         .await
     }
 
+    #[db_action(with = || wildlive_error::CacheStations { project: project_id.to_string() })]
     async fn insert_stations(
         &self,
         provider_id: DataProviderId,
@@ -156,8 +161,8 @@ where
     ) -> Result<()> {
         let current_date = Utc::now().date_naive();
 
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = deferred_write_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = deferred_write_transaction(&mut connection).await?;
 
         delete_old_cached_stations(&transaction, provider_id, scope, &current_date, project_id)
             .await?;
@@ -172,12 +177,12 @@ where
         )
         .await?;
 
-        transaction
-            .commit()
-            .await
-            .boxed_context(error::UnexpectedExecution)
+        transaction.commit().await?;
+
+        Ok(())
     }
 
+    #[db_action(with = || wildlive_error::CheckCachedCaptures { project: project_id.to_string() })]
     async fn has_captures(
         &self,
         provider_id: DataProviderId,
@@ -187,7 +192,7 @@ where
         let current_date = Utc::now().date_naive();
 
         has_captures(
-            get_connection!(self.conn_pool),
+            self.conn_pool.get().await?,
             provider_id,
             scope,
             &current_date,
@@ -196,6 +201,7 @@ where
         .await
     }
 
+    #[db_action(with = || wildlive_error::CacheCaptures { project: project_id.to_string() })]
     async fn insert_captures(
         &self,
         provider_id: DataProviderId,
@@ -205,8 +211,8 @@ where
     ) -> Result<()> {
         let current_date = Utc::now().date_naive();
 
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = deferred_write_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = deferred_write_transaction(&mut connection).await?;
 
         delete_old_cached_captures(&transaction, provider_id, scope, &current_date, project_id)
             .await?;
@@ -221,19 +227,19 @@ where
         )
         .await?;
 
-        transaction
-            .commit()
-            .await
-            .boxed_context(error::UnexpectedExecution)
+        transaction.commit().await?;
+
+        Ok(())
     }
 
+    #[db_action(with = || wildlive_error::LoadProjectName { project: project_id.to_string() })]
     async fn project_name_by_id(
         &self,
         provider_id: DataProviderId,
         scope: &WildliveAuthScope,
         project_id: &str,
     ) -> Result<Option<String>> {
-        let connection = get_connection!(self.conn_pool);
+        let connection = self.conn_pool.get().await?;
 
         let row = connection
             .query_opt(
@@ -249,45 +255,11 @@ where
                 ",
                 &[&provider_id, &scope.as_str(), &project_id],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
 
         Ok(row.map(|r| r.get::<_, String>(0)))
     }
 }
-
-/// Gets a connection from the pool
-macro_rules! get_connection {
-    ($connection:expr) => {{
-        use snafu::ResultExt;
-        $connection
-            .get()
-            .await
-            .context(crate::datasets::external::wildlive::error::DatabaseConnection)?
-    }};
-}
-pub(super) use get_connection;
-
-/// Starts a deferred write transaction
-macro_rules! deferred_write_transaction {
-    ($connection:expr) => {{
-        use geoengine_datatypes::error::BoxedResultExt;
-
-        let transaction = $connection
-            .transaction()
-            .await
-            .boxed_context(crate::datasets::external::wildlive::error::UnexpectedExecution)?;
-
-        // check constraints at the end to speed up insertions
-        transaction
-            .batch_execute("SET CONSTRAINTS ALL DEFERRED")
-            .await
-            .boxed_context(crate::datasets::external::wildlive::error::UnexpectedExecution)?;
-
-        transaction
-    }};
-}
-pub(super) use deferred_write_transaction;
 
 /// Deletes the projects cached on other days, and those of today in the given scope, which are
 /// about to be replaced.
@@ -296,7 +268,7 @@ pub(crate) async fn delete_old_cached_projects(
     provider_id: DataProviderId,
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     transaction
         .execute(
             "
@@ -308,8 +280,7 @@ pub(crate) async fn delete_old_cached_projects(
         ",
             &[&provider_id, &current_date, &scope.as_str()],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(())
 }
@@ -322,7 +293,7 @@ pub(crate) async fn delete_old_cached_stations(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     transaction
         .execute(
             "
@@ -334,8 +305,7 @@ pub(crate) async fn delete_old_cached_stations(
         ",
             &[&provider_id, &current_date, &scope.as_str(), &project_id],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(())
 }
@@ -348,7 +318,7 @@ pub(crate) async fn delete_old_cached_captures(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     transaction
         .execute(
             "
@@ -360,8 +330,7 @@ pub(crate) async fn delete_old_cached_captures(
         ",
             &[&provider_id, &current_date, &scope.as_str(), &project_id],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(())
 }
@@ -371,7 +340,7 @@ pub(crate) async fn has_projects<Tls>(
     provider_id: DataProviderId,
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
-) -> Result<bool>
+) -> DbResult<bool, WildliveError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -392,8 +361,7 @@ where
                 ",
             &[&provider_id, &current_date, &scope.as_str()],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .get::<_, bool>(0);
 
     Ok(exists)
@@ -405,7 +373,7 @@ pub(crate) async fn has_stations<Tls>(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<bool>
+) -> DbResult<bool, WildliveError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -427,8 +395,7 @@ where
                 ",
             &[&provider_id, &current_date, &project_id, &scope.as_str()],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .get::<_, bool>(0);
 
     Ok(exists)
@@ -440,7 +407,7 @@ pub(crate) async fn has_captures<Tls>(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     project_id: &str,
-) -> Result<bool>
+) -> DbResult<bool, WildliveError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -462,8 +429,7 @@ where
                 ",
             &[&provider_id, &current_date, &project_id, &scope.as_str()],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .get::<_, bool>(0);
 
     Ok(exists)
@@ -475,7 +441,7 @@ pub(crate) async fn insert_projects(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
     projects: &[ProjectFeature],
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     let insert_statement = transaction
         .prepare_typed(
             "INSERT INTO
@@ -506,8 +472,7 @@ pub(crate) async fn insert_projects(
                 tokio_postgres::types::Type::TEXT, // auth scope
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     for feature in projects {
         transaction
@@ -523,8 +488,7 @@ pub(crate) async fn insert_projects(
                     &scope.as_str(),
                 ],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())
@@ -537,7 +501,7 @@ pub(crate) async fn insert_stations(
     current_date: &NaiveDate,
     project_id: &str,
     stations: &[StationFeature],
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     let insert_statement = transaction
         .prepare_typed(
             "INSERT INTO
@@ -574,8 +538,7 @@ pub(crate) async fn insert_stations(
                 tokio_postgres::types::Type::TEXT, // auth scope
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     for feature in stations {
         transaction
@@ -593,8 +556,7 @@ pub(crate) async fn insert_stations(
                     &scope.as_str(),
                 ],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())
@@ -607,7 +569,7 @@ pub(crate) async fn insert_captures(
     current_date: &NaiveDate,
     project_id: &str,
     captures: &[CaptureFeature],
-) -> Result<()> {
+) -> DbResult<(), WildliveError> {
     let insert_statement = transaction
         .prepare_typed(
             "INSERT INTO
@@ -653,8 +615,7 @@ pub(crate) async fn insert_captures(
                 tokio_postgres::types::Type::TEXT, // auth scope
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     for feature in captures {
         transaction
@@ -675,8 +636,7 @@ pub(crate) async fn insert_captures(
                     &scope.as_str(),
                 ],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())

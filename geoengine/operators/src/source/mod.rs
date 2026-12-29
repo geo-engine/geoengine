@@ -6,7 +6,8 @@ mod multi_band_gdal_source;
 mod ogr_source;
 
 pub use self::csv::{
-    CsvGeometrySpecification, CsvSource, CsvSourceParameters, CsvSourceStream, CsvTimeSpecification,
+    CsvGeometrySpecification, CsvSource, CsvSourceError, CsvSourceParameters, CsvSourceStream,
+    CsvTimeSpecification,
 };
 pub use self::gdal_source::{
     GdalLoadingInfo, GdalLoadingInfoTemporalSlice, GdalLoadingInfoTemporalSliceIterator,
@@ -27,6 +28,6 @@ pub use self::multi_band_gdal_source::{
 };
 pub use self::ogr_source::{
     AttributeFilter, CsvHeader, FormatSpecifics, OgrSource, OgrSourceColumnSpec, OgrSourceDataset,
-    OgrSourceDatasetTimeType, OgrSourceDurationSpec, OgrSourceErrorSpec, OgrSourceParameters,
-    OgrSourceProcessor, OgrSourceTimeFormat, UnixTimeStampType,
+    OgrSourceDatasetTimeType, OgrSourceDurationSpec, OgrSourceError, OgrSourceErrorSpec,
+    OgrSourceParameters, OgrSourceProcessor, OgrSourceTimeFormat, UnixTimeStampType,
 };

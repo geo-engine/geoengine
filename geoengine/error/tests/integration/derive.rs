@@ -264,12 +264,26 @@ fn it_recovers_boxed_sources_or_falls_back() {
 }
 
 #[test]
-fn it_recovers_classified_boxes() {
-    let error = OuterError::MetaData {
+fn it_recovers_the_declared_types_in_classified_boxes() {
+    let declared = OuterError::MetaData {
         source: ClassifiedBox::boxed(InnerError::Canceled),
     };
+    let undeclared = OuterError::MetaData {
+        source: ClassifiedBox::boxed(OuterError::Kind {
+            kind: ErrorKind::Conflict,
+            details: "duplicate".to_string(),
+        }),
+    };
 
-    assert_eq!(error.kind(), ErrorKind::External);
+    assert_eq!(declared.kind(), ErrorKind::Cancelled);
+    assert_eq!(
+        declared
+            .classified_source()
+            .map(ClassifiedError::error_name),
+        Some("Canceled")
+    );
+    assert_eq!(undeclared.kind(), ErrorKind::External);
+    assert!(undeclared.classified_source().is_none());
 }
 
 #[test]

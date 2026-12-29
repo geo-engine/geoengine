@@ -32,6 +32,7 @@ use geoengine_error::classified_error;
 
 mod aggregation;
 mod collection;
+use crate::util::http::RedactedUrl;
 use crate::util::retry::{RetryAction, RetryPolicy, retry_http_with_action};
 pub(crate) use aggregation::step_has_items;
 use chrono::{DateTime, Utc};
@@ -42,6 +43,7 @@ use geoengine_operators::source::gdal_worker_process::{
 };
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use serde::de::DeserializeOwned;
+use snafu::ResultExt;
 use std::{
     collections::VecDeque,
     fmt,
@@ -709,9 +711,25 @@ impl fmt::Debug for StacClient {
 
 /// Failures of the STAC transport or its request coordinator.
 #[classified_error(strict)]
-pub(crate) enum StacClientError {
-    #[error(external, transience = crate::error::reqwest_transience, internal_message, transparent)]
-    Http { source: reqwest::Error },
+pub enum StacClientError {
+    #[error(internal, "Cannot create the HTTP client for the STAC API")]
+    BuildHttpClient { source: reqwest::Error },
+    #[error(internal, "The URL '{url}' of the STAC API is invalid")]
+    InvalidApiUrl {
+        url: String,
+        source: url::ParseError,
+    },
+    #[error(internal, "Cannot build the STAC request")]
+    BuildRequest { source: reqwest::Error },
+    #[error(
+        external,
+        transience = crate::error::reqwest_transience,
+        "The STAC request to '{url}' failed"
+    )]
+    Http {
+        url: RedactedUrl,
+        source: reqwest::Error,
+    },
     #[error(
         internal,
         "STAC request coordinator stopped before completing the request"
@@ -736,8 +754,11 @@ impl StacClientError {
     /// HTTP status reported by the server, if this failure has one.
     pub(crate) fn status(&self) -> Option<reqwest::StatusCode> {
         match self {
-            Self::Http { source } => source.status(),
-            Self::CoordinatorStopped
+            Self::Http { source, .. } => source.status(),
+            Self::BuildHttpClient { .. }
+            | Self::InvalidApiUrl { .. }
+            | Self::BuildRequest { .. }
+            | Self::CoordinatorStopped
             | Self::RegistryFull
             | Self::RequestNotReplayable
             | Self::InvalidRateLimitTiming => None,
@@ -751,8 +772,8 @@ impl StacClient {
         client: reqwest::Client,
         stac_api_url: &str,
         request_registry: StacRequestRegistry,
-    ) -> crate::error::Result<Self> {
-        let origin = Url::parse(stac_api_url)?;
+    ) -> Result<Self, StacClientError> {
+        let origin = Url::parse(stac_api_url).context(InvalidApiUrl { url: stac_api_url })?;
         Ok(Self {
             client,
             origin,
@@ -798,7 +819,11 @@ impl StacClient {
         policy: &RetryPolicy,
         listener: &dyn ReadStatusListener,
     ) -> Result<T, StacClientError> {
-        let request = request.build()?;
+        let request = request
+            .build()
+            .map_err(reqwest::Error::without_url)
+            .context(BuildRequest)?;
+        let url = RedactedUrl::from(request.url());
         let channels = self
             .request_registry
             .shared(&self.origin, self.coordinator_authentication.as_ref())?;
@@ -825,7 +850,8 @@ impl StacClient {
                     RetryAction::Backoff
                 };
                 let result = async { reply.response?.error_for_status()?.json::<T>().await }.await;
-                (result.map_err(StacClientError::from), action)
+                let result = result.map_err(reqwest::Error::without_url);
+                (result.context(Http { url: url.clone() }), action)
             },
             &operation_name,
             policy,

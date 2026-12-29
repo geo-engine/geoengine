@@ -14,7 +14,8 @@ use crate::layers::listing::{
     LayerCollectionId, LayerCollectionProvider, ProviderCapabilities, SearchCapabilities,
 };
 use crate::processing_graphs::processing_graph::ProcessingGraph;
-use crate::util::postgres::DatabaseConnectionConfig;
+use crate::util::http::{RemoteRequestError, fetch_json, join_url};
+use crate::util::postgres::{DatabaseConnectionConfig, DbError};
 use async_trait::async_trait;
 use bb8_postgres::PostgresConnectionManager;
 use bb8_postgres::bb8::Pool;
@@ -27,6 +28,8 @@ use geoengine_datatypes::primitives::{
     FeatureDataType, Measurement, RasterQueryRectangle, VectorQueryRectangle,
 };
 use geoengine_datatypes::spatial_reference::SpatialReference;
+use geoengine_error::classified_error;
+use geoengine_macros::db_action;
 use geoengine_operators::engine::{
     StaticMetaData, TypedOperator, VectorColumnInfo, VectorOperator,
 };
@@ -41,12 +44,37 @@ use geoengine_operators::{
 };
 use reqwest::{Client, header};
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
 use url::Url;
 use uuid::Uuid;
+
+/// Errors of the `GFBio` collections data connector.
+#[classified_error(module = gfbio_collections_error, strict)]
+pub enum GfbioCollectionsError {
+    #[error(wrapping, "Cannot load the GFBio collection '{collection}'")]
+    LoadCollection {
+        collection: String,
+        source: RemoteRequestError,
+    },
+    #[error(wrapping, "Cannot connect to the GFBio ABCD database")]
+    Connect { source: DbError },
+    #[error(
+        wrapping,
+        "Cannot resolve the surrogate key of the GFBio ABCD dataset '{dataset}'"
+    )]
+    ResolveSurrogateKey { dataset: String, source: DbError },
+    #[error(
+        wrapping,
+        "Cannot load the meta data of the GFBio ABCD dataset '{dataset}'"
+    )]
+    LoadMetaData { dataset: String, source: DbError },
+    #[error(wrapping, "Cannot load the provenance of the GFBio data {data:?}")]
+    LoadProvenance { data: DataId, source: DbError },
+}
 
 pub const GFBIO_COLLECTIONS_PROVIDER_ID: DataProviderId =
     DataProviderId::from_u128(0xf64e_2d5b_3b80_476a_83f5_c330_956b_2909);
@@ -288,6 +316,7 @@ impl fmt::Display for LayerStatus {
 }
 
 impl GfbioCollectionsDataProvider {
+    #[db_action(gfbio_collections_error::Connect)]
     async fn new(
         name: String,
         description: String,
@@ -318,27 +347,31 @@ impl GfbioCollectionsDataProvider {
         Err(ProviderDoesNotSupportBrowsing)
     }
 
+    async fn fetch_collection(
+        &self,
+        collection: &str,
+    ) -> Result<CollectionResponse, RemoteRequestError> {
+        let url = join_url(
+            &self.collection_api_url,
+            &format!("collections/{collection}/"),
+        )?;
+        let request = Client::new()
+            .get(url)
+            .header(header::AUTHORIZATION, &self.collection_api_auth_token)
+            .header(header::ACCEPT, "application/json");
+        fetch_json(request).await
+    }
+
     async fn get_collection(
         &self,
         collection: &str,
         offset: u32,
         limit: u32,
     ) -> Result<LayerCollection> {
-        let client = Client::new();
-
-        let response = client
-            .get(
-                self.collection_api_url
-                    .join(&format!("collections/{collection}/"))?,
-            )
-            .header(header::AUTHORIZATION, &self.collection_api_auth_token)
-            .header(header::ACCEPT, "application/json")
-            .send()
-            .await?
-            .text()
-            .await?;
-
-        let response: CollectionResponse = serde_json::from_str(&response)?;
+        let response = self
+            .fetch_collection(collection)
+            .await
+            .context(gfbio_collections_error::LoadCollection { collection })?;
 
         let items = response
             .set
@@ -448,6 +481,9 @@ impl GfbioCollectionsDataProvider {
         })
     }
 
+    #[db_action(
+        with = || gfbio_collections_error::ResolveSurrogateKey { dataset: dataset_id.to_string() }
+    )]
     async fn get_surrogate_key_for_gfbio_dataset(&self, dataset_id: &str) -> Result<i32> {
         let conn = self.pool.get().await?;
 
@@ -466,6 +502,9 @@ impl GfbioCollectionsDataProvider {
         Ok(row.get(0))
     }
 
+    #[db_action(
+        with = || gfbio_collections_error::LoadMetaData { dataset: abcd_dataset_id.to_string() }
+    )]
     async fn create_gfbio_loading_info(
         &self,
         abcd_dataset_id: &str,
@@ -543,7 +582,7 @@ impl GfbioCollectionsDataProvider {
                 bbox: None,
             },
             phantom: PhantomData,
-        }))
+        }) as Box<dyn MetaData<_, _, _>>)
     }
 
     async fn create_pangaea_loading_info(
@@ -557,17 +596,10 @@ impl GfbioCollectionsDataProvider {
 
         let client = reqwest::Client::new();
 
-        let pmd: PangaeaMetaData = client
-            .get(format!(
-                "{}/{}?format=metadata_jsonld",
-                self.pangaea_url, doi
-            ))
-            .send()
+        let url = format!("{}/{doi}", self.pangaea_url);
+        let pmd = PangaeaMetaData::load(&client, &url, doi)
             .await
-            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?
-            .json()
-            .await
-            .map_err(crate::datasets::external::pangaea::reqwest_loading_info_error)?;
+            .map_err(crate::datasets::external::pangaea::loading_info_error)?;
 
         let smd = pmd
             .get_ogr_metadata(&client, self.cache_ttl)
@@ -706,6 +738,7 @@ impl LayerCollectionProvider for GfbioCollectionsDataProvider {
 
 #[async_trait]
 impl DataProvider for GfbioCollectionsDataProvider {
+    #[db_action(with = || gfbio_collections_error::LoadProvenance { data: id.clone() })]
     async fn provenance(&self, id: &DataId) -> Result<ProvenanceOutput> {
         let external_id = id.external().ok_or(crate::error::Error::InvalidDataId)?;
         let gfbio_id = GfBioCollectionId::from_str(&external_id.layer_id.0)?;
@@ -740,15 +773,15 @@ impl DataProvider for GfbioCollectionsDataProvider {
                 let doi = dataset
                     .strip_prefix("oai:pangaea.de:doi:")
                     .ok_or(crate::error::Error::InvalidLayerId)?;
-                PangaeaDataProvider::get_provenance(
+                Ok(PangaeaDataProvider::get_provenance(
                     &reqwest::Client::new(),
                     &self.pangaea_url,
                     id,
                     doi,
                 )
-                .await
+                .await?)
             }
-            _ => Err(crate::error::Error::InvalidDataId),
+            _ => Err(crate::error::Error::InvalidDataId.into()),
         }
     }
 }

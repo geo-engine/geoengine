@@ -20,7 +20,6 @@ use crate::{
     quota::ComputationId,
 };
 use geoengine_datatypes::{
-    error::BoxedResultExt,
     primitives::{BandSelection, CacheHint, RasterQueryRectangle, TimeInterval},
     raster::{GridBoundingBox2D, GridShape2D},
     util::Identifier,
@@ -37,6 +36,7 @@ use geoengine_operators::{
     },
 };
 use serde::Serialize;
+use snafu::ResultExt;
 use std::collections::HashSet;
 use tracing::{Instrument, debug_span};
 
@@ -387,7 +387,7 @@ pub async fn tile_on_grid<T>(
         )
         .instrument(debug_span!("initialize_warp"))
         .await
-        .boxed_context(error::InitializingProcessingGraph)?;
+        .context(error::InitializingProcessingGraph)?;
 
     let grid_bounds = tms_spec.tile_grid_bbox(
         &wrapped
@@ -499,7 +499,7 @@ async fn create_query_processor_and_query_context<C: SessionContext>(
 
     let query_processor = initialized_operator
         .query_processor()
-        .boxed_context(error::InitializingProcessingGraph)?;
+        .context(error::InitializingProcessingGraph)?;
 
     Ok((query_processor, query_ctx, computation_id))
 }

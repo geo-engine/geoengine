@@ -10,13 +10,13 @@ use crate::{
     quota::ComputationId,
 };
 use geoengine_datatypes::{
-    error::BoxedResultExt,
     primitives::{
         BandSelection, RasterQueryRectangle, SpatialPartition2D, TimeInterval, VectorQueryRectangle,
     },
     util::Identifier,
 };
 use geoengine_operators::engine::{ExecutionContext, ProcessingGraphOperatorPath};
+use snafu::ResultExt;
 
 /// Initializes a raster processing graph and starts streaming the tiles within `spatial_bounds`
 pub async fn raster_stream<C: SessionContext>(
@@ -32,7 +32,7 @@ pub async fn raster_stream<C: SessionContext>(
         .await?
         .operator
         .get_raster()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeRaster)?;
+        .context(error::ProcessingGraphMustBeOfTypeRaster)?;
 
     let execution_context = ctx.execution_context()?;
 
@@ -71,7 +71,7 @@ pub async fn vector_stream<C: SessionContext>(
         .await?
         .operator
         .get_vector()
-        .boxed_context(error::ProcessingGraphMustBeOfTypeVector)?;
+        .context(error::ProcessingGraphMustBeOfTypeVector)?;
 
     WebsocketStreamTask::new_vector::<C>(
         operator,

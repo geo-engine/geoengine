@@ -1,7 +1,9 @@
 //! This module provides tools to load
 //! and parse meta-data for a pangaea dataset
 
+use crate::datasets::external::pangaea::{PangaeaError, pangaea_error};
 use crate::error::Error;
+use crate::util::http::{fetch_json, fetch_stream};
 use futures::StreamExt;
 use geoengine_datatypes::collections::VectorDataType;
 use geoengine_datatypes::primitives::CacheTtlSeconds;
@@ -19,9 +21,9 @@ use reqwest::Client;
 use serde::de;
 use serde::de::Unexpected;
 use serde::{Deserialize, Serialize};
+use snafu::ResultExt;
 use std::collections::HashMap;
 use std::fmt;
-use std::io::ErrorKind;
 use std::path::PathBuf;
 use url::Url;
 
@@ -39,6 +41,14 @@ pub struct PangaeaMetaData {
 }
 
 impl PangaeaMetaData {
+    /// Loads the metadata of the dataset `doi` from its `url` on a PANGAEA server.
+    pub async fn load(client: &Client, url: &str, doi: &str) -> Result<Self, PangaeaError> {
+        let request = client.get(format!("{url}?format=metadata_jsonld"));
+        fetch_json(request)
+            .await
+            .context(pangaea_error::LoadMetadata { doi })
+    }
+
     /// Retrieves the link to the TSV file for the dataset
     fn get_tsv_file(&self) -> Option<&Distribution> {
         self.distributions
@@ -154,8 +164,11 @@ impl PangaeaMetaData {
         }
     }
 
-    async fn begin_of_data(client: &Client, url: &str) -> Result<usize, Error> {
-        let mut stream = client.get(url).send().await?.bytes_stream();
+    async fn begin_of_data(client: &Client, url: &str) -> Result<usize, PangaeaError> {
+        let (url, response) = fetch_stream(client.get(url))
+            .await
+            .context(pangaea_error::LoadTsv)?;
+        let mut stream = response.bytes_stream();
         let mut state = TSVParseState::Initial;
         let mut buf = Vec::new();
 
@@ -163,17 +176,13 @@ impl PangaeaMetaData {
             state = match state.proceed(&mut buf) {
                 TSVParseState::MoreData(s) => match stream.next().await {
                     Some(bytes) => {
-                        buf.append(&mut bytes?.to_vec());
+                        let bytes = bytes
+                            .map_err(reqwest::Error::without_url)
+                            .context(pangaea_error::ReadTsv { url: url.clone() })?;
+                        buf.extend_from_slice(&bytes);
                         s.proceed(&mut buf)
                     }
-                    _ => {
-                        return Err(Error::Io {
-                            source: std::io::Error::new(
-                                ErrorKind::UnexpectedEof,
-                                "End of Pangea TSV reached unexpectedly.",
-                            ),
-                        });
-                    }
+                    None => return pangaea_error::UnexpectedEndOfTsv { url }.fail(),
                 },
                 TSVParseState::DataStart(idx) => {
                     return Ok(idx);

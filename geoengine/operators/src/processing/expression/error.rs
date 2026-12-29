@@ -85,7 +85,7 @@ pub enum LinkExpressionError {
         source: crate::util::SpawnedTaskError,
     },
 
-    #[error(internal, no_context, "Could not wait for a free compilation slot")]
+    #[error(internal, "Could not wait for a free compilation slot")]
     CompilationSlot { source: tokio::sync::AcquireError },
 }
 

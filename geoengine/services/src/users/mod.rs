@@ -11,4 +11,6 @@ pub(super) use oidc::{DefaultJsonWebKeySet, DefaultProviderMetadata, OidcTokens,
 pub(crate) use postgres_userdb::oidc_access_token_of_session;
 pub use session::{UserInfo, UserSession};
 pub use user::{User, UserCredentials, UserId, UserRegistration};
-pub use userdb::{RoleDb, RoleDbError, SessionTokenStore, StoredOidcTokens, UserAuth, UserDb};
+pub use userdb::{
+    RoleDb, RoleDbError, SessionTokenStore, StoredOidcTokens, UserAuth, UserDb, UserDbError,
+};

@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
+use crate::util::http::{RedactedUrl, RemoteRequestError, fetch_json};
 use crate::util::join_base_url_and_path;
 
 use super::{Result, WildliveError, error};
-use geoengine_datatypes::error::BoxedResultExt;
 use oauth2::{
     AccessToken, AuthorizationCode, ClientId, ClientSecret, EndpointNotSet, ExtraTokenFields,
     PkceCodeVerifier, RedirectUrl, RefreshToken, StandardErrorResponse, StandardTokenResponse,
@@ -19,6 +19,7 @@ use openidconnect::{
         CoreTokenType,
     },
 };
+use snafu::ResultExt;
 use url::Url;
 
 #[derive(Debug, serde::Deserialize)]
@@ -53,19 +54,12 @@ impl TokenResponse {
 
         let user = response
             .id_token()
-            .ok_or(WildliveError::Oidc {
-                info: "missing ID token in response",
-                source: Box::new(openidconnect::ClaimsVerificationError::Unsupported(
-                    "ID token is missing".to_string(),
-                )),
-            })?
+            .ok_or(WildliveError::MissingIdToken)?
             .claims(id_token_verifier, |_n: Option<&Nonce>| {
                 // we just want the username for display purposes, so we skip nonce verification
                 Ok(())
             })
-            .boxed_context(error::Oidc {
-                info: "failed to extract user from ID token",
-            })?
+            .context(error::IdTokenClaims)?
             .preferred_username()
             .map(|e| e.to_string());
 
@@ -114,6 +108,14 @@ type WildliveClient<
     HasUserInfoUrl,
 >;
 
+/// The URL `path` relative to the URL of the OIDC `issuer`.
+fn issuer_url(issuer: &Url, path: &str) -> Result<Url> {
+    join_base_url_and_path(issuer, path).context(error::IssuerUrl {
+        issuer: RedactedUrl::from(issuer),
+        path,
+    })
+}
+
 pub async fn retrieve_access_and_refresh_token(
     http_client: &reqwest::Client,
     wildlive_config: &crate::config::WildliveOidc,
@@ -121,10 +123,10 @@ pub async fn retrieve_access_and_refresh_token(
 ) -> Result<TokenResponse> {
     let client_id = ClientId::new(wildlive_config.client_id.clone());
 
-    let token_url = TokenUrl::from_url(
-        join_base_url_and_path(&wildlive_config.issuer, "protocol/openid-connect/token")
-            .map_err(|source| WildliveError::InvalidUrl { source })?,
-    );
+    let token_url = TokenUrl::from_url(issuer_url(
+        &wildlive_config.issuer,
+        "protocol/openid-connect/token",
+    )?);
 
     // TODO: cache the jwks to not fetch it every time
     let jwks = retrieve_jwks(http_client, &wildlive_config.issuer).await?;
@@ -148,17 +150,19 @@ pub async fn retrieve_access_and_refresh_token(
         &refresh_token_request
             .request_async(http_client)
             .await
-            .boxed_context(error::AuthKeyInvalid)?,
+            .context(error::AuthKeyInvalid {
+                issuer: &wildlive_config.issuer,
+            })?,
         &id_token_verifier,
     )
 }
 
 pub async fn retrieve_jwks(
     http_client: &reqwest::Client,
-    issuer_url: &Url,
+    issuer: &Url,
 ) -> Result<CoreJsonWebKeySet> {
-    let jwks_url = join_base_url_and_path(issuer_url, "protocol/openid-connect/certs")
-        .map_err(|source| WildliveError::InvalidUrl { source })?;
+    let jwks_url = issuer_url(issuer, "protocol/openid-connect/certs")?;
+    let url = RedactedUrl::from(&jwks_url);
 
     // let provider_metadata = CoreProviderMetadata::discover_async(issuer_url, &http_client).await?;
     // Ok(provider_metadata.jwks())
@@ -167,9 +171,7 @@ pub async fn retrieve_jwks(
 
     JsonWebKeySet::fetch_async(&jwks_url, http_client)
         .await
-        .boxed_context(error::Oidc {
-            info: "fetching JWKS failed",
-        })
+        .context(error::FetchJwks { url })
 }
 
 pub async fn retrieve_wildlive_tokens(
@@ -181,10 +183,10 @@ pub async fn retrieve_wildlive_tokens(
     broker_provider: &str,
 ) -> Result<TokenResponse> {
     let client_id = ClientId::new(local_config.client_id.clone());
-    let token_url = TokenUrl::from_url(
-        join_base_url_and_path(&local_config.issuer, "protocol/openid-connect/token")
-            .map_err(|source| WildliveError::InvalidUrl { source })?,
-    );
+    let token_url = TokenUrl::from_url(issuer_url(
+        &local_config.issuer,
+        "protocol/openid-connect/token",
+    )?);
     // Step 1: Exchange code for tokens at local OIDC provider
 
     let jwks = retrieve_jwks(http_client, &local_config.issuer).await?;
@@ -208,10 +210,11 @@ pub async fn retrieve_wildlive_tokens(
         .set_pkce_verifier(pkce_verifier)
         .set_redirect_uri(Cow::Owned(RedirectUrl::from_url(redirect_uri)));
 
-    let token_response = token_request
-        .request_async(http_client)
-        .await
-        .boxed_context(error::AuthKeyInvalid)?;
+    let token_response = token_request.request_async(http_client).await.context(
+        error::ExchangeAuthorizationCode {
+            issuer: &local_config.issuer,
+        },
+    )?;
 
     // Step 2: Access tokens for wildlive OIDC provider using the access token from step 1
 
@@ -234,26 +237,23 @@ pub async fn retrieve_brokered_wildlive_tokens(
     broker_provider: &str,
     local_access_token: &AccessToken,
 ) -> Result<TokenResponse> {
-    let broker_url =
-        join_base_url_and_path(local_issuer, &format!("broker/{broker_provider}/token"))
-            .map_err(|source| WildliveError::InvalidUrl { source })?;
+    let broker_url = issuer_url(local_issuer, &format!("broker/{broker_provider}/token"))?;
 
-    http_client
+    let request = http_client
         .get(broker_url)
         .bearer_auth(local_access_token.secret())
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .boxed_context(error::Oidc {
-            info: "request to broker failed",
-        })?
-        .error_for_status()
-        .boxed_context(error::Oidc {
-            info: "broker refused to hand out the tokens",
-        })?
-        .json::<TokenResponse>()
-        .await
-        .boxed_context(error::AuthKeyInvalid)
+        .header("Accept", "application/json");
+
+    fetch_json(request).await.map_err(|source| match source {
+        RemoteRequestError::ErrorStatus { .. } => WildliveError::BrokerRefusedTokens {
+            broker_provider: broker_provider.to_owned(),
+            source,
+        },
+        source => WildliveError::BrokerTokens {
+            broker_provider: broker_provider.to_owned(),
+            source,
+        },
+    })
 }
 
 /// A HTTP client for the token requests.
@@ -262,7 +262,7 @@ pub fn http_client() -> Result<reqwest::Client> {
         // Following redirects opens the client up to SSRF vulnerabilities.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .boxed_context(error::UnexpectedExecution)
+        .context(error::BuildHttpClient)
 }
 
 pub async fn retrieve_refresh_token_from_local_code(
@@ -363,5 +363,56 @@ mod tests {
 
         assert_ne!(response.refresh_token.secret(), "");
         assert!(response.user.is_some());
+    }
+
+    #[tokio::test]
+    async fn it_reports_that_the_broker_refused_the_tokens() {
+        let mock_server = httptest::Server::run();
+        let local_issuer = Url::parse(&mock_server.url_str("/realms/geoengine/"))
+            .expect("the URL of the test server should be valid");
+        mock_server.expect(
+            Expectation::matching(all_of![
+                matchers::request::method_path(
+                    "GET",
+                    "/realms/geoengine/broker/wildlive-portal/token"
+                ),
+                matchers::request::headers(matchers::contains((
+                    "authorization",
+                    "Bearer local-access"
+                ))),
+            ])
+            .respond_with(
+                status_code(400)
+                    .insert_header("content-type", "application/json")
+                    .body(r#"{"error":"invalid_token","errorMessage":"secret"}"#),
+            ),
+        );
+
+        let error = retrieve_brokered_wildlive_tokens(
+            &http_client().expect("the HTTP client should build"),
+            &local_issuer,
+            "wildlive-portal",
+            &AccessToken::new("local-access".into()),
+        )
+        .await
+        .expect_err("the broker should refuse the tokens");
+
+        assert!(
+            matches!(
+                &error,
+                WildliveError::BrokerRefusedTokens {
+                    broker_provider,
+                    source: RemoteRequestError::ErrorStatus { .. },
+                } if broker_provider == "wildlive-portal"
+            ),
+            "{error:?}"
+        );
+        let report = geoengine_error::ErrorReport::new(&error).to_string();
+        assert!(!report.contains("secret"), "{report}");
+        assert!(!report.contains("local-access"), "{report}");
+        assert_eq!(
+            geoengine_error::ClassifiedError::kind(&error),
+            geoengine_error::ErrorKind::External
+        );
     }
 }

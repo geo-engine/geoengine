@@ -1,6 +1,7 @@
-use super::error::LinkExpressionError;
+use super::error::{CompilationSlot, LinkExpressionError};
 use geoengine_expression::{ExpressionAst, ExpressionDependencies, LinkedExpression};
 use moka::future::Cache;
+use snafu::ResultExt;
 use std::{
     num::NonZeroUsize,
     path::PathBuf,
@@ -118,7 +119,8 @@ impl ExpressionEnvironment {
             .libraries
             .try_get_with(code.clone(), async {
                 let dependencies = self.0.dependencies().await?.clone();
-                let permit = self.0.compilations.clone().acquire_owned().await?;
+                let permit =
+                    (self.0.compilations.clone().acquire_owned().await).context(CompilationSlot)?;
                 let library = crate::util::spawn_blocking(move || {
                     // held until the compiler is done, even if the request gets cancelled
                     let _permit = permit;

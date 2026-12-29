@@ -9,6 +9,8 @@ use rayon::prelude::IntoParallelIterator;
 use std::sync::Arc;
 
 use super::FeatureCollection;
+use super::error;
+use snafu::ResultExt;
 
 /// This trait allows iterating over the geometries of a feature collection
 pub trait IntoGeometryIterator<'a> {
@@ -70,7 +72,8 @@ where
     GOut: Geometry + ArrowTyped,
 {
     fn replace_geometries(&self, geometries: Vec<GOut>) -> Result<FeatureCollection<GOut>> {
-        let geometries = GOut::from_vec(geometries)?;
+        let column = Self::GEOMETRY_COLUMN_NAME;
+        let geometries = GOut::from_vec(geometries).context(error::CreateColumn { column })?;
 
         Ok(FeatureCollection::<GOut>::new_from_internals(
             self.table_with_column(

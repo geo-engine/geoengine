@@ -3,6 +3,7 @@ use proj_sys::{
     PJ_PROJ_STRING_TYPE_PJ_PROJ_4, proj_as_proj_string, proj_as_projjson, proj_context_create,
     proj_context_destroy, proj_create, proj_destroy,
 };
+use snafu::ResultExt;
 use std::ffi::CString;
 use tracing::instrument;
 
@@ -13,6 +14,9 @@ use crate::{
     spatial_reference::{
         CoordinateProjection, CrsMetadata, CrsMetadataLookup, ProjJsonCrs, ProjJsonUnitKind,
         SpatialReference,
+        spatial_reference_error::{
+            ProjStringContainsNul, ProjectCoordinates, ReadAreaOfUse, ResolveProjDefinition,
+        },
     },
     util::{PositiveFiniteF64, Result},
 };
@@ -33,14 +37,14 @@ impl CoordinateProjection for ProjCoordinateProjector {
     #[instrument]
     fn from_known_srs(from: SpatialReference, to: SpatialReference) -> Result<Self> {
         let p = Proj::new_known_crs(&from.srs_string(), &to.srs_string(), None)
-            .map_err(|_| error::Error::NoCoordinateProjector { from, to })?;
+            .context(error::NoCoordinateProjector { from, to })?;
 
         Ok(ProjCoordinateProjector { from, to, p })
     }
 
     #[instrument(skip(self))]
     fn project_coordinate(&self, c: Coordinate2D) -> Result<Coordinate2D> {
-        self.p.convert(c).map_err(Into::into)
+        Ok(self.p.convert(c).context(self.projection_failed())?)
     }
 
     #[instrument(skip_all)]
@@ -51,7 +55,9 @@ impl CoordinateProjection for ProjCoordinateProjector {
         let c_ref = coords.as_ref();
 
         let mut cc = Vec::from(c_ref);
-        self.p.convert_array(&mut cc)?;
+        self.p
+            .convert_array(&mut cc)
+            .context(self.projection_failed())?;
 
         Ok(cc)
     }
@@ -66,6 +72,14 @@ impl CoordinateProjection for ProjCoordinateProjector {
 }
 
 impl ProjCoordinateProjector {
+    /// The context of a failed projection between the spatial references of this projector.
+    fn projection_failed(&self) -> ProjectCoordinates<SpatialReference, SpatialReference> {
+        ProjectCoordinates {
+            from: self.from,
+            to: self.to,
+        }
+    }
+
     // TODO: this uses the project bounds method of proj, which might produce other results then our current implementation.
     fn _project_bounds<B: AxisAlignedRectangle>(&self, bounds: B) -> Result<B> {
         let start_time: std::time::Instant = std::time::Instant::now();
@@ -76,7 +90,8 @@ impl ProjCoordinateProjector {
             bounds.upper_right().x,
             bounds.upper_right().y,
             21,
-        )?;
+        );
+        let x = x.context(self.projection_failed())?;
 
         tracing::trace!(
             "CoordinateProjection::project_coordinates Proj transform_bounds took {}",
@@ -143,13 +158,18 @@ pub struct ProjCrsMetadataProvider;
 
 impl CrsMetadataLookup for ProjCrsMetadataProvider {
     fn lookup(&self, def: SpatialReference) -> Result<CrsMetadata> {
-        let proj = Proj::new(&def.proj_string()?)
-            .map_err(|_| error::Error::ProjStringUnresolvable { spatial_ref: def })?;
+        let proj = Proj::new(&def.proj_string()?).context(ResolveProjDefinition {
+            spatial_reference: def,
+        })?;
 
         let area_of_use = match proj.area_of_use() {
-            Ok((area, _name)) => area,
             Err(proj::ProjError::UnknownAreaOfUse) => None,
-            Err(source) => return Err(error::Error::ProjInternal { source }),
+            area_of_use => {
+                let (area, _name) = area_of_use.context(ReadAreaOfUse {
+                    spatial_reference: def,
+                })?;
+                area
+            }
         };
         // an area of use across the antimeridian, with west > east, is no bounding box
         let area_of_use = area_of_use.and_then(|area| {
@@ -204,7 +224,9 @@ impl ProjDefinition {
     /// SQLite database.
     pub fn lookup(def: SpatialReference) -> Result<Self> {
         let unresolvable = || error::Error::ProjStringUnresolvable { spatial_ref: def };
-        let definition = CString::new(def.proj_string()?).map_err(|_| unresolvable())?;
+        let definition = CString::new(def.proj_string()?).context(ProjStringContainsNul {
+            spatial_reference: def,
+        })?;
 
         tracing::debug!(spatial_reference = %def, "resolving a spatial reference with PROJ");
 
@@ -372,6 +394,26 @@ mod tests {
 
         assert!(
             ProjDefinition::lookup(SpatialReference::from_str("IAU2000:49900").unwrap()).is_err()
+        );
+    }
+
+    #[test]
+    fn it_names_both_spatial_references_if_a_projection_fails() {
+        let projector = ProjCoordinateProjector::from_known_srs(
+            SpatialReference::epsg_4326(),
+            SpatialReference::from_str("EPSG:3857").unwrap(),
+        )
+        .unwrap();
+
+        let error = projector
+            .project_coordinate(Coordinate2D::new(0., 100.))
+            .unwrap_err();
+
+        assert_eq!(
+            geoengine_error::ErrorReport::new(&error).to_string(),
+            indoc::indoc! {"
+                Cannot project coordinates from EPSG:4326 to EPSG:3857
+                  1: The conversion failed with the following error: Invalid coordinate"}
         );
     }
 }

@@ -215,10 +215,11 @@ impl Web {
     /// The base address of the API of the server ending in a slash.
     /// Use this e.g. for generating links to API handlers by joining it with a relative path.
     pub fn api_url(&self) -> Result<Url> {
-        Ok(self.external_address.clone().unwrap_or(Url::parse(&format!(
-            "http://{}{}/",
-            self.bind_address, self.api_prefix
-        ))?))
+        if let Some(external_address) = &self.external_address {
+            return Ok(external_address.clone());
+        }
+        let url = format!("http://{}{}/", self.bind_address, self.api_prefix);
+        Url::parse(&url).context(error::InvalidServerUrl { url })
     }
 }
 

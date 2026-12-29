@@ -29,7 +29,6 @@ use datasets::{captures_dataset, project_stations_dataset, projects_dataset};
 use geoengine_datatypes::{
     collections::{GeoVectorDataType, VectorDataType},
     dataset::{DataId, DataProviderId, LayerId, NamedData},
-    error::BoxedResultExt,
     operations::image::RgbaColor,
     primitives::{
         CacheTtlSeconds, DateTime, Duration, FeatureDataType, Measurement, RasterQueryRectangle,
@@ -56,7 +55,8 @@ use request_auth::{
     AnonymousReason, CacheEntry, TokenCacheKey, WildliveAuthScope, WildliveRequestAuth,
     WildliveTokenCache,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use snafu::ResultExt;
 use std::convert::Infallible;
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -157,14 +157,12 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
         // So for now, we can omit using a namespace.
         let user = None;
 
-        let wildlive_config = config::get_config_element::<config::Wildlive>()
-            .boxed_context(error::MissingConfiguration)?;
+        let wildlive_config = required_config::<config::Wildlive>()?;
 
         Ok(Box::new(WildliveDataConnector {
             definition: *self,
             user,
-            local_oidc_config: config::get_config_element::<config::Oidc>()
-                .boxed_context(error::MissingConfiguration)?,
+            local_oidc_config: required_config::<config::Oidc>()?,
             token_cache: WildliveTokenCache::new(&wildlive_config.token_cache),
             wildlive_config,
             db: Arc::new(db),
@@ -216,10 +214,8 @@ impl<D: GeoEngineDb> DataProviderDefinition<D> for WildliveDataConnectorDefiniti
             return Ok(TypedDataProviderDefinition::WildliveDataConnectorDefinition(new));
         };
 
-        let local_config = config::get_config_element::<config::Oidc>()
-            .boxed_context(error::MissingConfiguration)?;
-        let wildlive_config = config::get_config_element::<config::Wildlive>()
-            .boxed_context(error::MissingConfiguration)?;
+        let local_config = required_config::<config::Oidc>()?;
+        let wildlive_config = required_config::<config::Wildlive>()?;
 
         let tokens = retrieve_refresh_token_from_local_code(
             local_config,
@@ -1191,12 +1187,16 @@ impl<D: GeoEngineDb> WildliveDataConnector<D> {
     }
 }
 
+/// The section `T` of the configuration of the server, which the `WildLIVE!` data connector needs.
+fn required_config<T: config::ConfigElement + DeserializeOwned>() -> Result<T> {
+    config::get_config_element::<T>().context(error::MissingConfiguration { section: T::KEY })
+}
+
 impl TryFrom<WildliveCollectionId> for LayerCollectionId {
     type Error = WildliveError;
 
     fn try_from(value: WildliveCollectionId) -> std::result::Result<Self, Self::Error> {
-        let string = serde_urlencoded::to_string(value)
-            .boxed_context(error::UnableToSerializeCollectionId)?;
+        let string = serde_urlencoded::to_string(value).context(error::SerializeCollectionId)?;
         Ok(LayerCollectionId(string))
     }
 }
@@ -1205,7 +1205,7 @@ impl TryFrom<LayerCollectionId> for WildliveCollectionId {
     type Error = WildliveError;
 
     fn try_from(value: LayerCollectionId) -> std::result::Result<Self, Self::Error> {
-        serde_urlencoded::from_str(&value.0).boxed_context(error::UnableToSerializeCollectionId)
+        serde_urlencoded::from_str(&value.0).context(error::ParseCollectionId { id: value.0 })
     }
 }
 
@@ -1213,8 +1213,7 @@ impl TryFrom<WildliveLayerId> for LayerId {
     type Error = WildliveError;
 
     fn try_from(value: WildliveLayerId) -> std::result::Result<Self, Self::Error> {
-        let string = serde_urlencoded::to_string(value)
-            .boxed_context(error::UnableToSerializeCollectionId)?;
+        let string = serde_urlencoded::to_string(value).context(error::SerializeLayerId)?;
         Ok(LayerId(string))
     }
 }
@@ -1223,7 +1222,7 @@ impl TryFrom<LayerId> for WildliveLayerId {
     type Error = WildliveError;
 
     fn try_from(value: LayerId) -> std::result::Result<Self, Self::Error> {
-        serde_urlencoded::from_str(&value.0).boxed_context(error::UnableToSerializeCollectionId)
+        serde_urlencoded::from_str(&value.0).context(error::ParseLayerId { id: value.0 })
     }
 }
 

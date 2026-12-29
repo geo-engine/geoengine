@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0037_rename_workflows_to_processing_graphs::Migration0037RenameWorkflowsToProcessingGraphs,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -20,7 +20,7 @@ impl Migration for Migration0038StacMaxConcurrentCellSearches {
         "0038_stac_max_concurrent_cell_searches".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!(
             "migration_0038_stac_max_concurrent_cell_searches.sql"
         ))

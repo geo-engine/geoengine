@@ -1,6 +1,6 @@
 use super::{
     NetCdfCf4DDatasetId, NetCdfCf4DProviderError, NetCdfEntity, NetCdfGroup, NetCdfOverview,
-    Result, determine_data_range_and_colorizer, error,
+    Result, determine_data_range_and_colorizer, error, error as netcdf_error,
     loading::{
         LayerCollectionIdFn, LayerCollectionParts, create_layer, create_layer_collection_from_parts,
     },
@@ -11,13 +11,14 @@ use crate::layers::{
     layer::{Layer, LayerCollection, LayerCollectionListOptions, ProviderLayerId},
     listing::LayerCollectionId,
 };
+use crate::util::postgres::{DbResult, deferred_write_transaction, readonly_transaction};
 use async_trait::async_trait;
 use bb8_postgres::{PostgresConnectionManager, bb8::PooledConnection};
 use geoengine_datatypes::{
     dataset::{DataProviderId, LayerId},
-    error::BoxedResultExt,
     primitives::TimeInstance,
 };
+use geoengine_macros::db_action;
 use geoengine_operators::source::GdalMetaDataList;
 use snafu::ResultExt;
 use std::sync::Arc;
@@ -92,55 +93,61 @@ where
     <Tls as MakeTlsConnect<Socket>>::TlsConnect: Send,
     <<Tls as MakeTlsConnect<Socket>>::TlsConnect as TlsConnect<Socket>>::Future: Send,
 {
+    #[db_action(with = || netcdf_error::LockOverviews { file: file_name.to_string() })]
     async fn lock_overview(&self, provider_id: DataProviderId, file_name: &str) -> Result<bool> {
-        lock_overview(get_connection!(self.conn_pool), provider_id, file_name).await
+        lock_overview(self.conn_pool.get().await?, provider_id, file_name).await
     }
 
+    #[db_action(with = || netcdf_error::UnlockOverviews { file: file_name.to_string() })]
     async fn unlock_overview(&self, provider_id: DataProviderId, file_name: &str) -> Result<()> {
-        unlock_overview(get_connection!(self.conn_pool), provider_id, file_name).await
+        unlock_overview(self.conn_pool.get().await?, provider_id, file_name).await
     }
 
+    #[db_action(with = || netcdf_error::CheckOverviews { file: file_name.to_string() })]
     async fn overviews_exist(&self, provider_id: DataProviderId, file_name: &str) -> Result<bool> {
-        overviews_exist(get_connection!(self.conn_pool), provider_id, file_name).await
+        overviews_exist(self.conn_pool.get().await?, provider_id, file_name).await
     }
 
+    #[db_action(with = || netcdf_error::StoreOverviews { file: metadata.file_name.clone() })]
     async fn store_overview_metadata(
         &self,
         provider_id: DataProviderId,
         metadata: &NetCdfOverview,
         loading_infos: Vec<LoadingInfoMetadata>,
     ) -> Result<()> {
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = deferred_write_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = deferred_write_transaction(&mut connection).await?;
 
         store_overview_metadata(transaction, provider_id, metadata, loading_infos).await
     }
 
+    #[db_action(with = || netcdf_error::RemoveStoredOverviews { file: file_name.to_string() })]
     async fn remove_overviews(&self, provider_id: DataProviderId, file_name: &str) -> Result<bool> {
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = deferred_write_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = deferred_write_transaction(&mut connection).await?;
 
         let res = remove_overviews(&transaction, provider_id, file_name).await;
 
-        transaction
-            .commit()
-            .await
-            .boxed_context(crate::datasets::external::netcdfcf::error::DatabaseTransaction)?;
+        transaction.commit().await?;
 
         res
     }
 
+    #[db_action(
+        with = || netcdf_error::LoadOverviewCollection { collection: config.collection.clone() }
+    )]
     async fn layer_collection<ID: LayerCollectionIdFn>(
         &self,
         config: NetCdfDatabaseListingConfig<'_>,
         id_fn: Arc<ID>,
     ) -> Result<Option<LayerCollection>> {
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = readonly_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = readonly_transaction(&mut connection).await?;
 
         layer_collection(transaction, config, id_fn).await
     }
 
+    #[db_action(with = || netcdf_error::LoadOverviewLayer { layer: layer_id.clone() })]
     async fn layer(
         &self,
         provider_id: DataProviderId,
@@ -149,8 +156,8 @@ where
         group_path: &[String],
         entity_id: usize,
     ) -> Result<Option<Layer>> {
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = readonly_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = readonly_transaction(&mut connection).await?;
 
         layer(
             transaction,
@@ -163,6 +170,9 @@ where
         .await
     }
 
+    #[db_action(
+        with = || netcdf_error::LoadOverviewLoadingInfo { file: file_name.to_string(), entity }
+    )]
     async fn loading_info(
         &self,
         provider_id: DataProviderId,
@@ -170,8 +180,8 @@ where
         group_path: &[String],
         entity: usize,
     ) -> Result<Option<GdalMetaDataList>> {
-        let mut connection = get_connection!(self.conn_pool);
-        let transaction = readonly_transaction!(connection);
+        let mut connection = self.conn_pool.get().await?;
+        let transaction = readonly_transaction(&mut connection).await?;
 
         loading_info(transaction, provider_id, file_name, group_path, entity).await
     }
@@ -198,59 +208,11 @@ where
     }
 }
 
-/// Gets a connection from the pool
-macro_rules! get_connection {
-    ($connection:expr) => {{
-        use snafu::ResultExt;
-        $connection
-            .get()
-            .await
-            .context(crate::datasets::external::netcdfcf::error::DatabaseConnection)?
-    }};
-}
-pub(crate) use get_connection;
-
-/// Starts a read-only snapshot-isolated transaction for a multiple read
-macro_rules! readonly_transaction {
-    ($connection:expr) => {{
-        use geoengine_datatypes::error::BoxedResultExt;
-        $connection
-            .build_transaction()
-            .read_only(true)
-            .deferrable(true) // get snapshot isolation
-            .start()
-            .await
-            .boxed_context(crate::datasets::external::netcdfcf::error::DatabaseTransaction)?
-    }};
-}
-pub(crate) use readonly_transaction;
-
-/// Starts a deferred write transaction
-macro_rules! deferred_write_transaction {
-    ($connection:expr) => {{
-        use geoengine_datatypes::error::BoxedResultExt;
-
-        let transaction = $connection
-            .transaction()
-            .await
-            .boxed_context(crate::datasets::external::netcdfcf::error::DatabaseTransaction)?;
-
-        // check constraints at the end to speed up insertions
-        transaction
-            .batch_execute("SET CONSTRAINTS ALL DEFERRED")
-            .await
-            .boxed_context(crate::datasets::external::netcdfcf::error::UnexpectedExecution)?;
-
-        transaction
-    }};
-}
-pub(crate) use deferred_write_transaction;
-
 pub(crate) async fn lock_overview<Tls>(
     connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<bool>
+) -> DbResult<bool, NetCdfCf4DProviderError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -270,8 +232,7 @@ where
         ",
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(updated_rows > 0)
 }
@@ -280,7 +241,7 @@ pub(crate) async fn unlock_overview<Tls>(
     connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<()>
+) -> DbResult<(), NetCdfCf4DProviderError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -298,8 +259,7 @@ where
         ",
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(())
 }
@@ -308,7 +268,7 @@ pub(crate) async fn overviews_exist<Tls>(
     connection: PooledConnection<'_, PostgresConnectionManager<Tls>>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<bool>
+) -> DbResult<bool, NetCdfCf4DProviderError>
 where
     Tls: MakeTlsConnect<Socket> + Clone + Send + Sync + 'static + std::fmt::Debug,
     <Tls as MakeTlsConnect<Socket>>::Stream: Send + Sync,
@@ -334,8 +294,7 @@ where
         ",
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .get::<_, bool>(0);
 
     Ok(exists)
@@ -346,7 +305,7 @@ pub(crate) async fn store_overview_metadata(
     provider_id: DataProviderId,
     metadata: &NetCdfOverview,
     loading_infos: Vec<LoadingInfoMetadata>,
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     if remove_overviews(&transaction, provider_id, &metadata.file_name).await? {
         tracing::debug!(
             "Removed {file_name} from the database before re-inserting the metadata",
@@ -388,10 +347,9 @@ pub(crate) async fn store_overview_metadata(
     )
     .await?;
 
-    transaction
-        .commit()
-        .await
-        .boxed_context(error::DatabaseTransactionCommit)
+    transaction.commit().await?;
+
+    Ok(())
 }
 
 pub(crate) async fn layer_collection<ID: LayerCollectionIdFn>(
@@ -404,7 +362,7 @@ pub(crate) async fn layer_collection<ID: LayerCollectionIdFn>(
         options,
     }: NetCdfDatabaseListingConfig<'_>,
     id_fn: Arc<ID>,
-) -> Result<Option<LayerCollection>> {
+) -> DbResult<Option<LayerCollection>, NetCdfCf4DProviderError> {
     let Some(overview_metadata) = overview_metadata(&transaction, provider_id, file_name).await?
     else {
         return Ok(None);
@@ -460,7 +418,7 @@ pub(crate) async fn layer(
     file_name: &str,
     group_path: &[String],
     entity_id: usize,
-) -> Result<Option<Layer>> {
+) -> DbResult<Option<Layer>, NetCdfCf4DProviderError> {
     let Some(overview_metadata) = overview_metadata(&transaction, provider_id, file_name).await?
     else {
         return Ok(None);
@@ -479,7 +437,7 @@ pub(crate) async fn layer(
 
     let (data_range, colorizer) =
         determine_data_range_and_colorizer(data_range, overview_metadata.colorizer)
-            .boxed_context(error::CannotCreateColorizer)?;
+            .context(error::CannotCreateColorizer)?;
 
     let time_steps: Vec<TimeInstance> = timestamps(&transaction, provider_id, file_name).await?;
 
@@ -511,7 +469,7 @@ pub(crate) async fn loading_info(
     file_name: &str,
     group_path: &[String],
     entity: usize,
-) -> Result<Option<GdalMetaDataList>> {
+) -> DbResult<Option<GdalMetaDataList>, NetCdfCf4DProviderError> {
     let Some(row) = transaction
         .query_opt(
             r#"
@@ -525,8 +483,7 @@ pub(crate) async fn loading_info(
         "#,
             &[&provider_id, &file_name, &group_path, &(entity as i64)],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
     else {
         return Ok(None);
     };
@@ -540,7 +497,7 @@ async fn overview_metadata(
     transaction: &Transaction<'_>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<Option<NetCdfOverviewMetadata>> {
+) -> DbResult<Option<NetCdfOverviewMetadata>, NetCdfCf4DProviderError> {
     let Some(row) = transaction
         .query_opt(
             r#"
@@ -566,8 +523,7 @@ async fn overview_metadata(
         "#,
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
     else {
         return Ok(None);
     };
@@ -593,7 +549,7 @@ async fn entity(
     provider_id: DataProviderId,
     file_name: &str,
     entity: usize,
-) -> Result<Option<NetCdfEntity>> {
+) -> DbResult<Option<NetCdfEntity>, NetCdfCf4DProviderError> {
     let Some(row) = transaction
         .query_opt(
             "
@@ -609,8 +565,7 @@ async fn entity(
             ",
             &[&provider_id, &file_name, &(entity as i64)],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
     else {
         return Ok(None);
     };
@@ -629,7 +584,7 @@ async fn entities(
     file_name: &str,
     offset: u32,
     limit: u32,
-) -> Result<impl Iterator<Item = NetCdfEntity> + use<>> {
+) -> DbResult<impl Iterator<Item = NetCdfEntity> + use<>, NetCdfCf4DProviderError> {
     let entities = transaction
         .query(
             "
@@ -651,8 +606,7 @@ async fn entities(
                 &i64::from(limit),
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .into_iter()
         .map(|row| NetCdfEntity {
             name: row.get("name"),
@@ -667,7 +621,7 @@ async fn group_metadata(
     provider_id: DataProviderId,
     file_name: &str,
     group_path: &[String],
-) -> Result<Option<NetCdfGroupMetadata>> {
+) -> DbResult<Option<NetCdfGroupMetadata>, NetCdfCf4DProviderError> {
     let Some(row) = transaction
         .query_opt(
             r#"
@@ -687,8 +641,7 @@ async fn group_metadata(
             "#,
             &[&provider_id, &file_name, &group_path],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
     else {
         return Ok(None);
     };
@@ -712,7 +665,7 @@ async fn subgroup_metadata(
     group_path: &[String],
     offset: u32,
     limit: u32,
-) -> Result<Vec<NetCdfGroupMetadata>> {
+) -> DbResult<Vec<NetCdfGroupMetadata>, NetCdfCf4DProviderError> {
     let subgroups = transaction
         .query(
             r#"
@@ -741,8 +694,7 @@ async fn subgroup_metadata(
                 &i64::from(limit),
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .into_iter()
         .map(|row| NetCdfGroupMetadata {
             name: row.get::<_, Vec<String>>("name").pop().unwrap_or_default(),
@@ -762,7 +714,7 @@ async fn data_range(
     provider_id: DataProviderId,
     file_name: &str,
     group_path: &[String],
-) -> Result<Option<DataRange>> {
+) -> DbResult<Option<DataRange>, NetCdfCf4DProviderError> {
     let Some(row) = transaction
         .query_opt(
             "
@@ -776,8 +728,7 @@ async fn data_range(
             ",
             &[&provider_id, &file_name, &group_path],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
     else {
         return Ok(None);
     };
@@ -791,7 +742,7 @@ async fn timestamps(
     transaction: &Transaction<'_>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<Vec<TimeInstance>> {
+) -> DbResult<Vec<TimeInstance>, NetCdfCf4DProviderError> {
     let timestamps = transaction
         .query(
             r#"
@@ -805,8 +756,7 @@ async fn timestamps(
             "#,
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?
+        .await?
         .into_iter()
         .map(|row| row.get("time"))
         .collect();
@@ -818,7 +768,7 @@ async fn insert_overview(
     transaction: &Transaction<'_>,
     provider_id: DataProviderId,
     metadata: &NetCdfOverview,
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     transaction
         .execute(
             "
@@ -856,8 +806,7 @@ async fn insert_overview(
                 &metadata.creator_institution,
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(())
 }
@@ -867,7 +816,7 @@ async fn insert_groups(
     provider_id: &DataProviderId,
     file_name: &str,
     groups: &[NetCdfGroup],
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     let group_statement = transaction
         .prepare_typed(
             "INSERT INTO ebv_provider_groups (
@@ -900,8 +849,7 @@ async fn insert_groups(
                 // we omit `data_type`
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     let mut group_stack = groups
         .iter()
@@ -929,8 +877,7 @@ async fn insert_groups(
                     &group.data_type,
                 ],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())
@@ -941,7 +888,7 @@ async fn insert_entities(
     provider_id: &DataProviderId,
     file_name: &str,
     entities: &[NetCdfEntity],
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     let entity_statement = transaction
         .prepare_typed(
             "INSERT INTO
@@ -963,8 +910,7 @@ async fn insert_entities(
                 tokio_postgres::types::Type::TEXT,
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     for entity in entities {
         transaction
@@ -972,8 +918,7 @@ async fn insert_entities(
                 &entity_statement,
                 &[provider_id, &file_name, &(entity.id as i64), &entity.name],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())
@@ -984,7 +929,7 @@ async fn insert_timestamps(
     provider_id: &DataProviderId,
     file_name: &str,
     time_steps: &[TimeInstance],
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     let timestamp_statement = transaction
         .prepare_typed(
             r#"INSERT INTO
@@ -1003,8 +948,7 @@ async fn insert_timestamps(
                 tokio_postgres::types::Type::INT8,
             ],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     for time_step in time_steps {
         transaction
@@ -1012,8 +956,7 @@ async fn insert_timestamps(
                 &timestamp_statement,
                 &[&provider_id, &file_name, &time_step],
             )
-            .await
-            .boxed_context(error::UnexpectedExecution)?;
+            .await?;
     }
 
     Ok(())
@@ -1024,7 +967,7 @@ async fn insert_loading_infos(
     provider_id: &DataProviderId,
     file_name: &str,
     loading_infos: &[LoadingInfoMetadata],
-) -> Result<()> {
+) -> DbResult<(), NetCdfCf4DProviderError> {
     let loading_info_stmt = transaction
         .prepare_typed(
             r#"
@@ -1049,8 +992,7 @@ async fn insert_loading_infos(
                 // we omit `GdalMetaDataList`
             ],
         )
-        .await
-        .boxed_context(error::CannotStoreLoadingInfo)?;
+        .await?;
 
     for loading_info in loading_infos {
         transaction
@@ -1064,8 +1006,7 @@ async fn insert_loading_infos(
                     &loading_info.meta_data,
                 ],
             )
-            .await
-            .boxed_context(error::CannotStoreLoadingInfo)?;
+            .await?;
     }
 
     Ok(())
@@ -1075,7 +1016,7 @@ pub(crate) async fn remove_overviews(
     transaction: &Transaction<'_>,
     provider_id: DataProviderId,
     file_name: &str,
-) -> Result<bool> {
+) -> DbResult<bool, NetCdfCf4DProviderError> {
     let removed_rows = transaction
         .execute(
             "
@@ -1087,12 +1028,12 @@ pub(crate) async fn remove_overviews(
             ",
             &[&provider_id, &file_name],
         )
-        .await
-        .boxed_context(error::UnexpectedExecution)?;
+        .await?;
 
     Ok(removed_rows > 0)
 }
 
+#[derive(Clone, Copy)]
 pub struct NetCdfDatabaseListingConfig<'a> {
     pub provider_id: DataProviderId,
     pub collection: &'a LayerCollectionId,

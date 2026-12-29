@@ -33,8 +33,10 @@ pub use crate::contexts::migrations::{
     migration_0046_wildlive_cache_auth_scope::Migration0046WildliveCacheAuthScope,
     migration_0047_ml_model_classes_and_dim_order::Migration0047MlModelClassesAndDimOrder,
 };
+pub(crate) use database_migration::setup_error;
 pub use database_migration::{
-    DatabaseVersion, Migration, MigrationResult, initialize_database, migrate_database,
+    DatabaseAddress, DatabaseSetupError, DatabaseVersion, Migration, MigrationResult,
+    initialize_database, migrate_database,
 };
 
 mod current_schema;

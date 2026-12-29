@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use crate::api::model::processing_graphs::{RasterOperator, VectorOperator};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -11,7 +12,7 @@ pub struct SingleRasterSource {
 }
 
 impl TryFrom<SingleRasterSource> for geoengine_operators::engine::SingleRasterSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: SingleRasterSource) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -29,7 +30,7 @@ pub struct SingleVectorSource {
 }
 
 impl TryFrom<SingleVectorSource> for geoengine_operators::engine::SingleVectorSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: SingleVectorSource) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -47,7 +48,7 @@ pub struct MultipleRasterSources {
 }
 
 impl TryFrom<MultipleRasterSources> for geoengine_operators::engine::MultipleRasterSources {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: MultipleRasterSources) -> Result<Self, Self::Error> {
         Ok(Self {
@@ -81,7 +82,7 @@ pub enum SingleRasterOrVectorOperator {
 impl TryFrom<SingleRasterOrVectorSource>
     for geoengine_operators::engine::SingleRasterOrVectorSource
 {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: SingleRasterOrVectorSource) -> Result<Self, Self::Error> {
         use geoengine_operators::util::input::RasterOrVectorOperator as OperatorsRasterOrVectorOperator;
@@ -109,7 +110,7 @@ pub struct SingleVectorMultipleRasterSources {
 impl TryFrom<SingleVectorMultipleRasterSources>
     for geoengine_operators::engine::SingleVectorMultipleRasterSources
 {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: SingleVectorMultipleRasterSources) -> Result<Self, Self::Error> {
         Ok(Self {

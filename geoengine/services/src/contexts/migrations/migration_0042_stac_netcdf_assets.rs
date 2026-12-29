@@ -1,7 +1,7 @@
 use super::database_migration::{DatabaseVersion, Migration};
 use crate::{
     contexts::migrations::migration_0041_non_zero_max_overview_level::Migration0041NonZeroMaxOverviewLevel,
-    error::Result,
+    error::Error, util::postgres::DbResult,
 };
 use async_trait::async_trait;
 use tokio_postgres::Transaction;
@@ -21,7 +21,7 @@ impl Migration for Migration0042StacNetcdfAssets {
         "0042_stac_netcdf_assets".into()
     }
 
-    async fn migrate(&self, tx: &Transaction<'_>) -> Result<()> {
+    async fn migrate(&self, tx: &Transaction<'_>) -> DbResult<(), Error> {
         tx.batch_execute(include_str!("migration_0042_stac_netcdf_assets.sql"))
             .await?;
         Ok(())

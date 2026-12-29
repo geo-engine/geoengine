@@ -10,7 +10,7 @@ mod quadtree;
 pub use aggregates::AttributeAggregateType;
 pub use operator::{
     AttributeAggregateDef, InitializedVisualPointClustering, VisualPointClustering,
-    VisualPointClusteringParams,
+    VisualPointClusteringError, VisualPointClusteringParams,
 };
 
 /// Compute a weighted mean using parts of Welford's incremental algorithm

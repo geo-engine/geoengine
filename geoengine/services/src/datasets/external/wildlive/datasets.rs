@@ -1,12 +1,10 @@
 use super::{Result, WildliveError, error};
+use crate::util::http::{RemoteRequestError, fetch_json, join_url};
 use chrono::{DateTime, Utc};
-use geoengine_datatypes::{
-    error::BoxedResultExt,
-    primitives::{BoundingBox2D, Coordinate2D},
-};
+use geoengine_datatypes::primitives::{BoundingBox2D, Coordinate2D};
 use oauth2::AccessToken;
-use serde::{Deserialize, Serialize};
-use snafu::OptionExt;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use snafu::{OptionExt, ResultExt};
 use std::collections::{BTreeMap, HashMap};
 use tracing::debug;
 use url::Url;
@@ -211,7 +209,7 @@ pub(super) async fn projects_dataset(
         features
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?;
+    .context(error::CreateProjectFeaturesTask)?;
 
     Ok(features)
 }
@@ -220,20 +218,20 @@ pub(super) async fn projects(
     api_endpoint: &Url,
     api_token: Option<&AccessToken>,
 ) -> Result<Vec<Project>> {
-    let mut url = api_endpoint.join("search")?;
-    url.query_pairs_mut()
-        .append_pair("query", "type:project")
-        .append_pair("pageNum", "0")
-        .append_pair("pageSize", PAGE_SIZE.to_string().as_str());
+    let search_projects = async {
+        let mut url = join_url(api_endpoint, "search")?;
+        url.query_pairs_mut()
+            .append_pair("query", "type:project")
+            .append_pair("pageNum", "0")
+            .append_pair("pageSize", PAGE_SIZE.to_string().as_str());
 
-    debug!(target: "Query", "{url}");
+        debug!(target: "Query", "{url}");
 
-    let mut request = reqwest::Client::new().get(url);
-    if let Some(token) = api_token {
-        request = request.bearer_auth(token.secret());
-    }
-
-    let response: QueryResults<Project> = request.send().await?.json().await?;
+        fetch::<QueryResults<Project>>(reqwest::Client::new().get(url), api_token).await
+    };
+    let response = search_projects.await.context(error::Search {
+        result_type: "project",
+    })?;
 
     Ok(response
         .results
@@ -247,18 +245,48 @@ pub(super) async fn project(
     api_token: Option<&AccessToken>,
     project_id: &str,
 ) -> Result<Project> {
-    let url = api_endpoint.join(&format!("objects/{project_id}"))?;
+    let load_project = async {
+        let url = join_url(api_endpoint, &format!("objects/{project_id}"))?;
 
-    debug!(target: "Query", "{url}");
+        debug!(target: "Query", "{url}");
 
-    let mut request = reqwest::Client::new().get(url);
-    if let Some(token) = api_token {
-        request = request.bearer_auth(token.secret());
-    }
+        fetch(reqwest::Client::new().get(url), api_token).await
+    };
+    load_project
+        .await
+        .context(error::LoadProject { project_id })
+}
 
-    let response: Project = request.send().await?.json().await?;
+/// Sends `request` to the `WildLIVE` API, authenticated with `api_token` if there is one, and
+/// deserializes the JSON of its response.
+async fn fetch<T: DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+    api_token: Option<&AccessToken>,
+) -> Result<T, RemoteRequestError> {
+    let request = match api_token {
+        Some(token) => request.bearer_auth(token.secret()),
+        None => request,
+    };
+    fetch_json(request).await
+}
 
-    Ok(response)
+/// Searches the `WildLIVE` API at `api_endpoint` for the `result_type` objects of `search`.
+async fn search<T: DeserializeOwned>(
+    api_endpoint: &Url,
+    api_token: Option<&AccessToken>,
+    search: &SearchRequest,
+    result_type: &'static str,
+) -> Result<QueryResults<T>> {
+    let body = serde_json::to_string(search).context(error::SerializeSearchRequest)?;
+
+    let send_search = async {
+        let url = join_url(api_endpoint, "search")?;
+
+        debug!(target: "Query", "{url}\n{}", search.query);
+
+        fetch(reqwest::Client::new().post(url).body(body), api_token).await
+    };
+    send_search.await.context(error::Search { result_type })
 }
 
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
@@ -311,7 +339,7 @@ pub(super) async fn project_stations_dataset(
         features
     })
     .await
-    .boxed_context(error::UnexpectedExecution)?;
+    .context(error::CreateStationFeaturesTask { project_id })?;
 
     Ok(features)
 }
@@ -344,24 +372,14 @@ where
     }
     query.push_str("\") AND type:StationSetup");
 
-    let url = api_endpoint.join("search")?;
-
-    debug!(target: "Query", "{url}");
-
-    let mut request =
-        reqwest::Client::new()
-            .post(url)
-            .body(serde_json::to_string(&SearchRequest {
-                query,
-                filter: Some(fields),
-                page_num: 0,
-                page_size: PAGE_SIZE,
-            })?);
-    if let Some(token) = api_token {
-        request = request.bearer_auth(token.secret());
-    }
-
-    let results: QueryResults<T> = request.send().await?.json().await?;
+    let search_request = SearchRequest {
+        query,
+        filter: Some(fields),
+        page_num: 0,
+        page_size: PAGE_SIZE,
+    };
+    let results: QueryResults<T> =
+        search(api_endpoint, api_token, &search_request, "StationSetup").await?;
     stations = results.results;
 
     Ok(stations.into_iter().map(QueryResultContent::into_content))
@@ -384,35 +402,25 @@ async fn image_objects(
     }
     query.push_str("\")");
 
-    let url = api_endpoint.join("search")?;
-
-    debug!(target: "Query", "{url}\n{query}");
-
-    let mut request =
-        reqwest::Client::new()
-            .post(url)
-            .body(serde_json::to_string(&SearchRequest {
-                query,
-                filter: Some(
-                    [
-                        "/id",
-                        "/content/id",
-                        "/content/captureTimeStamp",
-                        "/content/atStation",
-                        "/content/hasAnnotations",
-                        "/content/contentUrl",
-                    ]
-                    .map(ToString::to_string)
-                    .to_vec(),
-                ),
-                page_num: 0,
-                page_size: PAGE_SIZE,
-            })?);
-    if let Some(token) = api_token {
-        request = request.bearer_auth(token.secret());
-    }
-
-    let results: QueryResults<ImageObject> = request.send().await?.json().await?;
+    let search_request = SearchRequest {
+        query,
+        filter: Some(
+            [
+                "/id",
+                "/content/id",
+                "/content/captureTimeStamp",
+                "/content/atStation",
+                "/content/hasAnnotations",
+                "/content/contentUrl",
+            ]
+            .map(ToString::to_string)
+            .to_vec(),
+        ),
+        page_num: 0,
+        page_size: PAGE_SIZE,
+    };
+    let results: QueryResults<ImageObject> =
+        search(api_endpoint, api_token, &search_request, "ImageObject").await?;
     let images = results.results;
 
     Ok(images
@@ -473,7 +481,6 @@ async fn image_annotations(
         .map(AsRef::as_ref)
         .collect::<Vec<&str>>();
 
-    let url = api_endpoint.join("search")?;
     let mut annotations: Vec<Vec<QueryResultContent<Annotation>>> = Vec::new();
 
     while !annotation_ids.is_empty() {
@@ -482,31 +489,23 @@ async fn image_annotations(
             break;
         }
 
-        debug!(target: "Query", "{url}\n{query}");
-
-        let mut request = reqwest::Client::new()
-            .post(url.clone())
-            .body(serde_json::to_string(&SearchRequest {
-                query,
-                filter: Some(
-                    [
-                        "/id",
-                        "/content/id",
-                        "/content/hasTarget",
-                        "/content/hasBody",
-                    ]
-                    .map(ToString::to_string)
-                    .to_vec(),
-                ),
-                page_num: 0,
-                page_size: PAGE_SIZE,
-            })?);
-        if let Some(token) = &api_token {
-            request = request.bearer_auth(token.secret());
-        }
-
-        let reponse = request.send().await?;
-        let results: QueryResults<Annotation> = reponse.json().await?;
+        let search_request = SearchRequest {
+            query,
+            filter: Some(
+                [
+                    "/id",
+                    "/content/id",
+                    "/content/hasTarget",
+                    "/content/hasBody",
+                ]
+                .map(ToString::to_string)
+                .to_vec(),
+            ),
+            page_num: 0,
+            page_size: PAGE_SIZE,
+        };
+        let results: QueryResults<Annotation> =
+            search(api_endpoint, api_token, &search_request, "Annotation").await?;
         annotations.push(results.results);
     }
 
@@ -570,13 +569,19 @@ pub(super) async fn captures_dataset(
                 (String::new(), None, None)
             };
 
+        let capture_time_stamp =
+            image_object
+                .capture_time_stamp
+                .parse()
+                .context(error::InvalidCaptureTimeStamp {
+                    image_object: &image_object.id,
+                    time_stamp: &image_object.capture_time_stamp,
+                })?;
+
         captures.push(CaptureFeature {
             id: image_object.id,
             station_setup_id: image_object.station_setup_id,
-            capture_time_stamp: image_object
-                .capture_time_stamp
-                .parse()
-                .boxed_context(error::InvalidCaptureTimeStamp)?,
+            capture_time_stamp,
             accepted_name_usage_id,
             vernacular_name,
             scientific_name,

@@ -10,8 +10,10 @@ use crate::{
     },
     permissions::{Permission, PermissionDb, Role},
 };
-use geoengine_datatypes::{dataset::DatasetId, error::BoxedResultExt};
-use geoengine_error::ErrorReport;
+use geoengine_datatypes::dataset::DatasetId;
+use geoengine_error::{ErrorReport, classified_error};
+use serde::de::DeserializeOwned;
+use snafu::ResultExt;
 use std::{
     collections::HashMap,
     fs::{self, DirEntry, File},
@@ -21,6 +23,31 @@ use std::{
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+/// Errors while definitions are read from the files of a directory.
+#[classified_error(module = add_from_directory_error, strict)]
+pub enum AddFromDirectoryError {
+    #[error(internal, "Cannot open the definition file '{}'", path.display())]
+    OpenDefinition {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[error(internal, "Cannot parse the definition file '{}'", path.display())]
+    ParseDefinition {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+}
+
+/// Reads the JSON definition in the file of `entry`.
+fn read_definition<T: DeserializeOwned>(entry: &DirEntry) -> Result<T, AddFromDirectoryError> {
+    let path = entry.path();
+    let file =
+        File::open(&path).context(add_from_directory_error::OpenDefinition { path: &path })?;
+    serde_json::from_reader(BufReader::new(file))
+        .context(add_from_directory_error::ParseDefinition { path })
+}
+
 pub const UNSORTED_COLLECTION_ID: Uuid = Uuid::from_u128(0xffb2_dd9e_f5ad_427c_b7f1_c9a0_c7a0_ae3f);
 
 pub async fn add_layers_from_directory<L: LayerDb + PermissionDb>(db: &mut L, file_path: PathBuf) {
@@ -28,8 +55,7 @@ pub async fn add_layers_from_directory<L: LayerDb + PermissionDb>(db: &mut L, fi
         db: &mut L,
         entry: &DirEntry,
     ) -> Result<()> {
-        let def: LayerDefinition =
-            serde_json::from_reader(BufReader::new(File::open(entry.path())?))?;
+        let def: LayerDefinition = read_definition(entry)?;
 
         db.add_layer_with_id(
             &def.id,
@@ -52,10 +78,10 @@ pub async fn add_layers_from_directory<L: LayerDb + PermissionDb>(db: &mut L, fi
             Permission::Read,
         )
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
         db.add_permission(Role::anonymous_role_id(), def.id.clone(), Permission::Read)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .context(crate::error::PermissionDb)?;
 
         Ok(())
     }
@@ -99,9 +125,7 @@ pub async fn add_layer_collections_from_directory<
     file_path: PathBuf,
 ) {
     fn get_layer_collection_from_dir_entry(entry: &DirEntry) -> Result<LayerCollectionDefinition> {
-        Ok(serde_json::from_reader(BufReader::new(File::open(
-            entry.path(),
-        )?))?)
+        Ok(read_definition(entry)?)
     }
 
     async fn add_collection_to_db<L: LayerDb + PermissionDb>(
@@ -128,10 +152,10 @@ pub async fn add_layer_collections_from_directory<
             Permission::Read,
         )
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
         db.add_permission(Role::anonymous_role_id(), def.id.clone(), Permission::Read)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .context(crate::error::PermissionDb)?;
 
         for layer in &def.layers {
             db.add_layer_to_collection(layer, &def.id).await?;
@@ -217,8 +241,7 @@ pub async fn add_providers_from_directory<D: LayerProviderDb + PermissionDb + Ge
         db: &mut D,
         entry: &DirEntry,
     ) -> Result<()> {
-        let def: TypedDataProviderDefinition =
-            serde_json::from_reader(BufReader::new(File::open(entry.path())?))?;
+        let def: TypedDataProviderDefinition = read_definition(entry)?;
 
         db.add_layer_provider(def.clone()).await?;
 
@@ -227,10 +250,10 @@ pub async fn add_providers_from_directory<D: LayerProviderDb + PermissionDb + Ge
         // share with users
         db.add_permission(Role::registered_user_role_id(), id, Permission::Read)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .context(crate::error::PermissionDb)?;
         db.add_permission(Role::anonymous_role_id(), id, Permission::Read)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .context(crate::error::PermissionDb)?;
 
         Ok(())
     }
@@ -292,8 +315,7 @@ pub async fn add_datasets_from_directory<D: DatasetDb + PermissionDb>(
         db: &mut D,
         entry: &DirEntry,
     ) -> Result<()> {
-        let def: DatasetDefinition =
-            serde_json::from_reader(BufReader::new(File::open(entry.path())?))?;
+        let def: DatasetDefinition = read_definition(entry)?;
 
         let dataset_id: DatasetId = db
             .add_dataset(def.properties.clone(), def.meta_data.clone(), None)
@@ -306,11 +328,11 @@ pub async fn add_datasets_from_directory<D: DatasetDb + PermissionDb>(
             Permission::Read,
         )
         .await
-        .boxed_context(crate::error::PermissionDb)?;
+        .context(crate::error::PermissionDb)?;
 
         db.add_permission(Role::anonymous_role_id(), dataset_id, Permission::Read)
             .await
-            .boxed_context(crate::error::PermissionDb)?;
+            .context(crate::error::PermissionDb)?;
 
         Ok(())
     }

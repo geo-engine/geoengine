@@ -3,7 +3,7 @@ mod gdal_dataset_params;
 mod grid_and_properties;
 pub mod process_common;
 pub mod process_impl;
-mod process_pool;
+pub(crate) mod process_pool;
 pub mod reader;
 pub mod reader_mode;
 pub mod throttle;

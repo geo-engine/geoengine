@@ -1,3 +1,4 @@
+use crate::api::model::processing_graphs::error::ProcessingGraphConversionError;
 use crate::api::model::{
     datatypes::{Coordinate2D, NamedData},
     processing_graphs::{parameters::SpatialBoundsDerive, processing::StringOrNumberRange},
@@ -49,7 +50,7 @@ pub struct GdalSourceParameters {
 }
 
 impl TryFrom<GdalSource> for OperatorsGdalSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: GdalSource) -> Result<Self, Self::Error> {
         Ok(OperatorsGdalSource {
             params: OperatorsGdalSourceParameters {
@@ -75,7 +76,7 @@ pub struct MultiBandGdalSource {
 }
 
 impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
 
     fn try_from(value: MultiBandGdalSource) -> Result<Self, Self::Error> {
         Ok(OperatorsMultiBandGdalSource {
@@ -124,7 +125,7 @@ pub struct MockPointSourceParameters {
 }
 
 impl TryFrom<MockPointSource> for OperatorsMockPointSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: MockPointSource) -> Result<Self, Self::Error> {
         Ok(OperatorsMockPointSource {
             params: OperatorsMockPointSourceParameters {
@@ -180,7 +181,7 @@ pub struct AttributeFilter {
 }
 
 impl TryFrom<OgrSource> for OperatorsOgrSource {
-    type Error = anyhow::Error;
+    type Error = ProcessingGraphConversionError;
     fn try_from(value: OgrSource) -> Result<Self, Self::Error> {
         Ok(OperatorsOgrSource {
             params: geoengine_operators::source::OgrSourceParameters {

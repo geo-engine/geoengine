@@ -1,9 +1,10 @@
 use crs_definitions;
 use geodesy::{
-    coord::{AngularUnits, CoordinateTuple},
+    coord::{AngularUnits, CoordinateSet, CoordinateTuple},
     ctx::Context,
 };
 use geoengine_error::classified_error;
+use snafu::ResultExt;
 use strum::IntoStaticStr;
 
 use crate::{
@@ -14,18 +15,21 @@ use crate::{
 #[classified_error]
 #[derive(IntoStaticStr)]
 pub enum Error {
-    #[error(internal)]
-    Geodesy { source: geodesy::Error },
+    #[error(internal, "Cannot create the geodesy operation for EPSG:{code}")]
+    CreateOperation { code: u16, source: geodesy::Error },
+    #[error(
+        internal,
+        "Cannot transform coordinates from EPSG:{from} to EPSG:{to} with geodesy"
+    )]
+    TransformCoordinates {
+        from: u16,
+        to: u16,
+        source: geodesy::Error,
+    },
     #[error(invalid_input)]
     UnknownCrsCode { code: u32 },
     #[error(invalid_input)]
     UnknownCrsAuthority { authority: String },
-}
-
-impl From<geodesy::Error> for Error {
-    fn from(source: geodesy::Error) -> Self {
-        Error::Geodesy { source }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -108,17 +112,12 @@ impl GeodesyCoordinateProjector<geodesy::ctx::Minimal> {
         let source_proj_string = Self::pro4_string_modifications(source_crs, source_def.proj4);
         let target_proj_string = Self::pro4_string_modifications(target_crs, target_def.proj4);
 
-        let source_geodesy_string = geodesy::authoring::parse_proj(&source_proj_string)?;
-        let target_geodesy_string = geodesy::authoring::parse_proj(&target_proj_string)?;
-
-        tracing::trace!(
-            "Geodesy source / target string: {source_geodesy_string} / {target_geodesy_string}"
-        );
-
         let mut ctx = geodesy_ctx();
 
-        let source = ctx.op(&source_geodesy_string)?;
-        let target = ctx.op(&target_geodesy_string)?;
+        let source = create_operation(&mut ctx, &source_proj_string)
+            .context(CreateOperation { code: source_crs })?;
+        let target = create_operation(&mut ctx, &target_proj_string)
+            .context(CreateOperation { code: target_crs })?;
 
         let transformer = GeodesyCoordinateProjector {
             ctx,
@@ -144,10 +143,7 @@ impl GeodesyCoordinateProjector<geodesy::ctx::Minimal> {
         } else {
             [geodesy::coord::Coor2D::raw(coord.x, coord.y)]
         };
-        self.ctx
-            .apply(self.source, geodesy::Direction::Inv, &mut geodesy_coord)?;
-        self.ctx
-            .apply(self.target, geodesy::Direction::Fwd, &mut geodesy_coord)?;
+        self.transform_in_place(&mut geodesy_coord)?;
 
         let (x, y) = if self.target_latlon {
             geodesy_coord[0].to_degrees().xy()
@@ -160,6 +156,19 @@ impl GeodesyCoordinateProjector<geodesy::ctx::Minimal> {
 }
 
 impl<C: geodesy::ctx::Context> GeodesyCoordinateProjector<C> {
+    /// Transforms `coords` from the source to the target CRS in place.
+    fn transform_in_place(&self, coords: &mut dyn CoordinateSet) -> Result<(), Error> {
+        let mut transform = || {
+            self.ctx
+                .apply(self.source, geodesy::Direction::Inv, coords)?;
+            self.ctx.apply(self.target, geodesy::Direction::Fwd, coords)
+        };
+        let from = self.source_crs;
+        let to = self.target_crs;
+        transform().context(TransformCoordinates { from, to })?;
+        Ok(())
+    }
+
     pub fn transform_coords(&self, coords: &[Coordinate2D]) -> Result<Vec<Coordinate2D>, Error> {
         let mut geodesy_coords: Vec<geodesy::coord::Coor2D> = coords
             .iter()
@@ -172,10 +181,7 @@ impl<C: geodesy::ctx::Context> GeodesyCoordinateProjector<C> {
             }
         }
 
-        self.ctx
-            .apply(self.source, geodesy::Direction::Inv, &mut geodesy_coords)?;
-        self.ctx
-            .apply(self.target, geodesy::Direction::Fwd, &mut geodesy_coords)?;
+        self.transform_in_place(&mut geodesy_coords)?;
 
         if self.target_latlon {
             for c in &mut geodesy_coords {
@@ -190,6 +196,16 @@ impl<C: geodesy::ctx::Context> GeodesyCoordinateProjector<C> {
 
         transformed_coords
     }
+}
+
+/// Parses the proj string `proj_string` and creates its operation in `ctx`.
+fn create_operation(
+    ctx: &mut geodesy::ctx::Minimal,
+    proj_string: &str,
+) -> Result<geodesy::ctx::OpHandle, geodesy::Error> {
+    let definition = geodesy::authoring::parse_proj(proj_string)?;
+    tracing::trace!("Geodesy definition of {proj_string}: {definition}");
+    ctx.op(&definition)
 }
 
 pub fn geodesy_ctx() -> geodesy::ctx::Minimal {
