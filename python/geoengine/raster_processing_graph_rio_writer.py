@@ -42,7 +42,6 @@ class RasterProcessingGraphRioWriter:
 
     gdal_driver = "GTiff"
     rio_kwargs = {"tiled": True, "compress": "DEFLATE", "zlevel": 6}
-    tile_size = 512
 
     # pylint: disable=too-many-arguments,too-many-positional-arguments
     def __init__(
@@ -184,8 +183,8 @@ class RasterProcessingGraphRioWriter:
                     tile.geo_transform.x_min, tile.geo_transform.y_max
                 )
 
-                lr_tile_px_x = ul_tile_px_idx.x_idx + self.tile_size
-                lr_tile_px_y = ul_tile_px_idx.y_idx + self.tile_size
+                lr_tile_px_x = ul_tile_px_idx.x_idx + tile.size_x
+                lr_tile_px_y = ul_tile_px_idx.y_idx + tile.size_y
 
                 assert ul_tile_px_idx.x_idx < self.dataset_width, "The tile must intersect the dataset (a)"
                 assert ul_tile_px_idx.y_idx < self.dataset_height, "The tile must intersect the dataset (b)"
@@ -200,9 +199,8 @@ class RasterProcessingGraphRioWriter:
                 band_index = tile.band + 1
                 data = tile.to_numpy_data_array(self.no_data_value)
 
-                data_crop = data[crop_ul_y : self.tile_size + crop_lr_y, crop_ul_x : self.tile_size + crop_lr_x]
+                data_crop = data[crop_ul_y : tile.size_y + crop_lr_y, crop_ul_x : tile.size_x + crop_lr_x]
 
-                assert self.tile_size == tile.size_x == tile.size_y, "Tile size does not match the expected size"
                 window = rio.windows.Window(
                     ul_tile_px_idx.x_idx + crop_ul_x,
                     ul_tile_px_idx.y_idx + crop_ul_y,

@@ -302,6 +302,7 @@ mod test_util {
                 .unwrap(),
             },
             cache_ttl: None,
+            tile_size: None,
         };
         ctx.add_meta_data(dataset_id, dataset_name.clone(), Box::new(meta));
 

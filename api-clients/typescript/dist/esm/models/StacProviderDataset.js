@@ -49,6 +49,7 @@ export function StacProviderDatasetFromJSONTyped(json, ignoreDiscriminator) {
         'projection': json['projection'],
         'spatialGrid': SpatialGridDescriptorFromJSON(json['spatialGrid']),
         'bands': (json['bands'].map(StacProviderDatasetBandFromJSON)),
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 export function StacProviderDatasetToJSON(json) {
@@ -66,5 +67,6 @@ export function StacProviderDatasetToJSONTyped(value, ignoreDiscriminator = fals
         'projection': value['projection'],
         'spatialGrid': SpatialGridDescriptorToJSON(value['spatialGrid']),
         'bands': (value['bands'].map(StacProviderDatasetBandToJSON)),
+        'tileSize': value['tileSize'],
     };
 }

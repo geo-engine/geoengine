@@ -11,6 +11,7 @@ Name | Type
 `params` | [GdalDatasetParameters](GdalDatasetParameters.md)
 `resultDescriptor` | [RasterResultDescriptor](RasterResultDescriptor.md)
 `cacheTtl` | number
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -24,6 +25,7 @@ const example = {
   "params": null,
   "resultDescriptor": null,
   "cacheTtl": null,
+  "tileSize": null,
 } satisfies GdalMetaDataStatic
 
 console.log(example)

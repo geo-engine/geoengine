@@ -277,8 +277,10 @@ mod tests {
         execution_context: &ExecutionContextImpl<PostgresDb<NoTls>>,
         descriptor: &RasterResultDescriptor,
     ) -> GridShape2D {
-        let tiling_grid_definition =
-            descriptor.tiling_grid_definition(execution_context.tiling_specification());
+        let tiling_grid_definition = descriptor
+            .spatial_grid
+            .with_tile_size(execution_context.tiling_specification().tile_size)
+            .tiling_grid_definition();
 
         let tiling_strategy = tiling_grid_definition.generate_data_tiling_strategy();
 

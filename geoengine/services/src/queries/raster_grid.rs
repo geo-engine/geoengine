@@ -13,7 +13,7 @@ use geoengine_datatypes::{
         BandSelection, CacheHint, Coordinate2D, RasterQueryRectangle, SpatialPartition2D,
         SpatialResolution, TimeInterval,
     },
-    raster::{GridBoundingBox2D, GridIntersection, TilingSpecification},
+    raster::{GridBoundingBox2D, GridIntersection, GridSize},
     spatial_reference::SpatialReference,
     util::Identifier,
 };
@@ -55,9 +55,9 @@ pub enum RasterEncoding {
         height: u32,
         colorizer: RasterColorizer,
     },
-    /// The query's bands as `GeoTIFF`, at most `[wcs] tile_limit` tiles. Unlike a PNG it has no
-    /// requested size: its pixels are the query's grid, i.e. `bounds` at `resolution`. Resampled
-    /// with nearest neighbour, so that the values are values of the data.
+    /// The query's bands as `GeoTIFF`, at most the pixels of `[wcs] tile_limit` service tiles.
+    /// Unlike a PNG it has no requested size: its pixels are the query's grid, i.e. `bounds` at
+    /// `resolution`. Resampled with nearest neighbour, so that the values are values of the data.
     GeoTiff {
         no_data_value: Option<f64>,
         /// The order of the query's bands in the `GeoTIFF`; `None` keeps the ascending order of the stream
@@ -87,14 +87,13 @@ pub async fn raster_grid<C: SessionContext>(
     encoding: impl FnOnce(&RasterResultDescriptor) -> RasterEncoding,
 ) -> Result<(Vec<u8>, CacheHint, ComputationId)> {
     let execution_context = ctx.execution_context()?;
-    let tiling_spec = execution_context.tiling_specification();
 
     let (wrapped, encoding) = load_on_grid(&ctx, &query, encoding, &execution_context).await?;
 
     let grid_bounds = wrapped
         .result_descriptor
         .spatial_grid_descriptor()
-        .tiling_grid_definition(tiling_spec)
+        .tiling_grid_definition()
         .tiling_spatial_grid_definition()
         .spatial_bounds_to_compatible_spatial_grid(query.bounds)
         .grid_bounds();
@@ -106,12 +105,7 @@ pub async fn raster_grid<C: SessionContext>(
         height,
         colorizer,
     } = &encoding
-        && misses_data(
-            &wrapped.result_descriptor,
-            tiling_spec,
-            grid_bounds,
-            query.time,
-        )
+        && misses_data(&wrapped.result_descriptor, grid_bounds, query.time)
     {
         let empty_image =
             create_empty_no_data_color_png_bytes(*width, *height, colorizer.no_data_color())?;
@@ -128,15 +122,7 @@ pub async fn raster_grid<C: SessionContext>(
     let processor = wrapped.initialized_operator.query_processor()?;
     let query_ctx = ctx.query_context(query.processing_graph, computation_id)?;
 
-    let (bytes, cache_hint) = encode(
-        processor,
-        query_rect,
-        query_ctx,
-        encoding,
-        query.crs,
-        tiling_spec,
-    )
-    .await?;
+    let (bytes, cache_hint) = encode(processor, query_rect, query_ctx, encoding, query.crs).await?;
 
     Ok((bytes, cache_hint, computation_id))
 }
@@ -188,7 +174,6 @@ async fn load_on_grid<C: SessionContext>(
 /// Whether the query lies outside the data in time or space, so the result is empty
 fn misses_data(
     result_descriptor: &RasterResultDescriptor,
-    tiling_spec: TilingSpecification,
     grid_bounds: GridBoundingBox2D,
     time: TimeInterval,
 ) -> bool {
@@ -199,7 +184,7 @@ fn misses_data(
 
     let intersects_space = result_descriptor
         .spatial_grid
-        .tiling_grid_definition(tiling_spec)
+        .tiling_grid_definition()
         .tiling_grid_bounds()
         .intersects(&grid_bounds);
 
@@ -220,10 +205,15 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
     query_ctx: Q,
     encoding: RasterEncoding,
     crs: SpatialReference,
-    tiling_spec: TilingSpecification,
 ) -> Result<(Vec<u8>, CacheHint)> {
     // cancellation is handled by the task that runs the query
     let not_canceled = Box::pin(futures::future::pending());
+    // read before `query_ctx` is moved: the limit counts the pixels of tiles of the service tile size
+    let service_tile_pixels = query_ctx
+        .tiling_specification()
+        .tile_size
+        .grid_shape()
+        .number_of_elements();
 
     let time = query_rect.time_interval();
 
@@ -257,9 +247,8 @@ pub(crate) async fn encode<Q: QueryContext + 'static>(
                         as_cog: false,
                         force_big_tiff: false,
                     },
-                    Some(get_config_element::<config::Wcs>()?.tile_limit),
+                    Some(get_config_element::<config::Wcs>()?.tile_limit * service_tile_pixels),
                     not_canceled,
-                    tiling_spec,
                 )
                 .await)??,
     })

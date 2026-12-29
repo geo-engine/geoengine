@@ -18,7 +18,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use geoengine_datatypes::primitives::{BandSelection, RasterQueryRectangle, SpatialResolution};
 use geoengine_datatypes::raster::{
-    Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D, TilingSpecification,
+    Grid2D, GridBoundingBox2D, GridShape2D, GridSize, Pixel, RasterTile2D,
 };
 use geoengine_error::classified_error;
 use num::Integer;
@@ -142,24 +142,23 @@ impl RasterOperator for NeighborhoodAggregate {
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let name = CanonicOperatorName::from(&self);
 
-        let tiling_specification = context.tiling_specification();
-
-        // dimensions must not be larger as the neighboring tiles
-        let dimensions = self.params.neighborhood.dimensions();
-        ensure!(
-            dimensions.axis_size_x() <= tiling_specification.tile_size.axis_size_x()
-                && dimensions.axis_size_y() <= tiling_specification.tile_size.axis_size_y(),
-            error::NeighborhoodTooLarge {
-                limit: tiling_specification.tile_size.grid_shape(),
-                actual: dimensions
-            }
-        );
-
         let initialized_source = self
             .sources
             .initialize_sources(path.clone(), context)
             .await?;
         let raster_source = initialized_source.raster;
+
+        // the same limit for all sources, whatever their tile size
+        let tile_size = context.tiling_specification().tile_size;
+        let dimensions = self.params.neighborhood.dimensions();
+        ensure!(
+            dimensions.axis_size_x() <= tile_size.axis_size_x()
+                && dimensions.axis_size_y() <= tile_size.axis_size_y(),
+            error::NeighborhoodTooLarge {
+                limit: tile_size.grid_shape(),
+                actual: dimensions
+            }
+        );
 
         let initialized_operator = InitializedNeighborhoodAggregate {
             name,
@@ -168,7 +167,6 @@ impl RasterOperator for NeighborhoodAggregate {
             result_descriptor: raster_source.result_descriptor().clone(),
             raster_source,
             neighborhood: self.params.neighborhood.try_into()?,
-            tiling_specification,
         };
 
         Ok(initialized_operator.boxed())
@@ -184,7 +182,6 @@ pub struct InitializedNeighborhoodAggregate {
     result_descriptor: RasterResultDescriptor,
     raster_source: Box<dyn InitializedRasterOperator>,
     neighborhood: Neighborhood,
-    tiling_specification: TilingSpecification,
 }
 
 #[async_trait::async_trait]
@@ -196,13 +193,11 @@ impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
             source_processor, p => match &self.params.aggregate_function  {
                 AggregateFunctionParams::Sum => NeighborhoodAggregateProcessor::<_,_, Sum>::new(
                         p,
-                        self.tiling_specification,
                         self.neighborhood.clone(),
                     ).boxed()
                     .into(),
                     AggregateFunctionParams::StandardDeviation => NeighborhoodAggregateProcessor::<_,_, StandardDeviation>::new(
                         p,
-                        self.tiling_specification,
                         self.neighborhood.clone(),
                     ).boxed()
                     .into(),
@@ -244,7 +239,6 @@ impl InitializedRasterOperator for InitializedNeighborhoodAggregate {
 
 pub struct NeighborhoodAggregateProcessor<Q, P, A> {
     source: Q,
-    tiling_specification: TilingSpecification,
     neighborhood: Neighborhood,
     _phantom_types: PhantomData<(P, A)>,
 }
@@ -254,14 +248,9 @@ where
     Q: RasterQueryProcessor<RasterType = P>,
     P: Pixel,
 {
-    pub fn new(
-        source: Q,
-        tiling_specification: TilingSpecification,
-        neighborhood: Neighborhood,
-    ) -> Self {
+    pub fn new(source: Q, neighborhood: Neighborhood) -> Self {
         Self {
             source,
-            tiling_specification,
             neighborhood,
             _phantom_types: PhantomData,
         }
@@ -298,7 +287,7 @@ where
                 let tiling_strat = self
                     .source
                     .result_descriptor()
-                    .tiling_grid_definition(self.tiling_specification)
+                    .tiling_grid_definition()
                     .generate_data_tiling_strategy();
 
                 let sq = RasterSubQueryAdapter::<'a, P, _, _, _>::new(
@@ -347,10 +336,7 @@ where
         detail: crate::engine::FootprintDetail,
         ctx: &'a dyn crate::engine::QueryContext,
     ) -> Result<futures::stream::BoxStream<'a, Result<crate::engine::Footprint>>> {
-        let tiling_grid = self
-            .source
-            .result_descriptor()
-            .tiling_grid_definition(self.tiling_specification);
+        let tiling_grid = self.source.result_descriptor().tiling_grid_definition();
         // the same grid; a pixel reads its neighborhood, so data reaches that far around its box
         let output_bounds = crate::adapters::source_box_mapping(
             [
@@ -377,7 +363,6 @@ where
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use crate::{
         engine::{MockExecutionContext, MultipleRasterSources, RasterOperator},
@@ -395,7 +380,10 @@ mod tests {
         primitives::{
             DateTime, RasterQueryRectangle, SpatialPartition2D, TimeInstance, TimeInterval,
         },
-        raster::{Grid2D, GridBoundingBox2D, RasterTile2D, RenameBands, TileIdx, TileSize},
+        raster::{
+            EmptyGrid, Grid2D, GridBlit, GridBoundingBox2D, GridOrEmpty, RasterTile2D, RenameBands,
+            TileIdx, TileSize,
+        },
         test_data,
         util::{
             assert_image_equals,
@@ -567,6 +555,75 @@ mod tests {
         );
     }
 
+    /// The limit is the configured tile size, so a neighborhood can reach across several tiles of a
+    /// source with smaller ones.
+    #[tokio::test]
+    async fn it_gives_the_same_pixels_for_tiles_smaller_than_the_neighborhood() {
+        use crate::processing::{ReTile, ReTileParams};
+        use futures::TryStreamExt as _;
+
+        let mut exe_ctx = MockExecutionContext::test_default();
+        let ndvi = GdalSource {
+            params: GdalSourceParameters::new(add_ndvi_dataset(&mut exe_ctx)),
+        }
+        .typed();
+        let query_ctx = exe_ctx.mock_query_context_test_default();
+        let query = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-512, 0], [-1, 511]).unwrap(),
+            TimeInterval::new_instant(TimeInstance::from_millis(1_388_534_400_000).unwrap())
+                .unwrap(),
+            BandSelection::first(),
+        );
+
+        let pixels = async |source: TypedRasterOperator| {
+            let processor = NeighborhoodAggregate {
+                params: NeighborhoodAggregateParams {
+                    neighborhood: NeighborhoodParams::Rectangle {
+                        dimensions: [131, 3],
+                    },
+                    aggregate_function: AggregateFunctionParams::StandardDeviation,
+                },
+                sources: source.into(),
+            }
+            .typed()
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap()
+            .query_processor()
+            .unwrap()
+            .get_u8()
+            .unwrap();
+            let tiles = processor
+                .raster_query(query.clone(), &query_ctx)
+                .await
+                .unwrap()
+                .try_collect::<Vec<_>>()
+                .await
+                .unwrap();
+            let mut all = GridOrEmpty::<_, u8>::from(EmptyGrid::new(query.spatial_bounds()));
+            for tile in &tiles {
+                all.grid_blit_from(&tile.clone().into_inner_positioned_grid());
+            }
+            (tiles.len(), all)
+        };
+
+        let (large_tiles, large) = pixels(ndvi.clone()).await;
+        let (small_tiles, small) = pixels(
+            ReTile {
+                params: ReTileParams {
+                    tile_size: TileSize::new_unchecked(64, 64),
+                },
+                sources: ndvi.into(),
+            }
+            .typed(),
+        )
+        .await;
+
+        assert_eq!((large_tiles, small_tiles), (1, 64));
+        assert!(!large.is_empty());
+        assert_eq!(small, large);
+    }
+
     #[tokio::test]
     async fn check_make_raster() {
         let exe_ctx =
@@ -658,7 +715,7 @@ mod tests {
 
         let query_rect = RasterQueryRectangle::new(
             result_descriptor
-                .tiling_grid_definition(query_ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform()
                 .spatial_to_grid_bounds(
                     &SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap(),
@@ -732,7 +789,7 @@ mod tests {
 
         let query_rect = RasterQueryRectangle::new(
             result_descriptor
-                .tiling_grid_definition(query_ctx.tiling_specification())
+                .tiling_grid_definition()
                 .tiling_geo_transform()
                 .spatial_to_grid_bounds(
                     &SpatialPartition2D::new((-180., 90.).into(), (180., -90.).into()).unwrap(),

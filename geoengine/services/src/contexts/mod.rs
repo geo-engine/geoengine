@@ -26,7 +26,7 @@ use geoengine_datatypes::{
     dataset::{DataId, DataProviderId, ExternalDataId, LayerId},
     machine_learning::MlModelName,
     primitives::{CacheTtlSeconds, RasterQueryRectangle, VectorQueryRectangle},
-    raster::TilingSpecification,
+    raster::{TileSizeLimits, TilingSpecification},
 };
 use geoengine_operators::{
     cache::{
@@ -356,6 +356,7 @@ where
     db: D,
     thread_pool: Arc<ThreadPool>,
     tiling_specification: TilingSpecification,
+    tile_size_limits: TileSizeLimits,
     gdal_process_pool: Arc<GdalProcessPool>,
     new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
     default_cache_ttl: CacheTtlSeconds,
@@ -378,6 +379,7 @@ where
         db: D,
         thread_pool: Arc<ThreadPool>,
         tiling_specification: TilingSpecification,
+        tile_size_limits: TileSizeLimits,
         gdal_process_pool: Arc<GdalProcessPool>,
         new_raster_cache: Option<Arc<NewRasterCacheEnum>>,
         default_cache_ttl: CacheTtlSeconds,
@@ -391,6 +393,7 @@ where
             db,
             thread_pool,
             tiling_specification,
+            tile_size_limits,
             gdal_process_pool,
             new_raster_cache,
             default_cache_ttl,
@@ -423,6 +426,10 @@ where
 
     fn tiling_specification(&self) -> TilingSpecification {
         self.tiling_specification
+    }
+
+    fn tile_size_limits(&self) -> TileSizeLimits {
+        self.tile_size_limits
     }
 
     fn default_cache_ttl(&self) -> CacheTtlSeconds {

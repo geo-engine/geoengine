@@ -39,10 +39,6 @@ use validator::{Validate, ValidationErrors};
 use super::operators::GdalMultiBand;
 pub const SECRET_REPLACEMENT: &str = "*****";
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "only few values exist at the same time"
-)]
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema, PartialEq)]
 #[serde(untagged)]
 #[schema(discriminator = "type")]
@@ -1086,6 +1082,10 @@ pub struct StacProviderDataset {
     pub projection: SpatialReference,
     pub spatial_grid: SpatialGridDescriptor,
     pub bands: Vec<StacProviderDatasetBand>,
+    /// The size of the tiles the dataset is read in. If absent, the configured default tile size
+    /// is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<crate::api::model::datatypes::TileSize>,
 }
 
 impl From<StacProviderDataset> for crate::datasets::external::stac::StacProviderDataset {
@@ -1098,6 +1098,7 @@ impl From<StacProviderDataset> for crate::datasets::external::stac::StacProvider
             projection: value.projection.into(),
             spatial_grid: value.spatial_grid.into(),
             bands: value.bands.into_iter().map(Into::into).collect(),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }
@@ -1112,6 +1113,7 @@ impl From<crate::datasets::external::stac::StacProviderDataset> for StacProvider
             projection: value.projection.into(),
             spatial_grid: value.spatial_grid.into(),
             bands: value.bands.into_iter().map(Into::into).collect(),
+            tile_size: value.tile_size.map(Into::into),
         }
     }
 }

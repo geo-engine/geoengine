@@ -91,6 +91,8 @@ class RasterOperator(Operator):
             return Downsampling.from_operator_dict(operator_dict)
         if operator_dict["type"] == "Interpolation":
             return Interpolation.from_operator_dict(operator_dict)
+        if operator_dict["type"] == "ReTile":
+            return ReTile.from_operator_dict(operator_dict)
         if operator_dict["type"] == "Expression":
             return Expression.from_operator_dict(operator_dict)
         if operator_dict["type"] == "BandwiseExpression":
@@ -447,6 +449,47 @@ class Downsampling(RasterOperator):
             )
 
         return op
+
+
+class ReTile(RasterOperator):
+    """Moves raster tiles onto another tile size without resampling."""
+
+    source: RasterOperator
+    tile_size: tuple[int, int]
+
+    def __init__(
+        self,
+        source_operator: RasterOperator,
+        tile_size: tuple[int, int],
+    ):
+        """Creates a new ReTile operator.
+
+        ``tile_size`` is given as a ``(rows, columns)`` tuple.
+        """
+        self.source = source_operator
+        self.tile_size = tile_size
+
+    def name(self) -> str:
+        return "ReTile"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "type": self.name(),
+            "params": {"tileSize": list(self.tile_size)},
+            "sources": {"raster": self.source.to_dict()},
+        }
+
+    @classmethod
+    def from_operator_dict(cls, operator_dict: dict[str, Any]) -> ReTile:
+        """Returns an operator from a dictionary."""
+        if operator_dict["type"] != "ReTile":
+            raise ValueError("Invalid operator type")
+
+        source = RasterOperator.from_operator_dict(cast(dict[str, Any], operator_dict["sources"]["raster"]))
+
+        rows, columns = operator_dict["params"]["tileSize"]
+
+        return ReTile(source_operator=source, tile_size=(int(rows), int(columns)))
 
 
 class ColumnNames:

@@ -19,6 +19,9 @@ pub type GdalGeoTransform = [f64; 6];
 /// pixel edge.
 pub const PIXEL_EDGE_TOLERANCE: f64 = 1e-6;
 
+/// The distance from a pixel's edge to its centre, in pixels.
+const HALF_PIXEL: f64 = 0.5;
+
 /// The `GeoTransform` specifies the relation between pixel coordinates and geographic coordinates.
 /// The pixel sizes are always finite and non-zero, which is enforced by their type.
 /// Usually, the x pixel size is positive and the y pixel size is negative, but upside-down datasets
@@ -188,10 +191,10 @@ impl GeoTransform {
     #[inline]
     pub fn grid_idx_to_pixel_center_coordinate_2d(&self, grid_index: GridIdx2D) -> Coordinate2D {
         let GridIdx([.., grid_index_y, grid_index_x]) = grid_index;
-        let coord_x =
-            self.origin_coordinate.x + (grid_index_x as f64 + 0.5) * self.x_pixel_size().get();
-        let coord_y =
-            self.origin_coordinate.y + (grid_index_y as f64 + 0.5) * self.y_pixel_size().get();
+        let coord_x = self.origin_coordinate.x
+            + (grid_index_x as f64 + HALF_PIXEL) * self.x_pixel_size().get();
+        let coord_y = self.origin_coordinate.y
+            + (grid_index_y as f64 + HALF_PIXEL) * self.y_pixel_size().get();
         Coordinate2D::new(coord_x, coord_y)
     }
 
@@ -320,14 +323,25 @@ impl GeoTransform {
         )
     }
 
+    /// The index of the pixel edge nearest to `coordinate`.
+    /// If `coordinate` lies on a pixel centre, the tie goes to the larger index, independent of float noise.
     pub fn nearest_pixel_edge(&self, coordinate: Coordinate2D) -> GridIdx2D {
-        self.coordinate_to_grid_idx_2d(
-            coordinate
-                + Coordinate2D::new(
-                    self.x_pixel_size().get() * 0.5,
-                    self.y_pixel_size().get() * 0.5,
-                ), // by adding a half pixel, we can find flips between edges
-        )
+        let nearest = |value: f64, origin: f64, pixel_size: f64| {
+            ((value - origin) / pixel_size + HALF_PIXEL + PIXEL_EDGE_TOLERANCE).floor() as isize
+        };
+        [
+            nearest(
+                coordinate.y,
+                self.origin_coordinate.y,
+                self.y_pixel_size().get(),
+            ),
+            nearest(
+                coordinate.x,
+                self.origin_coordinate.x,
+                self.x_pixel_size().get(),
+            ),
+        ]
+        .into()
     }
 
     pub fn nearest_pixel_edge_coordinate(&self, coordinate: Coordinate2D) -> Coordinate2D {
@@ -719,6 +733,36 @@ mod tests {
             10_000_000_000_000_000_f64.next_up(),
             -10_000_000_000_000_000_f64.next_up()
         )));
+    }
+
+    #[test]
+    fn it_breaks_ties_of_the_nearest_pixel_edge_towards_the_larger_index() {
+        let edge = |origin: (f64, f64), x_size: f64, y_size: f64, c: (f64, f64)| {
+            GeoTransform::new_unchecked(origin.into(), x_size, y_size)
+                .nearest_pixel_edge_coordinate(c.into())
+        };
+
+        // (0, 0) lies on pixel centres of these grids, so both neighboring edges are equally near
+        for (x, y) in [(-180.05, 90.05), (-5.05, -9.95), (-127.85, 90.05)] {
+            let e = edge((x, y), 0.1, -0.1, (0., 0.));
+            assert!((e.x - 0.05).abs() < 1e-9, "origin x {x}: edge {e:?}");
+            assert!((e.y + 0.05).abs() < 1e-9, "origin y {y}: edge {e:?}");
+        }
+
+        // SRTM: pixel centres on whole degrees
+        let srtm = 1. / 3600.;
+        for x in [4. - srtm / 2., 5. - srtm / 2.] {
+            let e = edge((x, 50.), srtm, -srtm, (0., 50.));
+            assert!((e.x - srtm / 2.).abs() < 1e-12, "origin x {x}: edge {e:?}");
+        }
+
+        // snapping is idempotent
+        let geo_transform = GeoTransform::new_unchecked((-180.05, 90.05).into(), 0.1, -0.1);
+        let once = geo_transform.nearest_pixel_edge_coordinate((0., 0.).into());
+        assert_eq!(
+            geo_transform.nearest_pixel_edge(once),
+            geo_transform.nearest_pixel_edge((0., 0.).into())
+        );
     }
 
     #[test]

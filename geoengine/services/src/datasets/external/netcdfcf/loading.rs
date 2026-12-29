@@ -199,6 +199,7 @@ pub fn create_loading_info(
         params: modifications
             .map(|modification| create_loading_info_part(params_blueprint, modification, cache_ttl))
             .collect(),
+        tile_size: None,
     }
 }
 

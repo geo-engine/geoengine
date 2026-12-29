@@ -71,6 +71,9 @@ class TestGdalMetaDataList(unittest.TestCase):
                             end = 56, ), 
                         params = null, 
                         cache_ttl = null, )
+                    ],
+                tile_size = [
+                    1
                     ]
             )
         else:

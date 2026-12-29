@@ -46,6 +46,7 @@ export function GdalMetaDataStaticFromJSONTyped(json, ignoreDiscriminator) {
         'params': GdalDatasetParametersFromJSON(json['params']),
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 export function GdalMetaDataStaticToJSON(json) {
@@ -61,5 +62,6 @@ export function GdalMetaDataStaticToJSONTyped(value, ignoreDiscriminator = false
         'params': GdalDatasetParametersToJSON(value['params']),
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }

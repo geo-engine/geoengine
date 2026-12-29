@@ -795,6 +795,7 @@ mod tests {
                 step: 0,
             },
             cache_ttl: None,
+            tile_size: None,
         };
 
         let _ = db

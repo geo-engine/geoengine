@@ -15,6 +15,7 @@ Name | Type
 `step` | [TimeStep](TimeStep.md)
 `bandOffset` | number
 `cacheTtl` | number
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -31,6 +32,7 @@ const example = {
   "step": null,
   "bandOffset": null,
   "cacheTtl": null,
+  "tileSize": null,
 } satisfies GdalMetadataNetCdfCf
 
 console.log(example)

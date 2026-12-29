@@ -600,6 +600,7 @@ class GdalMultiBandMetaData:
     time: TimeDescriptor
     spatial_grid: SpatialGridDescriptor
     cache_ttl: int | None
+    tile_size: tuple[int, int] | None
 
     def __init__(
         self,
@@ -609,6 +610,7 @@ class GdalMultiBandMetaData:
         grid_or_geo_transform: SpatialGridDescriptor | GeoTransform,
         time: TimeDescriptor | None = None,
         cache_ttl: int | None = None,
+        tile_size: tuple[int, int] | None = None,
     ) -> None:
         """
         Create a `GdalMultiBandMetaData` object.
@@ -621,6 +623,8 @@ class GdalMultiBandMetaData:
         transforms must be compatible with the dataset grid's geo transform.
         `cache_ttl` sets the dataset-level cache lifetime in seconds. `None`
         uses the server default and `0` disables caching.
+        `tile_size` sets the size (rows, columns) of the tiles the dataset is read in. `None` uses
+        the server default.
         """
         if time is None:
             time = TimeDescriptor(
@@ -647,6 +651,7 @@ class GdalMultiBandMetaData:
         self.spatial_reference = spatial_reference
         self.time = time
         self.cache_ttl = cache_ttl
+        self.tile_size = tile_size
 
     def to_api_dict(self) -> geoengine_api_client.MetaDataDefinition:
         """Converts the metadata to a `MetaDataDefinition` for the API"""
@@ -654,6 +659,7 @@ class GdalMultiBandMetaData:
             geoengine_api_client.GdalMultiBand(
                 type="GdalMultiBand",
                 cache_ttl=self.cache_ttl,
+                tile_size=list(self.tile_size) if self.tile_size is not None else None,
                 result_descriptor=geoengine_api_client.RasterResultDescriptor(
                     data_type=geoengine_api_client.RasterDataType(self.data_type.value),
                     spatial_reference=self.spatial_reference,
@@ -742,6 +748,7 @@ def add_multiband_gdal_source(
     permission: Permission = Permission.READ,
     timeout: int = 60,
     cache_ttl: int | None = None,
+    tile_size: tuple[int, int] | None = None,
 ) -> DatasetName:
     """
     Create a `MultiBandGdalSource` dataset, grant optional permissions and add the given files as tiles.
@@ -753,6 +760,8 @@ def add_multiband_gdal_source(
     `cache_ttl` sets the dataset-level cache lifetime in seconds as a fallback
     for tiles without their own TTL. `None` uses the server default and `0`
     disables caching.
+    `tile_size` sets the size (rows, columns) of the tiles the dataset is read in. `None` uses the
+    server default.
     """
     # pylint: disable=too-many-arguments,too-many-positional-arguments
 
@@ -790,6 +799,7 @@ def add_multiband_gdal_source(
         time=time,
         grid_or_geo_transform=grid_or_geo_transform,
         cache_ttl=cache_ttl,
+        tile_size=tile_size,
     ).to_api_dict()
 
     dataset_name = add_dataset(

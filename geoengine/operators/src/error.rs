@@ -1,12 +1,11 @@
 use crate::adapters::SimpleRasterStackerError;
-use crate::engine::SpatialGridDescriptor;
 use crate::optimization::OptimizationError;
 use crate::processing::BandNeighborhoodAggregateError;
 use crate::util::statistics::StatisticsError;
 use bb8_postgres::bb8;
 use geoengine_datatypes::dataset::{DataId, NamedData};
 use geoengine_datatypes::machine_learning::MlModelName;
-use geoengine_datatypes::primitives::{FeatureDataType, TimeInterval};
+use geoengine_datatypes::primitives::{Coordinate2D, FeatureDataType, TimeInterval};
 use geoengine_datatypes::raster::RasterDataType;
 use geoengine_datatypes::spatial_reference::SpatialReferenceOption;
 use geoengine_error::{
@@ -355,6 +354,9 @@ pub enum Error {
     #[error(invalid_input, "Exceeded the tile limit {limit}")]
     TileLimitExceeded { limit: usize },
 
+    #[error(invalid_input, "The query exceeds the limit of {limit} pixels")]
+    PixelLimitExceeded { limit: usize },
+
     #[error(invalid_input)]
     FeatureDataNotAggregatable,
 
@@ -519,11 +521,11 @@ pub enum Error {
         source: crate::cache::error::CacheError,
     },
 
-    #[error(invalid_input, "RasterResults are incompatible error: {a:?} vs {b:?}")]
-    CantMergeSpatialGridDescriptor {
-        a: SpatialGridDescriptor,
-        b: SpatialGridDescriptor,
-    },
+    #[error(
+        invalid_input,
+        "The stacker requires all raster inputs to have the same pixel size and be aligned to one pixel grid. Input {index} is not on the grid of the first input (origin {origin}). Resample it with a Warp before stacking."
+    )]
+    RasterStackerInputsNotOnOneGrid { origin: Coordinate2D, index: usize },
 
     #[error(
         internal,

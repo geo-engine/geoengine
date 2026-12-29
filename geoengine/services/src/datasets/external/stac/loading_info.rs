@@ -196,6 +196,10 @@ impl MultiBandGdalMetaData for StacMultiBandMetaData {
         })
     }
 
+    fn tile_size(&self) -> Option<geoengine_datatypes::raster::TileSize> {
+        self.dataset.tile_size
+    }
+
     async fn time_steps(
         &self,
         time: TimeInterval,
@@ -2107,6 +2111,7 @@ mod tests {
                         coarser_assets: Vec::new(),
                     },
                 ],
+                tile_size: None,
             }],
             page_limit: 100,
             query_timeout_secs: 60,
@@ -3409,6 +3414,61 @@ mod tests {
             .expect("refreshed authenticated STAC request should succeed");
     }
 
+    /// The tile size of a dataset of the provider definition survives the database and is the one
+    /// its source reads in; without one, the source reads in the configured tile size.
+    #[crate::ge_context::test]
+    async fn it_reads_a_stac_dataset_in_the_tile_size_of_its_definition(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use geoengine_datatypes::dataset::NamedData;
+        use geoengine_operators::engine::{
+            ExecutionContext, InitializedRasterOperator, RasterOperator,
+        };
+        use geoengine_operators::source::{MultiBandGdalSource, MultiBandGdalSourceParameters};
+
+        let admin_ctx = app_ctx.session_context(admin_login(&app_ctx).await);
+        let exe_ctx = admin_ctx.execution_context().unwrap();
+        let default_tile_size = exe_ctx.tiling_specification().tile_size;
+
+        for tile_size in [Some(TileSize::new_unchecked(1024, 2048)), None] {
+            let provider_id = DataProviderId::new();
+            let mut definition = make_stac_provider_def(provider_id, "http://localhost".to_owned());
+            definition.datasets[0].tile_size = tile_size;
+            // known time bounds, so that the source asks the collection nothing
+            definition.time_bounds = Some(
+                TimeInterval::new(
+                    DateTime::new_utc(2026, 1, 1, 0, 0, 0),
+                    DateTime::new_utc(2026, 2, 1, 0, 0, 0),
+                )
+                .unwrap(),
+            );
+            admin_ctx
+                .db()
+                .add_layer_provider(definition.into())
+                .await
+                .unwrap();
+
+            let source = Box::new(MultiBandGdalSource {
+                params: MultiBandGdalSourceParameters::new(NamedData {
+                    namespace: None,
+                    provider: Some(provider_id.to_string()),
+                    name: "dataset/epsg32632_u16_10".to_owned(),
+                }),
+            })
+            .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+            .await
+            .unwrap();
+
+            assert_eq!(
+                source
+                    .result_descriptor()
+                    .spatial_grid_descriptor()
+                    .tile_size(),
+                tile_size.unwrap_or(default_tile_size)
+            );
+        }
+    }
+
     /// Replicates the steps from `test_ndvi.http` without making real web requests:
     #[crate::ge_context::test]
     #[allow(clippy::too_many_lines)]
@@ -3636,6 +3696,7 @@ mod tests {
                             coarser_assets: Vec::new(),
                         },
                     ],
+                    tile_size: None,
                 },
                 crate::datasets::external::stac::StacProviderDataset {
                     name: "Sentinel-2 L2A EPSG:32632 U8 20m".to_owned(),
@@ -3669,6 +3730,7 @@ mod tests {
                             coarser_assets: Vec::new(),
                         },
                     ],
+                    tile_size: None,
                 },
             ],
             page_limit: 100,
@@ -3947,6 +4009,7 @@ mod grid_request_tests {
                 asset_title: "data".to_owned(),
                 band_name: None,
             })],
+            tile_size: None,
         };
         StacDataProviderDefinition {
             id: DataProviderId::new(),

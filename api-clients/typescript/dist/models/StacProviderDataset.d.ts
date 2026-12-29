@@ -46,6 +46,11 @@ export interface StacProviderDataset {
      *
      */
     bands: Array<StacProviderDatasetBand>;
+    /**
+     * The size of the tiles the dataset is read in. If absent, the configured default tile size
+     * is used.
+     */
+    tileSize?: Array<number> | null;
 }
 /**
  * Check if a given object implements the StacProviderDataset interface.

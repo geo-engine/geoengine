@@ -536,7 +536,7 @@ impl Env {
         let descriptor = initialized.result_descriptor();
         let grid = descriptor
             .spatial_grid_descriptor()
-            .tiling_grid_definition(self.exe_ctx.inner.tiling_specification);
+            .tiling_grid_definition();
         let data = grid.tiling_grid_bounds();
         let bounds = match area {
             Area::Extent => data,

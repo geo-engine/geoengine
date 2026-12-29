@@ -3,7 +3,7 @@ use crate::util::server::routes;
 use axum::extract::{FromRequestParts, State};
 use geoengine_datatypes::machine_learning::MlModelName;
 use geoengine_operators::{
-    engine::ExecutionContext, machine_learning::model_checks::check_model_shape,
+    engine::ExecutionContext, machine_learning::model_checks::check_input_output_mapping_supported,
 };
 use utoipa_axum::router::OpenApiRouter;
 
@@ -63,11 +63,9 @@ pub(crate) async fn add_ml_model<C: ApplicationContext>(
 
     // This call also checks that the file is available!
     let ml_model_metadata = model.loading_info()?;
-    // Check that the in/out shapes are ok
-    check_model_shape(
-        &ml_model_metadata.metadata,
-        exe_context.tiling_specification().tile_size.grid_shape(),
-    )?;
+    // tile shapes are source-specific, so only the shape-independent part is checked here;
+    // the `Onnx` operator checks the shapes against its input's tiles
+    check_input_output_mapping_supported(&ml_model_metadata.metadata)?;
     // pushes the model to the inference worker, which checks that it can run it,
     // and checks the model's inputs and outputs against the metadata
     exe_context

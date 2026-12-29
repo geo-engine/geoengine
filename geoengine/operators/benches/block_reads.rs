@@ -250,6 +250,7 @@ fn add_dataset(
             params,
             result_descriptor,
             cache_ttl: None,
+            tile_size: None,
         }),
     );
     (name, max_overview_level)
@@ -462,7 +463,7 @@ async fn run(
         .unwrap();
     let scene = processor
         .result_descriptor()
-        .tiling_grid_definition(env.exe_ctx.inner.tiling_specification)
+        .tiling_grid_definition()
         .tiling_grid_bounds();
     let processor = processor.query_processor().unwrap();
 

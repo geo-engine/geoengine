@@ -74,8 +74,10 @@ An operator may also query several inputs at the same time, or the same input se
 ## Raster streams
 
 A raster result is a stream of _tiles_.
-All tiles have the same size, set by `[raster.tiling_specification]` in the server configuration (512 × 512 pixels by default).
-The tile size is fixed for the whole runtime of the server.
+All tiles of a stream have the same size.
+A source uses the tile size of its dataset or, if the dataset sets none, `[raster.tiling_specification]` from the server configuration (512 × 512 pixels by default).
+Tiles start at the pixel edge of the raster's grid nearest to (0, 0).
+Operators keep the tile size of their input; [`ReTile`](/docs/operators/retile) changes it.
 
 Raster streams always have the same order and no gaps:
 
@@ -122,7 +124,7 @@ No operator loads a whole dataset into memory.
 Clients can consume results as streams, too: the Python library's `raster_stream` and `vector_stream` process the result piece by piece.
 
 Some interfaces collect a stream into a single response and therefore have limits.
-WMS images are at most `[wms] max_image_width` × `max_image_height` pixels, and a WCS response consists of at most `[wcs] tile_limit` tiles.
+WMS images are at most `[wms] max_image_width` × `max_image_height` pixels, and a WCS response has at most the pixels of `[wcs] tile_limit` tiles of the service tile size, over all bands and time steps.
 For large results, use the streaming interfaces or create a dataset from the processing graph with `POST /datasetFromProcessingGraph/{id}`, which runs as a background task.
 
 ## Caching

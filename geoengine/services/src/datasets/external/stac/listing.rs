@@ -532,6 +532,7 @@ mod tests {
                         .unwrap(),
                 ),
                 bands: vec![],
+                tile_size: None,
             }],
             priority: None,
             page_limit: 100,
@@ -582,6 +583,7 @@ mod tests {
                         .unwrap(),
                     ),
                     bands: vec![],
+                    tile_size: None,
                 },
                 StacProviderDataset {
                     name: "Sentinel-2 L2A EPSG:32633 U16 10m".to_owned(),
@@ -598,6 +600,7 @@ mod tests {
                         .unwrap(),
                     ),
                     bands: vec![],
+                    tile_size: None,
                 },
                 StacProviderDataset {
                     name: "Sentinel-2 L2A EPSG:32632 U8 10m".to_owned(),
@@ -614,6 +617,7 @@ mod tests {
                         .unwrap(),
                     ),
                     bands: vec![],
+                    tile_size: None,
                 },
             ],
             priority: None,

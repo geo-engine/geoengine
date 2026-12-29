@@ -31,6 +31,9 @@ pub struct GdalMetadataNetCdfCf {
     pub band_offset: i32,
     #[serde(rename = "cacheTtl", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<Option<i32>>,
+    /// The dataset's tile size. If absent, the configured default tile size is used.
+    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<Option<Vec<i32>>>,
 }
 
 impl GdalMetadataNetCdfCf {
@@ -45,6 +48,7 @@ impl GdalMetadataNetCdfCf {
             step: Box::new(step),
             band_offset,
             cache_ttl: None,
+            tile_size: None,
         }
     }
 }

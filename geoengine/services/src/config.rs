@@ -4,7 +4,7 @@ use crate::util::parsing::{deserialize_api_prefix, deserialize_base_url_option};
 use config::{Config, ConfigError, Environment, File, Map, Source, Value, ValueKind};
 use geoengine_datatypes::operations::image::RasterColorizer;
 use geoengine_datatypes::primitives::{CacheTtlSeconds, MAX_CACHE_TTL_SECONDS, TimeInterval};
-use geoengine_datatypes::raster::TileSize;
+use geoengine_datatypes::raster::{TileSize, TileSizeLimits};
 use geoengine_datatypes::util::test::TestDefault;
 use geoengine_expression::ExpressionDependencies;
 use geoengine_operators::cache::new_raster_cache::{
@@ -254,6 +254,19 @@ impl ConfigElement for ProjectService {
 pub struct TilingSpecification {
     pub tile_shape_pixels_x: NonZeroUsize,
     pub tile_shape_pixels_y: NonZeroUsize,
+    /// The smallest tile size per axis a user may set
+    pub min_tile_size_pixels: NonZeroUsize,
+    /// The largest tile size per axis a user may set
+    pub max_tile_size_pixels: NonZeroUsize,
+}
+
+impl TilingSpecification {
+    pub fn tile_size_limits(&self) -> TileSizeLimits {
+        TileSizeLimits {
+            min: self.min_tile_size_pixels,
+            max: self.max_tile_size_pixels,
+        }
+    }
 }
 
 impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecification {
@@ -266,6 +279,15 @@ impl From<TilingSpecification> for geoengine_datatypes::raster::TilingSpecificat
 
 impl ConfigElement for TilingSpecification {
     const KEY: &'static str = "raster.tiling_specification";
+}
+
+/// Checks tile sizes that a user set for a dataset against the limits of the settings.
+pub fn check_tile_size_limits(tile_sizes: impl IntoIterator<Item = TileSize>) -> Result<()> {
+    let limits = get_config_element::<TilingSpecification>()?.tile_size_limits();
+    for tile_size in tile_sizes {
+        limits.check(tile_size)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]

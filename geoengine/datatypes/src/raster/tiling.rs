@@ -9,11 +9,12 @@ use crate::{
     util::{Result, test::TestDefault},
 };
 use serde::{Deserialize, Serialize};
+use snafu::ensure;
 use std::num::NonZeroUsize;
 
 /// A tile size in pixels — distinguishes tile dimensions from pixel coordinates.
 /// Both axes are always non-zero, which is enforced by their type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "GridShape2D", into = "GridShape2D")]
 pub struct TileSize {
     y: NonZeroUsize,
@@ -45,6 +46,12 @@ impl TileSize {
     /// Create a tile size (y, x) from already validated values.
     pub const fn new_typed(y: NonZeroUsize, x: NonZeroUsize) -> Self {
         Self { y, x }
+    }
+
+    /// The larger value of each axis.
+    #[must_use]
+    pub fn max_per_axis(self, other: Self) -> Self {
+        Self::new_typed(self.y.max(other.y), self.x.max(other.x))
     }
 
     /// Default tile size (512×512) used when tile size is unknown
@@ -187,6 +194,15 @@ impl TilingSpecification {
         Self { tile_size }
     }
 
+    /// How many tiles of `tile_size` a query reads at the same time, if it reads `tiles` of the
+    /// configured size: fewer the longer the sides of larger tiles are, e.g. a quarter for four
+    /// times the side. Fewer still would leave too few reads in flight.
+    pub fn read_ahead(&self, tiles: usize, tile_size: TileSize) -> usize {
+        (tiles * tiles * self.tile_size.number_of_elements() / tile_size.number_of_elements())
+            .isqrt()
+            .clamp(1, tiles)
+    }
+
     #[expect(
         clippy::unused_self,
         reason = "the origin is the same for all tilings so far"
@@ -218,6 +234,39 @@ impl TestDefault for TilingSpecification {
     fn test_default() -> Self {
         Self {
             tile_size: TileSize::default_512(),
+        }
+    }
+}
+
+/// The smallest and largest tile size per axis a user may set
+#[derive(Debug, Clone, Copy)]
+pub struct TileSizeLimits {
+    pub min: NonZeroUsize,
+    pub max: NonZeroUsize,
+}
+
+impl TileSizeLimits {
+    /// Checks a tile size that a user set, as large tiles need much memory and small ones many reads.
+    pub fn check(self, tile_size: TileSize) -> Result<()> {
+        let Self { min, max } = self;
+        let limits = min..=max;
+        ensure!(
+            limits.contains(&tile_size.y) && limits.contains(&tile_size.x),
+            error::TileSizeOutOfLimits {
+                tile_size,
+                min,
+                max,
+            }
+        );
+        Ok(())
+    }
+}
+
+impl TestDefault for TileSizeLimits {
+    fn test_default() -> Self {
+        Self {
+            min: NonZeroUsize::new(64).expect("it is not zero"),
+            max: NonZeroUsize::new(2048).expect("it is not zero"),
         }
     }
 }
@@ -483,6 +532,20 @@ mod tests {
 
     use super::*;
     use crate::raster::GridIntersection;
+
+    #[test]
+    fn it_reads_fewer_large_tiles_ahead() {
+        let specification = TilingSpecification::new(TileSize::default_512());
+        let read_ahead = |side| {
+            let tile_size = TileSize::new_unchecked(side, side);
+            [1, 8, 16].map(|tiles| specification.read_ahead(tiles, tile_size))
+        };
+        assert_eq!(read_ahead(64), [1, 8, 16]);
+        assert_eq!(read_ahead(512), [1, 8, 16]);
+        assert_eq!(read_ahead(1024), [1, 4, 8]);
+        assert_eq!(read_ahead(2048), [1, 2, 4]);
+        assert_eq!(read_ahead(16384), [1, 1, 1]);
+    }
 
     #[test]
     fn tile_size_rejects_zero_axes() {

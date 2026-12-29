@@ -13,6 +13,7 @@ Name | Type
 `dataTime` | [TimeInterval](TimeInterval.md)
 `step` | [TimeStep](TimeStep.md)
 `cacheTtl` | number
+`tileSize` | Array&lt;number&gt;
 
 ## Example
 
@@ -28,6 +29,7 @@ const example = {
   "dataTime": null,
   "step": null,
   "cacheTtl": null,
+  "tileSize": null,
 } satisfies GdalMetaDataRegular
 
 console.log(example)

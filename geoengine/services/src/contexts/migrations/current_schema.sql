@@ -497,6 +497,11 @@ CREATE TYPE "GdalRetryOptions" AS (
     max_retries bigint
 );
 
+CREATE TYPE "TileSize" AS (
+    y bigint,
+    x bigint
+);
+
 CREATE TYPE "GdalDatasetParameters" AS (
     file_path text,
     rasterband_channel bigint,
@@ -533,14 +538,16 @@ CREATE TYPE "GdalMetaDataRegular" AS (
     time_placeholders "TextGdalSourceTimePlaceholderKeyValue" [],
     data_time "TimeInterval",
     step "TimeStep",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMetaDataStatic" AS (
     time "TimeInterval",
     params "GdalDatasetParameters",
     result_descriptor "RasterResultDescriptor",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMetadataNetCdfCf" AS (
@@ -550,7 +557,8 @@ CREATE TYPE "GdalMetadataNetCdfCf" AS (
     "end" bigint,
     step "TimeStep",
     band_offset bigint,
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
@@ -561,12 +569,14 @@ CREATE TYPE "GdalLoadingInfoTemporalSlice" AS (
 
 CREATE TYPE "GdalMetaDataList" AS (
     result_descriptor "RasterResultDescriptor",
-    params "GdalLoadingInfoTemporalSlice" []
+    params "GdalLoadingInfoTemporalSlice" [],
+    tile_size "TileSize"
 );
 
 CREATE TYPE "GdalMultiBand" AS (
     result_descriptor "RasterResultDescriptor",
-    cache_ttl int
+    cache_ttl int,
+    tile_size "TileSize"
 );
 
 CREATE TYPE "MetaDataDefinition" AS (
@@ -933,7 +943,8 @@ CREATE TYPE "StacProviderDataset" AS (
     resolution "SpatialResolution",
     projection "SpatialReference",
     spatial_grid "SpatialGridDescriptor",
-    bands "StacProviderDatasetBand" []
+    bands "StacProviderDatasetBand" [],
+    tile_size "TileSize"
 );
 
 CREATE TYPE "StacGrid" AS (

@@ -392,7 +392,9 @@ pub async fn tile_on_grid<T>(
     let grid_bounds = tms_spec.tile_grid_bbox(
         &wrapped
             .result_descriptor
-            .tiling_grid_definition(tiling_specification),
+            .spatial_grid
+            .with_tile_size(tiling_specification.tile_size)
+            .tiling_grid_definition(),
         query.tile_matrix,
         query.tile_row,
         query.tile_col,
@@ -470,7 +472,6 @@ pub async fn render_coverage_tile<C: ApplicationContext>(
             band_order: Some(band_order),
         },
         spatial_reference,
-        execution_context.tiling_specification(),
     )
     .await?;
 

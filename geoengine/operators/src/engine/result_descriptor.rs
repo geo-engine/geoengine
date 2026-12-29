@@ -11,7 +11,7 @@ use geoengine_datatypes::primitives::{
 };
 use geoengine_datatypes::raster::{
     GeoTransform, GeoTransformAccess, Grid, GridBoundingBox2D, GridShape2D, GridShapeAccess,
-    SpatialGridDefinition, TilingSpatialGridDefinition, TilingSpecification,
+    SpatialGridDefinition, TileSize, TilingSpatialGridDefinition, TilingSpecification,
 };
 use geoengine_datatypes::spatial_reference::{CoordinateProjection, CrsMetadataLookup};
 use geoengine_datatypes::util::ByteSize;
@@ -86,16 +86,6 @@ pub enum SpatialGridDescriptorState {
 }
 
 impl SpatialGridDescriptorState {
-    #[must_use]
-    pub fn merge(self, other: Self) -> Self {
-        match (self, other) {
-            (SpatialGridDescriptorState::Source, SpatialGridDescriptorState::Source) => {
-                SpatialGridDescriptorState::Source
-            }
-            _ => SpatialGridDescriptorState::Merged,
-        }
-    }
-
     pub fn is_source(self) -> bool {
         self == SpatialGridDescriptorState::Source
     }
@@ -116,6 +106,8 @@ pub struct SpatialGridDescriptor {
     /// chooses and may resample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_overview_level: Option<NonZeroU32>,
+    #[serde(default = "TileSize::default_512")]
+    tile_size: TileSize,
 }
 
 impl SpatialGridDescriptor {
@@ -124,6 +116,7 @@ impl SpatialGridDescriptor {
             spatial_grid: spatial_grid_def,
             state: SpatialGridDescriptorState::Source,
             max_overview_level: None,
+            tile_size: TileSize::default_512(),
         }
     }
 
@@ -141,6 +134,22 @@ impl SpatialGridDescriptor {
         self.max_overview_level
     }
 
+    /// The spatial grid, without the tile size and state.
+    pub fn spatial_grid_definition(&self) -> SpatialGridDefinition {
+        self.spatial_grid
+    }
+
+    /// The size of the tiles in which the raster is produced.
+    pub fn tile_size(&self) -> TileSize {
+        self.tile_size
+    }
+
+    /// Keeps everything else, e.g. the declared overview levels.
+    #[must_use]
+    pub fn with_tile_size(self, tile_size: TileSize) -> Self {
+        Self { tile_size, ..self }
+    }
+
     pub fn source_from_parts(geo_transform: GeoTransform, grid_bounds: GridBoundingBox2D) -> Self {
         Self::new_source(SpatialGridDefinition::new(geo_transform, grid_bounds))
     }
@@ -154,32 +163,13 @@ impl SpatialGridDescriptor {
         }
     }
 
-    pub fn merge(&self, other: &SpatialGridDescriptor) -> Option<Self> {
-        // TODO: merge directly to tiling origin?
-        let merged_grid = self.spatial_grid.merge(&other.spatial_grid)?;
-        let state = if self.spatial_grid.grid_bounds == merged_grid.grid_bounds
-            && other.spatial_grid.grid_bounds == merged_grid.grid_bounds
-        {
-            self.state.merge(other.state)
-        } else {
-            SpatialGridDescriptorState::Merged
-        };
-
-        Some(Self {
-            spatial_grid: merged_grid,
-            state,
-            max_overview_level: (self.max_overview_level == other.max_overview_level)
-                .then_some(self.max_overview_level)
-                .flatten(),
-        })
-    }
-
     #[must_use]
     pub fn map<F: Fn(&SpatialGridDefinition) -> SpatialGridDefinition>(&self, map_fn: F) -> Self {
         Self {
             spatial_grid: map_fn(&self.spatial_grid),
             state: self.state,
             max_overview_level: None,
+            tile_size: self.tile_size,
         }
     }
 
@@ -191,6 +181,7 @@ impl SpatialGridDescriptor {
             spatial_grid: map_fn(&self.spatial_grid)?,
             state: self.state,
             max_overview_level: None,
+            tile_size: self.tile_size,
         })
     }
 
@@ -202,12 +193,18 @@ impl SpatialGridDescriptor {
         self.is_compatible_grid_generic(&other.spatial_grid)
     }
 
-    pub fn tiling_grid_definition(
-        &self,
-        tiling_specification: TilingSpecification,
-    ) -> TilingSpatialGridDefinition {
+    /// Do both grids produce the same tiles (same pixel grid and tile size)? Grid bounds may differ.
+    pub fn has_same_tiling(&self, other: &Self) -> bool {
+        self.tiling_grid_definition()
+            .is_same_tiled_grid(&other.tiling_grid_definition())
+    }
+
+    pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
         // TODO: we could also store the tiling_origin_reference and then use that directly?
-        TilingSpatialGridDefinition::new(self.spatial_grid, tiling_specification)
+        TilingSpatialGridDefinition::new(
+            self.spatial_grid,
+            TilingSpecification::new(self.tile_size),
+        )
     }
 
     pub fn is_source(&self) -> bool {
@@ -273,6 +270,7 @@ impl SpatialGridDescriptor {
                 spatial_grid: p,
                 state: SpatialGridDescriptorState::Merged,
                 max_overview_level: None,
+                tile_size: self.tile_size,
             })),
             None => Ok(None),
         }
@@ -308,6 +306,7 @@ impl SpatialGridDescriptor {
             spatial_grid: intersection,
             state: SpatialGridDescriptorState::Merged,
             max_overview_level: None,
+            tile_size: self.tile_size,
         })
     }
 
@@ -504,12 +503,8 @@ impl RasterResultDescriptor {
     }
 
     /// Returns tiling grid definition of the data.
-    pub fn tiling_grid_definition(
-        &self,
-        tiling_specification: TilingSpecification,
-    ) -> TilingSpatialGridDefinition {
-        self.spatial_grid
-            .tiling_grid_definition(tiling_specification)
+    pub fn tiling_grid_definition(&self) -> TilingSpatialGridDefinition {
+        self.spatial_grid.tiling_grid_definition()
     }
 
     pub fn spatial_bounds(&self) -> SpatialPartition2D {
@@ -1097,6 +1092,7 @@ mod db_types {
                     .max_overview_level
                     .and_then(|level| u32::try_from(level).ok())
                     .and_then(NonZeroU32::new),
+                tile_size: TileSize::default_512(), // runtime-only; sources overwrite this
             }
         }
     }
@@ -1109,6 +1105,7 @@ mod db_types {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use geoengine_datatypes::raster::TileIdx;
     use geoengine_datatypes::spatial_reference::SpatialReference;
     use serde_json::json;
 
@@ -1149,6 +1146,60 @@ mod tests {
                 bbox: None,
             }
         );
+    }
+
+    #[test]
+    fn tiles_start_at_the_pixel_edge_nearest_to_zero() {
+        let descriptor = SpatialGridDescriptor::source_from_parts(
+            GeoTransform::new_unchecked((-180.05, 90.05).into(), 0.1, -0.1),
+            GridBoundingBox2D::new([0, 0], [9, 9]).unwrap(),
+        )
+        .with_tile_size(TileSize::new_unchecked(4, 4));
+
+        let tiling = descriptor
+            .tiling_grid_definition()
+            .generate_data_tiling_strategy();
+        let start = tiling.tile_idx_to_spatial(TileIdx::new_y_x(0, 0));
+        assert!(start.x.abs() < 0.06 && start.y.abs() < 0.06, "{start:?}");
+        // the descriptor keeps its native origin
+        assert_eq!(
+            descriptor.geo_transform().origin_coordinate,
+            (-180.05, 90.05).into()
+        );
+    }
+
+    #[test]
+    fn same_tiling_ignores_grid_bounds_and_origins_on_the_pixel_grid() {
+        let grid = |origin: (f64, f64), max: isize, tile_size| {
+            SpatialGridDescriptor::source_from_parts(
+                GeoTransform::new_unchecked(origin.into(), 0.05, -0.05),
+                GridBoundingBox2D::new([0, 0], [max, max]).unwrap(),
+            )
+            .with_tile_size(tile_size)
+        };
+        let tile_size = TileSize::new_unchecked(4, 4);
+
+        assert!(grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-180., 90.),
+            3,
+            tile_size
+        )));
+        // one pixel apart, the tiling origins differ in the last bits: 0.0 and 2.84e-14
+        assert!(grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-179.95, 90.),
+            9,
+            tile_size
+        )));
+        assert!(!grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-179.975, 90.),
+            9,
+            tile_size
+        )));
+        assert!(!grid((-180., 90.), 9, tile_size).has_same_tiling(&grid(
+            (-180., 90.),
+            9,
+            TileSize::new_unchecked(2, 2)
+        )));
     }
 
     #[test]

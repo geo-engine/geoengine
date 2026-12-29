@@ -26,6 +26,9 @@ pub struct StacProviderDataset {
     pub spatial_grid: Box<models::SpatialGridDescriptor>,
     #[serde(rename = "bands")]
     pub bands: Vec<models::StacProviderDatasetBand>,
+    /// The size of the tiles the dataset is read in. If absent, the configured default tile size is used.
+    #[serde(rename = "tileSize", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
+    pub tile_size: Option<Option<Vec<i32>>>,
 }
 
 impl StacProviderDataset {
@@ -38,6 +41,7 @@ impl StacProviderDataset {
             projection,
             spatial_grid: Box::new(spatial_grid),
             bands,
+            tile_size: None,
         }
     }
 }

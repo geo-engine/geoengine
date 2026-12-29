@@ -11,6 +11,7 @@ Name | Type | Description | Notes
 **data_time** | [**models::TimeInterval**](TimeInterval.md) |  | 
 **step** | [**models::TimeStep**](TimeStep.md) |  | 
 **cache_ttl** | Option<**i32**> |  | [optional]
+**tile_size** | Option<**Vec<i32>**> | The dataset's tile size. If absent, the configured default tile size is used. | [optional]
 
 [[Back to Model list]](../README.md#documentation-for-models) [[Back to API list]](../README.md#documentation-for-api-endpoints) [[Back to README]](../README.md)
 

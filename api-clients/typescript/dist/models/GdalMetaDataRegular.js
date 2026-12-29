@@ -65,6 +65,7 @@ function GdalMetaDataRegularFromJSONTyped(json, ignoreDiscriminator) {
         'dataTime': (0, TimeInterval_1.TimeIntervalFromJSON)(json['dataTime']),
         'step': (0, TimeStep_1.TimeStepFromJSON)(json['step']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
+        'tileSize': json['tileSize'] === undefined ? undefined : json['tileSize'] === null ? null : json['tileSize'],
     };
 }
 function GdalMetaDataRegularToJSON(json) {
@@ -82,5 +83,6 @@ function GdalMetaDataRegularToJSONTyped(value, ignoreDiscriminator = false) {
         'dataTime': (0, TimeInterval_1.TimeIntervalToJSON)(value['dataTime']),
         'step': (0, TimeStep_1.TimeStepToJSON)(value['step']),
         'cacheTtl': value['cacheTtl'],
+        'tileSize': value['tileSize'],
     };
 }
