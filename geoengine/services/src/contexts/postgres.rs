@@ -26,11 +26,12 @@ use crate::{
     util::postgres::{POOL_MAX_SIZE, create_pool},
 };
 use async_trait::async_trait;
-use deadpool_postgres::{Object, Pool};
+use deadpool_postgres::{Object, Pool, PoolError};
 use geoengine_datatypes::{
     machine_learning::MlModelName, primitives::CacheTtlSeconds, raster::TilingSpecification,
     util::test::TestDefault,
 };
+use geoengine_error::ErrorReport;
 use geoengine_operators::{
     cache::{new_raster_cache::NewRasterCacheEnum, shared_cache::SharedCache},
     engine::{ChunkByteSize, GdalReadAhead},
@@ -43,15 +44,40 @@ use geoengine_operators::{
 use oauth2::AccessToken;
 use rayon::ThreadPool;
 use snafu::ResultExt;
-use std::{marker::PhantomData, path::PathBuf, sync::Arc};
+use std::{
+    marker::PhantomData,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio_postgres::{
     Config, Socket,
     error::SqlState,
     tls::{MakeTlsConnect, TlsConnect},
 };
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 
 // TODO: do not report postgres error details to user
+
+/// Gets the first connection of the server, waiting for a database that is still starting.
+async fn first_connection(pool: &Pool) -> Result<Object> {
+    const RETRY_INTERVAL: Duration = Duration::from_secs(1);
+    const MAX_WAIT: Duration = Duration::from_secs(30);
+
+    let start = Instant::now();
+    loop {
+        match pool.get().await {
+            Err(error @ PoolError::Backend(_)) if start.elapsed() < MAX_WAIT => {
+                warn!(
+                    error = %ErrorReport::new(&error).single_line(),
+                    "Cannot connect to the database, trying again"
+                );
+                tokio::time::sleep(RETRY_INTERVAL).await;
+            }
+            result => return Ok(result?),
+        }
+    }
+}
 
 /// A contex with references to Postgres backends of the dbs. Automatically migrates schema on instantiation
 #[derive(Clone)]
@@ -157,7 +183,7 @@ where
     ) -> Result<Self> {
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
-        Self::create_pro_database(pool.get().await?).await?;
+        Self::create_pro_database(first_connection(&pool).await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -244,7 +270,7 @@ where
         cache_config.validate()?;
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
-        Self::create_pro_database(pool.get().await?).await?;
+        Self::create_pro_database(first_connection(&pool).await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -343,7 +369,7 @@ where
         cache_config.validate()?;
         let pool = create_pool(config, tls, POOL_MAX_SIZE);
 
-        let created_schema = Self::create_pro_database(pool.get().await?).await?;
+        let created_schema = Self::create_pro_database(first_connection(&pool).await?).await?;
 
         let provider_registry = Arc::new(DataConnectorRegistry::default());
         gdal_process_pool_config.validate()?;
@@ -905,6 +931,27 @@ mod tests {
     use serde_json::json;
     use std::str::FromStr;
     use tokio_postgres::NoTls;
+
+    #[tokio::test]
+    async fn it_retries_a_failed_first_connection() {
+        let database = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut config = Config::new();
+        config
+            .host("127.0.0.1")
+            .port(database.local_addr().unwrap().port())
+            .user("geoengine");
+        let pool = create_pool(config, NoTls, 1);
+
+        tokio::select! {
+            _ = first_connection(&pool) => panic!("it should try again"),
+            () = async {
+                for _ in 0..2 {
+                    // closes the connection, as a database does that cannot serve it yet
+                    database.accept().await.unwrap();
+                }
+            } => {}
+        }
+    }
 
     #[ge_context::test]
     async fn it_clears_operator_cache_even_if_gdal_clearance_fails(

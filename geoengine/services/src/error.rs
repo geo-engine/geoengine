@@ -169,7 +169,7 @@ pub enum Error {
     #[error(internal, transient)]
     TokioPostgresTimeout,
 
-    #[error(internal, "Cannot get a database connection")]
+    #[error(with = pool_classification, "Cannot get a database connection")]
     PostgresPool { source: PoolError },
 
     #[error(
@@ -724,11 +724,13 @@ fn unauthorized_classification(source: &Error) -> ErrorLevel<'_> {
     }
 }
 
-/// The classification of a failure to get a database connection from the pool: only a timeout of
-/// the pool is transient.
+/// The classification of a failure to get a database connection from the pool: a timeout and
+/// a database that cannot be reached are transient.
 pub(crate) fn pool_classification(source: &PoolError) -> ErrorLevel<'static> {
     match source {
-        PoolError::Timeout(_) => Classification::internal().transient().into(),
+        PoolError::Timeout(_) | PoolError::Backend(_) => {
+            Classification::internal().transient().into()
+        }
         _ => Classification::internal().into(),
     }
 }
@@ -763,7 +765,6 @@ impl fmt::Debug for Error {
 impl From<PoolError> for Error {
     fn from(e: PoolError) -> Self {
         match e {
-            PoolError::Backend(e) => Self::TokioPostgres { source: e },
             PoolError::Timeout(_) => Self::TokioPostgresTimeout,
             source => Self::PostgresPool { source },
         }
@@ -902,11 +903,18 @@ mod classification_tests {
     }
 
     #[test]
-    fn it_classifies_a_database_pool_timeout_as_transient() {
-        let error = Error::TokioPostgresTimeout;
+    fn it_classifies_a_failure_to_get_a_database_connection_as_transient() {
+        let unreachable = "invalid".parse::<tokio_postgres::Config>().unwrap_err();
 
-        assert_eq!(error.kind(), ErrorKind::Internal);
-        assert!(error.is_transient());
+        for pool_error in [
+            PoolError::Timeout(TimeoutType::Wait),
+            PoolError::Backend(unreachable),
+        ] {
+            let error = Error::from(pool_error);
+
+            assert_eq!(error.kind(), ErrorKind::Internal);
+            assert!(error.is_transient());
+        }
     }
 
     #[test]

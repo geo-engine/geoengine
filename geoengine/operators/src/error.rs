@@ -670,11 +670,13 @@ fn boxed_source_classification(
     )
 }
 
-/// The classification of a failure to get a database connection from the pool: only a timeout of
-/// the pool is transient.
+/// The classification of a failure to get a database connection from the pool: a timeout and
+/// a database that cannot be reached are transient.
 fn pool_classification(source: &PoolError) -> ErrorLevel<'static> {
     match source {
-        PoolError::Timeout(_) => Classification::internal().transient().into(),
+        PoolError::Timeout(_) | PoolError::Backend(_) => {
+            Classification::internal().transient().into()
+        }
         _ => Classification::internal().into(),
     }
 }
@@ -800,14 +802,19 @@ mod classification_tests {
     }
 
     #[test]
-    fn it_classifies_a_pool_timeout_as_transient() {
-        let error = Error::PostgresPool {
-            source: PoolError::Timeout(TimeoutType::Wait),
-        };
+    fn it_classifies_a_failure_to_get_a_database_connection_as_transient() {
+        let unreachable = "invalid".parse::<tokio_postgres::Config>().unwrap_err();
 
-        assert_eq!(error.kind(), ErrorKind::Internal);
-        assert!(error.is_transient());
-        assert_eq!(error.visibility(), Visibility::Internal);
+        for source in [
+            PoolError::Timeout(TimeoutType::Wait),
+            PoolError::Backend(unreachable),
+        ] {
+            let error = Error::PostgresPool { source };
+
+            assert_eq!(error.kind(), ErrorKind::Internal);
+            assert!(error.is_transient());
+            assert_eq!(error.visibility(), Visibility::Internal);
+        }
     }
 
     #[test]
