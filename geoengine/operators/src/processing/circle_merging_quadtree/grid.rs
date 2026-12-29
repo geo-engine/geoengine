@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use geoengine_datatypes::primitives::{
     Circle, FiniteBoundingBox2D, FiniteCoordinate2D, TimeInterval,
 };
@@ -5,8 +7,10 @@ use geoengine_datatypes::util::{FiniteF64, PositiveFiniteF64};
 use typed_floats::{InvalidNumber, tf64};
 
 use super::{
-    aggregates::PointAttributes, circle_of_points::CircleOfPoints,
-    circle_radius_model::CircleRadiusModel, hash_map::SeparateChainingHashMap,
+    aggregates::{AttributeAggregate, PointAttributes},
+    circle_of_points::{CircleOfPoints, weighted_center},
+    circle_radius_model::CircleRadiusModel,
+    hash_map::SeparateChainingHashMap,
 };
 
 /// A Grid that contains non-overlapping circles.
@@ -15,8 +19,64 @@ use super::{
 pub struct Grid<C: CircleRadiusModel> {
     offset: FiniteCoordinate2D,
     cell_width: PositiveFiniteF64,
-    cells: SeparateChainingHashMap<CellKey, CircleOfPoints>,
+    cells: SeparateChainingHashMap<CellKey, GridCell>,
     radius_model: C,
+}
+
+/// The merged points of a grid cell.
+///
+/// It has no radius, because calculating it for each point is slow and only the last one is needed.
+#[derive(Clone, Debug)]
+struct GridCell {
+    center: FiniteCoordinate2D,
+    number_of_points: NonZeroUsize,
+    time_aggregate: TimeInterval,
+    attribute_aggregates: Vec<AttributeAggregate>,
+}
+
+impl GridCell {
+    fn from_point(
+        coordinate: FiniteCoordinate2D,
+        time_interval: TimeInterval,
+        attributes: PointAttributes,
+    ) -> Self {
+        Self {
+            center: coordinate,
+            number_of_points: NonZeroUsize::MIN, // one point
+            time_aggregate: time_interval,
+            attribute_aggregates: attributes.to_aggregates(coordinate),
+        }
+    }
+
+    /// Merges a point without creating aggregates for its attributes.
+    fn merge_point(
+        &mut self,
+        coordinate: FiniteCoordinate2D,
+        time_interval: &TimeInterval,
+        attributes: PointAttributes,
+    ) {
+        self.center = weighted_center(
+            self.center,
+            self.number_of_points,
+            coordinate,
+            NonZeroUsize::MIN,
+        );
+        self.number_of_points = self.number_of_points.saturating_add(1);
+        self.time_aggregate = self.time_aggregate.extend(time_interval);
+        attributes.merge_into(coordinate, &mut self.attribute_aggregates);
+    }
+
+    fn into_circle<C: CircleRadiusModel>(self, radius_model: &C) -> CircleOfPoints {
+        CircleOfPoints {
+            circle: Circle::new(
+                self.center,
+                radius_model.calculate_radius(self.number_of_points).into(),
+            ),
+            number_of_points: self.number_of_points,
+            time_aggregate: self.time_aggregate,
+            attribute_aggregates: self.attribute_aggregates,
+        }
+    }
 }
 
 /// The row of a cell in the upper and its column in the lower 32 bits
@@ -55,20 +115,11 @@ impl<C: CircleRadiusModel> Grid<C> {
 
         match self.cells.entry(cell_key) {
             super::hash_map::ValueRef::Vacant(entry_pos) => {
-                let circle_of_points = CircleOfPoints::new_with_one_point(
-                    Circle::new(coordinate, self.radius_model.min_radius().into()),
-                    time_interval,
-                    attributes.to_aggregates(coordinate),
-                );
-                self.cells.insert_unchecked(entry_pos, circle_of_points);
+                let cell = GridCell::from_point(coordinate, time_interval, attributes);
+                self.cells.insert_unchecked(entry_pos, cell);
             }
-            super::hash_map::ValueRef::Occupied(circle_of_points) => {
-                circle_of_points.merge_point(
-                    coordinate,
-                    &time_interval,
-                    attributes,
-                    &self.radius_model,
-                );
+            super::hash_map::ValueRef::Occupied(cell) => {
+                cell.merge_point(coordinate, &time_interval, attributes);
             }
         }
     }
@@ -88,7 +139,10 @@ impl<C: CircleRadiusModel> Grid<C> {
 
     /// Creates a draining iterator that can be used to remove all circles from the grid.
     pub fn drain(self) -> impl Iterator<Item = CircleOfPoints> {
-        self.cells.into_iter()
+        let radius_model = self.radius_model;
+        self.cells
+            .into_iter()
+            .map(move |cell| cell.into_circle(&radius_model))
     }
 
     pub fn radius_model(&self) -> &C {

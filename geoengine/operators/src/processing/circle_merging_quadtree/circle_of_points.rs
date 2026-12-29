@@ -1,4 +1,4 @@
-use super::aggregates::{AttributeAggregate, PointAttributes};
+use super::aggregates::AttributeAggregate;
 use super::circle_radius_model::CircleRadiusModel;
 use crate::error::Error;
 use crate::processing::circle_merging_quadtree::weighted_mean;
@@ -71,21 +71,6 @@ impl CircleOfPoints {
         self.merge_attributes(&other.attribute_aggregates);
     }
 
-    /// Merge a single point into this circle without creating aggregates for its attributes.
-    pub fn merge_point<C>(
-        &mut self,
-        coordinate: FiniteCoordinate2D,
-        time_interval: &TimeInterval,
-        attributes: PointAttributes,
-        circle_radius_model: &C,
-    ) where
-        C: CircleRadiusModel,
-    {
-        self.merge_circles_and_number_of_points(coordinate, NonZeroUsize::MIN, circle_radius_model);
-        self.merge_time_intervals(time_interval);
-        attributes.merge_into(coordinate, &mut self.attribute_aggregates);
-    }
-
     #[inline]
     fn merge_circles_and_number_of_points<C>(
         &mut self,
@@ -95,28 +80,16 @@ impl CircleOfPoints {
     ) where
         C: CircleRadiusModel,
     {
-        let total_number_of_points = self
+        let new_center = weighted_center(
+            self.circle.center(),
+            self.number_of_points,
+            other_center,
+            other_number_of_points,
+        );
+
+        self.number_of_points = self
             .number_of_points
             .saturating_add(other_number_of_points.get());
-
-        let weighted_mean = |value: FiniteF64, other_value: FiniteF64| {
-            let mean = weighted_mean(
-                value.get(),
-                self.number_of_points.get(),
-                other_value.get(),
-                other_number_of_points.get(),
-            );
-            // the mean lies between both values, so it is finite unless their distance overflows
-            FiniteF64::new(mean).unwrap_or(value)
-        };
-
-        let center = self.circle.center();
-        let new_center = FiniteCoordinate2D {
-            x: weighted_mean(center.x, other_center.x),
-            y: weighted_mean(center.y, other_center.y),
-        };
-
-        self.number_of_points = total_number_of_points;
 
         self.circle = Circle::new(
             new_center,
@@ -144,6 +117,31 @@ impl CircleOfPoints {
 
     pub fn number_of_points(&self) -> usize {
         self.number_of_points.get()
+    }
+}
+
+/// The center of two groups of points, weighted by their number of points
+#[inline]
+pub fn weighted_center(
+    center: FiniteCoordinate2D,
+    number_of_points: NonZeroUsize,
+    other_center: FiniteCoordinate2D,
+    other_number_of_points: NonZeroUsize,
+) -> FiniteCoordinate2D {
+    let weighted_mean = |value: FiniteF64, other_value: FiniteF64| {
+        let mean = weighted_mean(
+            value.get(),
+            number_of_points.get(),
+            other_value.get(),
+            other_number_of_points.get(),
+        );
+        // the mean lies between both values, so it is finite unless their distance overflows
+        FiniteF64::new(mean).unwrap_or(value)
+    };
+
+    FiniteCoordinate2D {
+        x: weighted_mean(center.x, other_center.x),
+        y: weighted_mean(center.y, other_center.y),
     }
 }
 
