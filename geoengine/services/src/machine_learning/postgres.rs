@@ -62,19 +62,18 @@ where
             .await
             .context(Postgres)?;
 
-        let models = rows
-            .into_iter()
-            .map(|row| MlModel {
-                name: row.get(1),
-                display_name: row.get(2),
-                description: row.get(3),
-                upload: row.get(4),
-                metadata: row.get(5),
-                file_name: row.get(6),
+        rows.into_iter()
+            .map(|row| {
+                Ok(MlModel {
+                    name: row.get(1),
+                    display_name: row.get(2),
+                    description: row.get(3),
+                    upload: row.get(4),
+                    metadata: row.get(5),
+                    file_name: row.try_get(6).context(Postgres)?,
+                })
             })
-            .collect();
-
-        Ok(models)
+            .collect()
     }
 
     async fn load_model(&self, name: &MlModelName) -> Result<MlModel, MachineLearningError> {
@@ -108,7 +107,7 @@ where
             description: row.get(3),
             upload: row.get(4),
             metadata: row.get(5),
-            file_name: row.get(6),
+            file_name: row.try_get(6).context(Postgres)?,
         })
     }
 

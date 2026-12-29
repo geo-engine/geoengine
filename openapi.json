@@ -218,10 +218,13 @@
                   },
                   "Upload filename is invalid": {
                     "value": {
-                      "type": "https://geoengine.io/errors/#invalid-upload-file-name",
-                      "title": "Invalid upload file name",
+                      "type": "https://geoengine.io/errors/#invalid-body",
+                      "title": "Invalid body",
                       "status": 400,
-                      "detail": "Invalid upload file name",
+                      "detail": "The request body is invalid",
+                      "causes": [
+                        "Invalid upload file name \"data/file.gpkg\": it must be a single file name, not empty, `.` or `..`, and without `/`, `\\` or NUL characters at line 5 column 34"
+                      ],
                       "retryable": false,
                       "requestId": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
                     }

@@ -146,7 +146,7 @@ mod tests {
     use super::*;
     use crate::util::tests::{Bearer, TestRequest, read_body_json_as};
     use crate::{
-        api::model::responses::IdResponse,
+        api::model::responses::{IdResponse, ProblemDetails},
         contexts::{PostgresContext, Session},
         datasets::upload::UploadId,
         ge_context,
@@ -233,7 +233,7 @@ mod tests {
             display_name: "Test Classification".to_string(),
             description: "Test Classification Model".to_string(),
             upload: upload.id,
-            file_name: "model.onnx".to_string(),
+            file_name: "model.onnx".to_string().try_into().unwrap(),
             metadata: MlModelMetadata {
                 input_type: RasterDataType::F32,
                 output_type: RasterDataType::I64,
@@ -274,13 +274,30 @@ mod tests {
             .uri(&format!("/ml/models/{}", api_model.name))
             .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())));
 
-        let res = send_test_request(req, app_ctx).await;
+        let res = send_test_request(req, app_ctx.clone()).await;
 
         assert_eq!(res.status(), 200);
 
         let res_model: MlModel = read_body_json_as(res).await;
 
         assert_eq!(model, res_model.into());
+
+        let mut invalid_model = serde_json::to_value(&api_model).unwrap();
+        invalid_model["fileName"] = "../model.onnx".into();
+        let req = TestRequest::post()
+            .uri("/ml/models")
+            .append_header((header::AUTHORIZATION, Bearer::new(session_id.to_string())))
+            .set_json(&invalid_model);
+
+        let res = send_test_request(req, app_ctx).await;
+
+        let problem =
+            ProblemDetails::assert(res, 400, "invalid-body", "The request body is invalid").await;
+        assert!(
+            problem.causes[0].starts_with("Invalid upload file name \"../model.onnx\""),
+            "unexpected causes: {:?}",
+            problem.causes
+        );
     }
 
     #[ge_context::test]
@@ -318,7 +335,7 @@ mod tests {
             display_name: "Bands First".to_string(),
             description: "Band 0 minus band 1".to_string(),
             upload: upload.id,
-            file_name: "model.onnx".to_string(),
+            file_name: "model.onnx".to_string().try_into().unwrap(),
             metadata: MlModelMetadata {
                 input_type: RasterDataType::F32,
                 output_type: RasterDataType::F32,

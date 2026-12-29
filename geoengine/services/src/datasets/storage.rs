@@ -5,8 +5,11 @@ use crate::api::handlers::datasets::AddDatasetTile;
 use crate::api::model::services::{DataPath, UpdateDataset};
 use crate::datasets::listing::{DatasetListing, DatasetProvider};
 use crate::datasets::upload::UploadDb;
+use crate::datasets::upload::UploadFileName;
 use crate::datasets::upload::UploadId;
-use crate::error::Result;
+use crate::datasets::upload::VolumeFilePath;
+use crate::datasets::upload::VolumeName;
+use crate::error::{Error, Result};
 use crate::projects::Symbology;
 use async_trait::async_trait;
 use geoengine_datatypes::dataset::DatasetId;
@@ -89,19 +92,11 @@ pub struct AutoCreateDataset {
     #[validate(length(min = 1))]
     pub dataset_name: String,
     pub dataset_description: String,
-    #[validate(custom(function = "validate_main_file"))]
-    pub main_file: String,
+    #[schema(value_type = String)]
+    pub main_file: UploadFileName,
     pub layer_name: Option<String>,
     #[validate(custom(function = "validate_tags"))]
     pub tags: Option<Vec<String>>,
-}
-
-fn validate_main_file(main_file: &str) -> Result<(), ValidationError> {
-    if main_file.is_empty() || main_file.contains('/') || main_file.contains("..") {
-        return Err(ValidationError::new("Invalid upload file name"));
-    }
-
-    Ok(())
 }
 
 pub fn validate_tags(tags: &Vec<String>) -> Result<(), ValidationError> {
@@ -115,12 +110,69 @@ pub fn validate_tags(tags: &Vec<String>) -> Result<(), ValidationError> {
     Ok(())
 }
 
+// The request to suggest metadata as it is sent to the API.
+// Handlers use `MetaDataSuggestionRequest`, whose main file is valid for its data path.
 #[derive(Deserialize, Serialize, Debug, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestMetaData {
     pub data_path: DataPath,
     pub main_file: Option<String>,
     pub layer_name: Option<String>,
+}
+
+/// A [`SuggestMetaData`] whose main file fits to its data path.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(try_from = "SuggestMetaData")]
+pub struct MetaDataSuggestionRequest {
+    pub main_file: MainFile,
+    pub layer_name: Option<String>,
+}
+
+/// The main file of a dataset, depending on where its data is stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainFile {
+    /// Without a `file_name`, the main file is detected from the files of the upload.
+    Upload {
+        upload: UploadId,
+        file_name: Option<UploadFileName>,
+    },
+    Volume {
+        volume: VolumeName,
+        file_path: VolumeFilePath,
+    },
+    External {
+        url: String,
+    },
+}
+
+impl TryFrom<SuggestMetaData> for MetaDataSuggestionRequest {
+    type Error = Error;
+
+    fn try_from(suggest: SuggestMetaData) -> Result<Self> {
+        let main_file = match suggest.data_path {
+            DataPath::Upload(upload) => MainFile::Upload {
+                upload,
+                file_name: suggest.main_file.map(TryInto::try_into).transpose()?,
+            },
+            DataPath::Volume(volume) => MainFile::Volume {
+                volume,
+                file_path: suggest
+                    .main_file
+                    .ok_or(Error::NoMainFileCandidateFound)?
+                    .try_into()?,
+            },
+            DataPath::External => {
+                let url = suggest.main_file.ok_or(Error::NoMainFileCandidateFound)?;
+                DataPath::External.validate_file_path(std::path::Path::new(&url))?;
+                MainFile::External { url }
+            }
+        };
+
+        Ok(Self {
+            main_file,
+            layer_name: suggest.layer_name,
+        })
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone)]

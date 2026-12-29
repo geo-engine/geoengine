@@ -287,8 +287,16 @@ pub enum Error {
         "Failed loading multipart body: {reason}"
     )]
     Multipart { reason: String },
-    #[error(invalid_input)]
-    InvalidUploadFileName,
+    #[error(
+        invalid_input,
+        "Invalid upload file name {file_name:?}: it must be a single file name, not empty, `.` or `..`, and without `/`, `\\` or NUL characters"
+    )]
+    InvalidUploadFileName { file_name: String },
+    #[error(
+        invalid_input,
+        "Invalid volume file path {file_path:?}: it must be the relative path of a file, without `.` or `..`"
+    )]
+    InvalidVolumeFilePath { file_path: String },
     #[error(invalid_input)]
     InvalidDatasetIdNamespace,
     #[error(conflict)]

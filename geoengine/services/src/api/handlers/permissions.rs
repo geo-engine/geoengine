@@ -547,7 +547,7 @@ mod tests {
         let model = MlModel {
             description: "No real model here".to_owned(),
             display_name: "my unreal model".to_owned(),
-            file_name: "myUnrealmodel.onnx".to_owned(),
+            file_name: "myUnrealmodel.onnx".to_owned().try_into().unwrap(),
             metadata: MlModelMetadata {
                 input_type: RasterDataType::F32,
                 input_shape: MlTensorShape3D::new_single_pixel_bands(17),

@@ -1,8 +1,7 @@
 use crate::{
     config::{MachineLearning, get_config_element},
-    datasets::upload::{UploadId, UploadRootPath},
+    datasets::upload::{UploadFileName, UploadId, UploadRootPath},
     identifier,
-    util::path_with_base_path,
 };
 use async_trait::async_trait;
 use error::{MachineLearningError, error::CouldNotFindMlModelFile};
@@ -41,21 +40,15 @@ pub struct MlModel {
     pub description: String,
     pub upload: UploadId,
     pub metadata: MlModelMetadata,
-    pub file_name: String,
+    pub file_name: UploadFileName,
 }
 
 impl MlModel {
     pub fn model_path(&self) -> Result<PathBuf, MachineLearningError> {
-        path_with_base_path(
-            &self
-                .upload
-                .root_path()
-                .map_err(Box::new)
-                .context(CouldNotFindMlModelFile)?,
-            self.file_name.as_ref(),
-        )
-        .map_err(Box::new)
-        .context(CouldNotFindMlModelFile)
+        self.upload
+            .file_path(&self.file_name)
+            .map_err(Box::new)
+            .context(CouldNotFindMlModelFile)
     }
 
     pub fn loading_info(&self) -> Result<MlModelLoadingInfo, MachineLearningError> {
