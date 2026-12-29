@@ -229,7 +229,11 @@ where
         })
     }
 
-    #[allow(clippy::too_many_arguments, clippy::missing_panics_doc)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::missing_panics_doc,
+        reason = "the arguments are parts of the config; the cache config was validated"
+    )]
     pub async fn new_with_oidc(
         config: Config,
         tls: Tls,
@@ -319,7 +323,11 @@ where
 
     // TODO: check if the datasets exist already and don't output warnings when skipping them
     #[instrument(skip_all)]
-    #[allow(clippy::too_many_arguments, clippy::missing_panics_doc)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::missing_panics_doc,
+        reason = "the arguments are parts of the config; the cache config was validated"
+    )]
     pub async fn new_with_data(
         config: Config,
         tls: Tls,
@@ -453,8 +461,6 @@ where
     ) -> Result<Pool<PostgresConnectionManager<Tls>>> {
         Ok(Pool::builder().build(pg_mgr).await?)
     }
-
-    #[allow(clippy::too_many_lines)]
     /// Creates the database schema. Returns true if the schema was created, false if it already existed.
     #[db_action(setup_error::SetUpDatabase { address: address.clone() })]
     pub(crate) async fn create_pro_database(

@@ -251,7 +251,10 @@ pub struct TaskStatusWithId {
 
 impl TaskStatus {
     #[must_use]
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "only running tasks are completed"
+    )]
     pub fn completed(&self, info: Arc<dyn TaskStatusInfo>) -> Self {
         Self::Completed {
             task_type: self.task_type(),
@@ -404,7 +407,10 @@ where
         .serialize_str(&Problem::from_error(error.as_ref()).public_message(ReportableId::TaskId))
 }
 
-#[allow(clippy::trivially_copy_pass_by_ref)] // must adhere to serde's signature
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "must adhere to serde's signature"
+)]
 fn serialize_as_pct<S>(pct: &f64, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,

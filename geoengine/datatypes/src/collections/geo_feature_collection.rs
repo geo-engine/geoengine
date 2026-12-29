@@ -1,4 +1,4 @@
-use crate::primitives::{BoundingBox2D, Coordinate2D, Geometry, GeometryRef, TimeInterval};
+use crate::primitives::{BoundingBox2D, Coordinate2D, Geometry, GeometryRef};
 use crate::util::Result;
 use crate::util::arrow::ArrowTyped;
 use arrow::{
@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use super::FeatureCollection;
 use super::error;
-use super::feature_collection::new_table;
 use snafu::ResultExt;
 
 /// This trait allows iterating over the geometries of a feature collection
@@ -76,48 +75,12 @@ where
         let column = Self::GEOMETRY_COLUMN_NAME;
         let geometries = GOut::from_vec(geometries).context(error::CreateColumn { column })?;
 
-        let mut columns = Vec::<arrow::datatypes::Field>::with_capacity(self.table.num_columns());
-        let mut column_values =
-            Vec::<arrow::array::ArrayRef>::with_capacity(self.table.num_columns());
-
-        // copy geometry data
-        columns.push(arrow::datatypes::Field::new(
-            Self::GEOMETRY_COLUMN_NAME,
-            GOut::arrow_data_type(),
-            false,
-        ));
-        column_values.push(Arc::new(geometries));
-
-        // copy time data
-        columns.push(arrow::datatypes::Field::new(
-            Self::TIME_COLUMN_NAME,
-            TimeInterval::arrow_data_type(),
-            false,
-        ));
-        column_values.push(
-            self.table
-                .column_by_name(Self::TIME_COLUMN_NAME)
-                .expect("The time column should have been added during creation of the collection")
-                .clone(),
-        );
-
-        // copy remaining attribute data
-        for (column_name, column_type) in &self.types {
-            columns.push(arrow::datatypes::Field::new(
-                column_name,
-                column_type.arrow_data_type(),
-                column_type.nullable(),
-            ));
-            column_values.push(
-                self.table
-                    .column_by_name(column_name)
-                    .expect("The attribute column should exist")
-                    .clone(),
-            );
-        }
-
         Ok(FeatureCollection::<GOut>::new_from_internals(
-            new_table(columns, column_values)?,
+            self.table_with_column(
+                Self::GEOMETRY_COLUMN_NAME,
+                GOut::arrow_data_type(),
+                Arc::new(geometries),
+            )?,
             self.types.clone(),
             self.cache_hint,
         ))
@@ -129,7 +92,7 @@ mod tests {
     use super::*;
     use crate::{
         collections::{FeatureCollectionInfos, MultiLineStringCollection},
-        primitives::{FeatureData, MultiLineString},
+        primitives::{FeatureData, MultiLineString, TimeInterval},
         util::well_known_data::{COLOGNE_EPSG_4326, HAMBURG_EPSG_4326, MARBURG_EPSG_4326},
     };
 

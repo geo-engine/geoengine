@@ -150,7 +150,6 @@ impl RawFeatureCollectionBuilder {
         self.types.clone()
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_time_intervals(&mut self, values_buffer: Buffer) -> Result<()> {
         let column = FeatureCollection::<NoGeometry>::TIME_COLUMN_NAME;
         let build = || {
@@ -191,7 +190,6 @@ impl RawFeatureCollectionBuilder {
         self.time_array = Some(array);
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_points(&mut self, coords: Buffer, offsets: Buffer) -> Result<()> {
         // TODO: check buffers validity / size
         // TODO: check offsets start at zero and are valid
@@ -226,7 +224,6 @@ impl RawFeatureCollectionBuilder {
         Ok(())
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_lines(
         &mut self,
         coords: Buffer,
@@ -270,7 +267,6 @@ impl RawFeatureCollectionBuilder {
         Ok(())
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_polygons(
         &mut self,
         coords: Buffer,

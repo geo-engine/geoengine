@@ -5,8 +5,7 @@ use crate::primitives::{
 };
 use crate::primitives::{Coordinate2D, Geometry};
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, downcast_array, padded_buffer_size};
-use arrow::array::BooleanArray;
+use crate::util::arrow::{ArrowTyped, padded_buffer_size};
 use arrow::error::ArrowError;
 use fallible_iterator::FallibleIterator;
 use float_cmp::{ApproxEq, F64Margin};
@@ -256,85 +255,6 @@ impl ArrowTyped for MultiLineString {
         let coordinate_builder = Coordinate2D::arrow_builder(minimal_number_of_coordinates);
         let line_string_builder = arrow::array::ListBuilder::new(coordinate_builder);
         arrow::array::ListBuilder::new(line_string_builder) // multi line strings = lists of line strings
-    }
-
-    fn concat(a: &Self::ArrowArray, b: &Self::ArrowArray) -> Result<Self::ArrowArray, ArrowError> {
-        use arrow::array::{Array, FixedSizeListArray, Float64Array, ListArray};
-
-        let mut multi_line_builder = Self::arrow_builder(a.len() + b.len());
-
-        for multi_lines in &[a, b] {
-            for multi_line_index in 0..multi_lines.len() {
-                let line_builder = multi_line_builder.values();
-
-                let lines_ref = multi_lines.value(multi_line_index);
-                let lines = downcast_array::<ListArray>(&lines_ref);
-
-                for line_index in 0..lines.len() {
-                    let coordinate_builder = line_builder.values();
-
-                    let coordinates_ref = lines.value(line_index);
-                    let coordinates = downcast_array::<FixedSizeListArray>(&coordinates_ref);
-
-                    for coordinate_index in 0..coordinates.len() {
-                        let floats_ref = coordinates.value(coordinate_index);
-                        let floats: &Float64Array = downcast_array(&floats_ref);
-
-                        coordinate_builder.values().append_slice(floats.values());
-
-                        coordinate_builder.append(true);
-                    }
-
-                    line_builder.append(true);
-                }
-
-                multi_line_builder.append(true);
-            }
-        }
-
-        Ok(multi_line_builder.finish_cloned())
-    }
-
-    fn filter(
-        multi_lines: &Self::ArrowArray,
-        filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        use arrow::array::{Array, FixedSizeListArray, Float64Array, ListArray};
-
-        let mut multi_line_builder = Self::arrow_builder(0);
-
-        for multi_line_index in 0..multi_lines.len() {
-            if !filter_array.value(multi_line_index) {
-                continue;
-            }
-
-            let line_builder = multi_line_builder.values();
-
-            let lines_ref = multi_lines.value(multi_line_index);
-            let lines = downcast_array::<ListArray>(&lines_ref);
-
-            for line_index in 0..lines.len() {
-                let coordinate_builder = line_builder.values();
-
-                let coordinates_ref = lines.value(line_index);
-                let coordinates = downcast_array::<FixedSizeListArray>(&coordinates_ref);
-
-                for coordinate_index in 0..coordinates.len() {
-                    let floats_ref = coordinates.value(coordinate_index);
-                    let floats: &Float64Array = downcast_array(&floats_ref);
-
-                    coordinate_builder.values().append_slice(floats.values());
-
-                    coordinate_builder.append(true);
-                }
-
-                line_builder.append(true);
-            }
-
-            multi_line_builder.append(true);
-        }
-
-        Ok(multi_line_builder.finish_cloned())
     }
 
     fn from_vec(multi_line_strings: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

@@ -587,7 +587,7 @@ where
         query: RasterQueryRectangle,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Self::Output>>> {
-        #[allow(clippy::used_underscore_items)] // delegates to the inner logic
+        #[expect(clippy::used_underscore_items, reason = "delegates to the inner logic")]
         let stream = self.processor.as_ref()._query(query, ctx).await;
         self.with_context(stream)
     }
@@ -631,7 +631,7 @@ where
         query: TimeInterval,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
-        #[allow(clippy::used_underscore_items)] // delegates to the inner logic
+        #[expect(clippy::used_underscore_items, reason = "delegates to the inner logic")]
         let stream = self.processor.as_ref()._time_query(query, ctx).await;
         self.with_context(stream)
     }
@@ -653,7 +653,7 @@ where
         detail: FootprintDetail,
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<Footprint>>> {
-        #[allow(clippy::used_underscore_items)] // delegates to the inner logic
+        #[expect(clippy::used_underscore_items, reason = "delegates to the inner logic")]
         let stream = self
             .processor
             .as_ref()

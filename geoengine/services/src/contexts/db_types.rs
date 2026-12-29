@@ -941,7 +941,10 @@ impl TryFrom<CopernicusDataspaceDataProviderDefinitionDbType>
 
 #[derive(Debug, ToSql, FromSql)]
 #[postgres(name = "DataProviderDefinition")]
-#[allow(clippy::struct_field_names)] // same postfix because of postgres mapping
+#[expect(
+    clippy::struct_field_names,
+    reason = "same postfix because of postgres mapping"
+)]
 pub struct TypedDataProviderDefinitionDbType {
     dataset_layer_listing_provider_definition: Option<DatasetLayerListingProviderDefinition>,
     gbif_data_provider_definition: Option<GbifDataProviderDefinition>,
@@ -957,7 +960,7 @@ pub struct TypedDataProviderDefinitionDbType {
     stac_data_provider_definition: Option<StacDataProviderDefinition>,
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "one arm per data provider")]
 impl From<&TypedDataProviderDefinition> for TypedDataProviderDefinitionDbType {
     fn from(other: &TypedDataProviderDefinition) -> Self {
         match other {
@@ -1160,7 +1163,7 @@ impl From<&TypedDataProviderDefinition> for TypedDataProviderDefinitionDbType {
 impl TryFrom<TypedDataProviderDefinitionDbType> for TypedDataProviderDefinition {
     type Error = Error;
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "one arm per data provider")]
     fn try_from(result_descriptor: TypedDataProviderDefinitionDbType) -> Result<Self, Self::Error> {
         match result_descriptor {
             TypedDataProviderDefinitionDbType {

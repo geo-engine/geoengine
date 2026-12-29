@@ -131,7 +131,7 @@ fn set_gdal_process_global_options(options: &[(String, String)]) {
 ///
 /// # Panics
 /// Panics if `log_spec` cannot be parsed as an `EnvFilter`.
-#[allow(clippy::print_stderr)] // subscriber not yet initialized
+#[expect(clippy::print_stderr, reason = "the subscriber is not yet initialized")]
 fn init_subscriber(
     logging_config: &WorkerLoggingConfig,
     open_telemetry_config: &OpenTelemetryConfig,

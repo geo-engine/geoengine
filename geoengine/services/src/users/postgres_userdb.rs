@@ -244,7 +244,6 @@ where
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(user_error::LoginExternal)]
     async fn login_external(
         &self,
@@ -894,7 +893,6 @@ where
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(user_error::ListComputationQuotas { user: self.session.user.id })]
     async fn quota_used_by_computations(
         &self,

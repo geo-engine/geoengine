@@ -95,7 +95,10 @@ impl ConversionMetadataEntityPart {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case", tag = "status")]
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only few values exist at the same time"
+)]
 pub enum OverviewGeneration {
     Created { details: NetCdfOverview },
     Skipped,
@@ -568,7 +571,7 @@ async fn create_subdataset_tiff(
 ) -> Result<(CreateSubdatasetTiffResult, Dataset)> {
     let overview = conversion.destination();
     crate::util::spawn_blocking(move || {
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(clippy::used_underscore_items, reason = "TODO: maybe rename?")]
         _create_subdataset_tiff(&subdataset, &conversion).map(|result| (result, subdataset))
     })
     .await

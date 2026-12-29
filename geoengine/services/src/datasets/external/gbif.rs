@@ -1019,7 +1019,7 @@ impl MetaDataProvider<OgrSourceDataset, VectorResultDescriptor, VectorQueryRecta
     for GbifDataProvider
 {
     #[db_action(with = || gbif_error::LoadMetaData { data: id.clone() })]
-    #[allow(clippy::too_many_lines)]
+    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
     async fn meta_data(
         &self,
         id: &geoengine_datatypes::dataset::DataId,

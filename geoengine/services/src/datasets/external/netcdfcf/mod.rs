@@ -320,7 +320,10 @@ impl NetCdfCf4DDatasetId {
     }
 }
 
-#[allow(clippy::implicit_hasher)] // we don't use different hashers here
+#[expect(
+    clippy::implicit_hasher,
+    reason = "we don't use different hashers here"
+)]
 pub fn build_netcdf_tree(
     provider_path: &Path,
     dataset_path: &Path,
@@ -464,7 +467,6 @@ impl<D: GeoEngineDb> NetCdfCfDataProvider<D> {
         .context(error::ReadMetaDataTask { file })?
     }
 
-    #[allow(clippy::too_many_lines)]
     fn meta_data_from_netcdf(
         base_path: &Path,
         dataset_id: &NetCdfCf4DDatasetId,
@@ -1425,7 +1427,7 @@ impl<D: GeoEngineDb> LayerCollectionProvider for NetCdfCfDataProvider<D> {
         collection: &LayerCollectionId,
         options: LayerCollectionListOptions,
     ) -> crate::error::Result<LayerCollection> {
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(clippy::used_underscore_items, reason = "TODO: maybe rename?")]
         self._load_layer_collection(collection, options, NetCdfCfIdFn)
             .await
     }

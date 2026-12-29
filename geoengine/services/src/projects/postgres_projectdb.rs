@@ -181,7 +181,6 @@ where
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(project_error::LoadProjectVersion { project, version })]
     async fn load_project_version(
         &self,

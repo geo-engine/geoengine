@@ -313,7 +313,7 @@ impl<T, E> DbActionOutput for Result<T, E> {
 /// `R` is only named by the macro, which passes the return type as written (also an alias).
 /// An async block does not coerce its result, so a `Box<S>` for the `Box<dyn Trait>` of `T` must be
 /// cast in the body.
-#[allow(
+#[expect(
     clippy::extra_unused_type_parameters,
     reason = "`R` carries the return type from which `T` and `E` are taken"
 )]

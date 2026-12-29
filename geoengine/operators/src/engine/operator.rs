@@ -64,7 +64,10 @@ pub trait RasterOperator:
         let inputs = self.operator_inputs();
         let path = path.with_operator(Self::TYPE_NAME, inputs);
         let span = self.span();
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `initialize` that implementers provide"
+        )]
         let op = self
             ._initialize(path.clone(), context)
             .await
@@ -103,7 +106,10 @@ pub trait VectorOperator:
     ) -> Result<Box<dyn InitializedVectorOperator>>;
 
     /// Initialize the operator, like [`RasterOperator::initialize`].
-    #[allow(clippy::used_underscore_items)]
+    #[expect(
+        clippy::used_underscore_items,
+        reason = "the underscore marks the part of `initialize` that implementers provide"
+    )]
     async fn initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -158,7 +164,10 @@ pub trait PlotOperator:
         let inputs = self.operator_inputs();
         let path = path.with_operator(Self::TYPE_NAME, inputs);
         let span = self.span();
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `initialize` that implementers provide"
+        )]
         let op = self
             ._initialize(path.clone(), context)
             .await

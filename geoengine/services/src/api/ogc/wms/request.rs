@@ -6,7 +6,10 @@ use utoipa::{IntoParams, ToSchema};
 
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(rename_all = "PascalCase")]
-#[allow(clippy::enum_variant_names)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the names are those of the WMS requests"
+)]
 pub enum WmsRequest {
     GetCapabilities,
     GetMap,

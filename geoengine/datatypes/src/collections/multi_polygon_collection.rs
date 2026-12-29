@@ -63,7 +63,10 @@ impl GeometryCollection for MultiPolygonCollection {
 }
 
 impl MultiPolygonCollection {
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the geometry column always exists"
+    )]
     pub fn polygon_offsets(&self) -> &[i32] {
         let geometries_ref = self
             .table
@@ -77,7 +80,10 @@ impl MultiPolygonCollection {
         polygons.offsets()
     }
 
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the geometry column always exists"
+    )]
     pub fn ring_offsets(&self) -> &[i32] {
         let geometries_ref = self
             .table
@@ -110,7 +116,10 @@ impl<'l> IntoGeometryIterator<'l> for MultiPolygonCollection {
     }
 }
 
-#[allow(clippy::into_iter_without_iter)] // we provide `.geometries()` instead
+#[expect(
+    clippy::into_iter_without_iter,
+    reason = "`.geometries()` is used instead of `iter`"
+)]
 impl<'a> IntoIterator for &'a MultiPolygonCollection {
     type Item = FeatureCollectionRow<'a, MultiPolygonRef<'a>>;
     type IntoIter = FeatureCollectionIterator<'a, MultiPolygonIterator<'a>>;
@@ -172,7 +181,6 @@ impl<'l> Iterator for MultiPolygonIterator<'l> {
                 // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
                 // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
-                    #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
                         float_array.values().as_ptr().cast::<Coordinate2D>(),
                         number_of_coordinates,
@@ -228,7 +236,6 @@ impl DoubleEndedIterator for MultiPolygonIterator<'_> {
                 // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
                 // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
-                    #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
                         float_array.values().as_ptr().cast::<Coordinate2D>(),
                         number_of_coordinates,
@@ -366,7 +373,6 @@ impl<'l> GeometryRandomAccess<'l> for MultiPolygonCollection {
                 // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, and the child array has two floats per coordinate.
                 // The column owns the buffer, which is shared with `coordinate_array` and lives as long as the column.
                 ring_refs.push(unsafe {
-                    #[allow(clippy::cast_ptr_alignment)]
                     slice::from_raw_parts(
                         float_array.values().as_ptr().cast::<Coordinate2D>(),
                         number_of_coordinates,

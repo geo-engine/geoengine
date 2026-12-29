@@ -18,8 +18,8 @@ pub enum FeatureCollectionError {
     #[error(internal, "Cannot create the array of the column '{column}'")]
     CreateColumn { column: String, source: ArrowError },
 
-    #[error(internal, "Cannot filter the column '{column}'")]
-    FilterColumn { column: String, source: ArrowError },
+    #[error(internal, "Cannot filter the features")]
+    FilterTable { source: ArrowError },
 
     #[error(internal, "Cannot evaluate the range filter on the column '{column}'")]
     EvaluateRangeFilter { column: String, source: ArrowError },

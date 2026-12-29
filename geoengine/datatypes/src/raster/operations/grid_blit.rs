@@ -261,7 +261,6 @@ where
     /// of 2+ pixels, and direct assignment for single-pixel runs. Includes a fast path:
     /// if all pixels in the intersection are valid, it delegates to [`GridBlit::grid_blit_from`]
     /// for simple row-wise memcpy.
-    #[allow(clippy::missing_panics_doc)]
     pub fn grid_blit_valid_only<D1>(&mut self, source: &GridOrEmpty<D1, T>)
     where
         D1: GridSize<ShapeArray = [usize; 2]>

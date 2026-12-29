@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayBuilder, ArrayRef, BooleanArray};
+use arrow::array::{Array, ArrayBuilder, ArrayRef};
 use arrow::datatypes::{DataType, Field};
 use arrow::error::ArrowError;
 
@@ -96,15 +96,6 @@ pub trait ArrowTyped {
 
     /// Return a builder for the arrow data type
     fn arrow_builder(capacity: usize) -> Self::ArrowBuilder;
-
-    /// Create a new array by concatenating the inputs
-    fn concat(a: &Self::ArrowArray, b: &Self::ArrowArray) -> Result<Self::ArrowArray, ArrowError>;
-
-    /// Filter an array by using a boolean filter array
-    fn filter(
-        data_array: &Self::ArrowArray,
-        filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError>;
 
     fn from_vec(data: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>
     where

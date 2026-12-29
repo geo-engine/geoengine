@@ -460,8 +460,8 @@ where
         "Layer collection provider for Postgres (Pro)"
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(with = || layer_error::LoadCollection { collection: collection_id.clone() })]
+    #[expect(clippy::too_many_lines, reason = "long SQL queries")]
     async fn load_layer_collection(
         &self,
         collection_id: &LayerCollectionId,
@@ -591,7 +591,6 @@ where
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(with = || layer_error::SearchCollection { collection: collection_id.clone() })]
     async fn search(
         &self,
@@ -699,7 +698,6 @@ where
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     #[db_action(with = || layer_error::AutocompleteSearch { collection: collection_id.clone() })]
     async fn autocomplete_search(
         &self,
@@ -1200,7 +1198,7 @@ async fn _remove_collections_without_parent_collection(
 }
 
 /// delete all layers without parent collection
-#[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+#[expect(clippy::used_underscore_items, reason = "TODO: maybe rename?")]
 async fn _remove_layers_without_parent_collection(
     transaction: &tokio_postgres::Transaction<'_>,
 ) -> Result<(), tokio_postgres::Error> {
@@ -1402,10 +1400,9 @@ pub async fn delete_layer_collection(
         .execute(&remove_layer_collection_stmt, &[&collection])
         .await?;
 
-    #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+    #[expect(clippy::used_underscore_items, reason = "TODO: maybe rename?")]
     _remove_collections_without_parent_collection(transaction).await?;
 
-    #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
     _remove_layers_without_parent_collection(transaction).await?;
 
     Ok(())
@@ -1448,7 +1445,6 @@ pub async fn delete_layer_from_collection(
         .into());
     }
 
-    #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
     _remove_layers_without_parent_collection(transaction).await?;
 
     Ok(())
@@ -1491,10 +1487,9 @@ pub async fn delete_layer_collection_from_parent(
         .into());
     }
 
-    #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+    #[expect(clippy::used_underscore_items, reason = "TODO: maybe rename?")]
     _remove_collections_without_parent_collection(transaction).await?;
 
-    #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
     _remove_layers_without_parent_collection(transaction).await?;
 
     Ok(())

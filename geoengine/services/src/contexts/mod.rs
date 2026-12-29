@@ -186,7 +186,10 @@ pub struct QueryContextImpl {
 }
 
 impl QueryContextImpl {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the parts of the context"
+    )]
     pub fn new(
         chunk_byte_size: ChunkByteSize,
         tiling_specification: TilingSpecification,
@@ -219,7 +222,10 @@ impl QueryContextImpl {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the parts of the context"
+    )]
     pub fn new_with_extensions(
         chunk_byte_size: ChunkByteSize,
         tiling_specification: TilingSpecification,
@@ -365,7 +371,10 @@ impl<D> ExecutionContextImpl<D>
 where
     D: DatasetDb + LayerProviderDb,
 {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the parts of the context"
+    )]
     pub fn new(
         db: D,
         thread_pool: Arc<ThreadPool>,
