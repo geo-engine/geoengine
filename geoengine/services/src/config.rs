@@ -515,7 +515,7 @@ pub struct OgcApiTilesConfig {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(
+#[expect(
     clippy::struct_field_names,
     reason = "field names match the CORS nomenclature"
 )]
@@ -592,7 +592,6 @@ impl ConfigElement for Plots {
 }
 
 #[derive(Debug, Deserialize)]
-#[allow(clippy::struct_field_names)] // TODO: find better group name and remove postfix
 pub struct DataProvider {
     pub dataset_defs_path: PathBuf,
     pub provider_defs_path: PathBuf,
@@ -625,7 +624,6 @@ impl ConfigElement for Gdal {
 /// - `header_cache_entries`: The number of file headers kept for reads through cached blocks.
 /// - `worker`: Configuration passed to each GDAL worker process at spawn time.
 #[derive(Debug, Deserialize)]
-#[allow(clippy::struct_field_names)]
 pub struct GdalProcessPool {
     pub number_of_processes: u64,
     pub max_active_processes: u64,
@@ -930,7 +928,10 @@ pub struct Cache {
     pub size_in_mb: usize,
     pub landing_zone_ratio: f64,
     /// use the new raster cache implementation for raster data instead of the old cache
-    #[allow(clippy::struct_field_names)]
+    #[expect(
+        clippy::struct_field_names,
+        reason = "distinguishes it from the old cache"
+    )]
     pub enable_new_raster_cache: bool,
     /// if `enable_new_raster_cache` is set, the fraction of `size_in_mb` reserved for the new
     /// raster cache; the remainder is used by the old cache (which then only holds vector data).
@@ -1100,7 +1101,7 @@ impl ConfigElement for ProviderCache {
 
 /// The sizes of the [`crate::api::handlers::spatial_references::SpatialReferenceCache`]
 #[derive(Clone, Copy, Debug, Deserialize)]
-#[allow(clippy::struct_field_names)] // all are sizes
+#[expect(clippy::struct_field_names, reason = "all are sizes")]
 pub struct SpatialReferenceCache {
     /// Memory for the metadata that PROJ resolved for spatial references outside the static
     /// registry, about 370 bytes per spatial reference
@@ -1125,7 +1126,10 @@ pub struct Wildlive {
 
 /// How long the `WildLIVE!` connector keeps the tokens and failed logins of sessions.
 #[derive(Clone, Copy, Debug, Deserialize)]
-#[allow(clippy::struct_field_names)] // the unit, as in the other durations of the config
+#[expect(
+    clippy::struct_field_names,
+    reason = "the unit, as in the other durations of the config"
+)]
 pub struct WildliveTokenCache {
     /// Seconds until a failed or missing login of a session is tried again.
     pub anonymous_retry_secs: u64,

@@ -44,7 +44,10 @@ pub trait RasterOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedRasterOperator>> {
         let span = self.span();
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `initialize` that implementers provide"
+        )]
         let op = self._initialize(path.clone(), context).await?;
 
         Ok(context.wrap_initialized_raster_operator(op, span))
@@ -70,7 +73,10 @@ pub trait VectorOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedVectorOperator>>;
 
-    #[allow(clippy::used_underscore_items)]
+    #[expect(
+        clippy::used_underscore_items,
+        reason = "the underscore marks the part of `initialize` that implementers provide"
+    )]
     async fn initialize(
         self: Box<Self>,
         path: ProcessingGraphOperatorPath,
@@ -107,7 +113,10 @@ pub trait PlotOperator: OperatorData + Send + Sync + std::fmt::Debug + 'static {
         context: &dyn ExecutionContext,
     ) -> Result<Box<dyn InitializedPlotOperator>> {
         let span = self.span();
-        #[allow(clippy::used_underscore_items)] // TODO: maybe rename?
+        #[expect(
+            clippy::used_underscore_items,
+            reason = "the underscore marks the part of `initialize` that implementers provide"
+        )]
         let op = self._initialize(path.clone(), context).await?;
         Ok(context.wrap_initialized_plot_operator(op, span))
     }

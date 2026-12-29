@@ -114,7 +114,10 @@ impl SpatialReference {
     }
 
     /// Return the srs-string "authority:code"
-    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "TODO: take `self` by value"
+    )]
     pub fn srs_string(&self) -> String {
         format!("{}:{}", self.authority, self.code)
     }

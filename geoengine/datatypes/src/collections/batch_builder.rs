@@ -7,11 +7,10 @@ use crate::primitives::{
 };
 use crate::util::Result;
 use crate::util::arrow::ArrowTyped;
-use arrow::array::{
-    ArrayData, ArrayRef, FixedSizeListArray, ListArray, PrimitiveArray, StructArray,
-};
+use arrow::array::{ArrayData, ArrayRef, FixedSizeListArray, ListArray, PrimitiveArray};
 use arrow::buffer::Buffer;
-use arrow::datatypes::{ArrowPrimitiveType, DataType, Field};
+use arrow::datatypes::{ArrowPrimitiveType, DataType, Field, Schema};
+use arrow::record_batch::RecordBatch;
 use snafu::ensure;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -151,7 +150,6 @@ impl RawFeatureCollectionBuilder {
         self.types.clone()
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_time_intervals(&mut self, values_buffer: Buffer) -> Result<()> {
         let data = ArrayData::builder(TimeInterval::arrow_data_type())
             .len(self.num_features)
@@ -188,7 +186,6 @@ impl RawFeatureCollectionBuilder {
         self.time_array = Some(array);
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_points(&mut self, coords: Buffer, offsets: Buffer) -> Result<()> {
         // TODO: check buffers validity / size
         // TODO: check offsets start at zero and are valid
@@ -219,7 +216,6 @@ impl RawFeatureCollectionBuilder {
         Ok(())
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_lines(
         &mut self,
         coords: Buffer,
@@ -259,7 +255,6 @@ impl RawFeatureCollectionBuilder {
         Ok(())
     }
 
-    #[allow(clippy::unnecessary_wraps)]
     pub fn set_polygons(
         &mut self,
         coords: Buffer,
@@ -433,7 +428,7 @@ impl RawFeatureCollectionBuilder {
         arrays.push(time.expect("checked"));
 
         Ok(FeatureCollection::<CollectionType>::new_from_internals(
-            StructArray::try_new(columns.into(), arrays, None)?,
+            RecordBatch::try_new(Arc::new(Schema::new(columns)), arrays)?,
             self.types.clone(),
             self.cache_hint,
         ))

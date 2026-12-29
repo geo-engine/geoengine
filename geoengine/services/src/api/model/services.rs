@@ -39,7 +39,10 @@ use validator::{Validate, ValidationErrors};
 use super::operators::GdalMultiBand;
 pub const SECRET_REPLACEMENT: &str = "*****";
 
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only few values exist at the same time"
+)]
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema, PartialEq)]
 #[serde(untagged)]
 #[schema(discriminator = "type")]
@@ -1459,7 +1462,7 @@ impl From<crate::datasets::external::WildliveDataConnectorDefinition>
 }
 
 #[derive(PartialEq, Debug, Serialize, Deserialize, Clone, ToSchema)]
-#[allow(clippy::enum_variant_names)] // TODO: think about better names
+#[expect(clippy::enum_variant_names, reason = "TODO: think about better names")]
 #[schema(discriminator = "type")]
 #[serde(untagged)]
 pub enum TypedDataProviderDefinition {
