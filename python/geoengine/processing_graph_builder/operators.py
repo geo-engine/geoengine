@@ -140,6 +140,8 @@ class VectorOperator(Operator):
             return TimeShift.from_operator_dict(operator_dict).as_vector()
         if operator_dict["type"] == "VectorExpression":
             return VectorExpression.from_operator_dict(operator_dict)
+        if operator_dict["type"] == "OnnxObjectDetection":
+            return OnnxObjectDetection.from_operator_dict(operator_dict)
         raise NotImplementedError(f"Unknown operator type {operator_dict['type']}")
 
 
@@ -1490,6 +1492,74 @@ class Onnx(RasterOperator):
         model = operator_dict["params"]["model"]
 
         return Onnx(source=source, model=model)
+
+
+class OnnxObjectDetection(VectorOperator):
+    """Runs an object-detection ONNX model on a raster and outputs the boxes as polygons."""
+
+    source: RasterOperator
+    model: str
+    expected_resolution: float
+    resolution_epsilon: float
+    conf_threshold: float
+    iou_threshold: float
+    overlap: tuple[int, int]
+
+    # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(
+        self,
+        source: RasterOperator,
+        model: str,
+        expected_resolution: float,
+        resolution_epsilon: float = 0.01,
+        conf_threshold: float = 0.5,
+        iou_threshold: float = 0.5,
+        overlap: tuple[int, int] = (0, 0),
+    ):
+        """Creates a new OnnxObjectDetection operator.
+
+        The metadata of the model must describe its boxes in `detection`. `conf_threshold` applies to every model,
+        `iou_threshold` only to those with the `yolo` decoder, whose overlapping boxes are suppressed.
+        `overlap` `(rows, columns)` is how far each model window reaches beyond its core on each side; neighbouring
+        windows share twice as many pixels.
+        """
+        self.source = source
+        self.model = model
+        self.expected_resolution = expected_resolution
+        self.resolution_epsilon = resolution_epsilon
+        self.conf_threshold = conf_threshold
+        self.iou_threshold = iou_threshold
+        self.overlap = overlap
+
+    def name(self) -> str:
+        return "OnnxObjectDetection"
+
+    def to_dict(self) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "model": self.model,
+            "expectedResolution": self.expected_resolution,
+            "resolutionEpsilon": self.resolution_epsilon,
+            "confThreshold": self.conf_threshold,
+            "iouThreshold": self.iou_threshold,
+            "overlap": list(self.overlap),
+        }
+        return {"type": self.name(), "params": params, "sources": {"raster": self.source.to_dict()}}
+
+    @classmethod
+    def from_operator_dict(cls, operator_dict: dict[str, Any]) -> OnnxObjectDetection:
+        if operator_dict["type"] != "OnnxObjectDetection":
+            raise ValueError("Invalid operator type")
+
+        params = operator_dict["params"]
+        return OnnxObjectDetection(
+            source=RasterOperator.from_operator_dict(operator_dict["sources"]["raster"]),
+            model=params["model"],
+            expected_resolution=params["expectedResolution"],
+            resolution_epsilon=params["resolutionEpsilon"],
+            conf_threshold=params["confThreshold"],
+            iou_threshold=params["iouThreshold"],
+            overlap=tuple(params.get("overlap", (0, 0))),
+        )
 
 
 PolygonRasterizationAggregation = Literal["first", "last", "min", "max", "sum", "mean", "medianEstimate"]

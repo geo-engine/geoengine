@@ -10,6 +10,7 @@
  */
 import type { Measurement } from './Measurement';
 import type { MlModelOutputNoDataHandling } from './MlModelOutputNoDataHandling';
+import type { MlModelDetection } from './MlModelDetection';
 import type { MlModelInputDimOrder } from './MlModelInputDimOrder';
 import type { MlModelInputNoDataHandling } from './MlModelInputNoDataHandling';
 import type { MlTensorShape3D } from './MlTensorShape3D';
@@ -57,6 +58,12 @@ export interface MlModelMetadata {
      * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
      */
     resolutionIndependent?: boolean;
+    /**
+     * How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`.
+     * A model with it is no raster model: `outputShape` and `outputType` are not used, and
+     * `Onnx` rejects it.
+     */
+    detection?: MlModelDetection | null;
 }
 /**
  * Check if a given object implements the MlModelMetadata interface.

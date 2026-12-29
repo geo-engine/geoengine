@@ -9,6 +9,7 @@ use super::{
     RasterOperator, VectorOperator,
 };
 use crate::machine_learning::onnx::Onnx;
+use crate::machine_learning::onnx_object_detection::OnnxObjectDetection;
 use crate::mock::{
     MockDatasetDataSource, MockFeatureCollectionSource, MockPointSource, MockRasterSource,
 };
@@ -142,6 +143,7 @@ typed_operator! {
         CsvSource(CsvSource),
         LineSimplification(LineSimplification),
         OgrSource(OgrSource),
+        OnnxObjectDetection(OnnxObjectDetection),
         PointInPolygonFilter(PointInPolygonFilter),
         RasterVectorJoin(RasterVectorJoin),
         Reprojection(Reprojection),

@@ -1721,6 +1721,221 @@ pub struct MlModelMetadata {
     /// may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
     #[serde(default)]
     pub resolution_independent: bool,
+    /// How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`.
+    /// A model with it is no raster model: `outputShape` and `outputType` are not used, and
+    /// `Onnx` rejects it.
+    #[serde(default)]
+    pub detection: Option<MlModelDetection>,
+}
+
+/// How the outputs of a detection model are read into boxes, by the decoder `yolo` or `boxes`.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase", untagged)]
+#[schema(discriminator = "decoder")]
+pub enum MlModelDetection {
+    Yolo(YoloDetection),
+    Boxes(BoxesDetection),
+}
+
+/// Raw YOLO candidates of the model's first output, `[channels, N]` (YOLOv8/11/26) or
+/// `[N, channels]` (YOLOv5/v7), after leading dimensions of 1: the box `cx cy w h`, an
+/// objectness if `objectness`, one score per class of the output measurement, which must be a
+/// classification, and an angle in radians if `angle`. The channel axis is the one whose length
+/// is this channel count. The operator suppresses overlapping boxes of a class.
+#[type_tag(tag = "decoder", value = "yolo")]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct YoloDetection {
+    /// One channel after the box whose value multiplies the class scores (YOLOv5/v7).
+    #[serde(default)]
+    pub objectness: bool,
+    /// One last channel with the angle of a rotated box in radians (YOLO-OBB).
+    #[serde(default)]
+    pub angle: bool,
+    #[serde(default)]
+    pub coordinates: DetectionCoordinates,
+}
+
+/// Rows of finished detections, read from the outputs by name, e.g. of torchvision, the
+/// `TensorFlow` Object Detection API or Ultralytics' end-to-end export. Their columns are spread
+/// over one or more outputs of `[rows, columns]`, or `[rows]` for one column, with an optional
+/// batch of 1. The class value is looked up in the output measurement as it is; without a
+/// `class` column, every row is class 0.
+#[type_tag(tag = "decoder", value = "boxes")]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxesDetection {
+    #[serde(default)]
+    pub coordinates: DetectionCoordinates,
+    /// The outputs and their columns: all of `x1 y1 x2 y2` or all of `cx cy w h` exactly once,
+    /// `score` exactly once, `class` at most once and `ignore` any number of times.
+    pub outputs: Vec<DetectionOutput>,
+    /// The output whose first value says how many rows are valid.
+    #[serde(default)]
+    pub count: Option<String>,
+}
+
+/// Whether the boxes are in pixels of the model input or normalized to 0..1 of it.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum DetectionCoordinates {
+    #[default]
+    Pixels,
+    Normalized,
+}
+
+/// An output of a detection model, by its name, and the meaning of its columns.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectionOutput {
+    pub name: String,
+    pub columns: Vec<DetectionColumn>,
+}
+
+/// The meaning of a column of a detection output.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum DetectionColumn {
+    X1,
+    Y1,
+    X2,
+    Y2,
+    Cx,
+    Cy,
+    W,
+    H,
+    Score,
+    Class,
+    Ignore,
+}
+
+impl From<MlModelDetection> for geoengine_operators::machine_learning::MlModelDetection {
+    fn from(value: MlModelDetection) -> Self {
+        match value {
+            MlModelDetection::Yolo(YoloDetection {
+                objectness,
+                angle,
+                coordinates,
+                ..
+            }) => Self::Yolo {
+                objectness,
+                angle,
+                coordinates: coordinates.into(),
+            },
+            MlModelDetection::Boxes(BoxesDetection {
+                coordinates,
+                outputs,
+                count,
+                ..
+            }) => Self::Boxes {
+                coordinates: coordinates.into(),
+                outputs: outputs.into_iter().map(Into::into).collect(),
+                count,
+            },
+        }
+    }
+}
+
+impl From<geoengine_operators::machine_learning::MlModelDetection> for MlModelDetection {
+    fn from(value: geoengine_operators::machine_learning::MlModelDetection) -> Self {
+        match value {
+            geoengine_operators::machine_learning::MlModelDetection::Yolo {
+                objectness,
+                angle,
+                coordinates,
+            } => Self::Yolo(YoloDetection {
+                decoder: Default::default(),
+                objectness,
+                angle,
+                coordinates: coordinates.into(),
+            }),
+            geoengine_operators::machine_learning::MlModelDetection::Boxes {
+                coordinates,
+                outputs,
+                count,
+            } => Self::Boxes(BoxesDetection {
+                decoder: Default::default(),
+                coordinates: coordinates.into(),
+                outputs: outputs.into_iter().map(Into::into).collect(),
+                count,
+            }),
+        }
+    }
+}
+
+impl From<DetectionCoordinates> for geoengine_operators::machine_learning::DetectionCoordinates {
+    fn from(value: DetectionCoordinates) -> Self {
+        match value {
+            DetectionCoordinates::Pixels => Self::Pixels,
+            DetectionCoordinates::Normalized => Self::Normalized,
+        }
+    }
+}
+
+impl From<geoengine_operators::machine_learning::DetectionCoordinates> for DetectionCoordinates {
+    fn from(value: geoengine_operators::machine_learning::DetectionCoordinates) -> Self {
+        match value {
+            geoengine_operators::machine_learning::DetectionCoordinates::Pixels => Self::Pixels,
+            geoengine_operators::machine_learning::DetectionCoordinates::Normalized => {
+                Self::Normalized
+            }
+        }
+    }
+}
+
+impl From<DetectionOutput> for geoengine_operators::machine_learning::DetectionOutput {
+    fn from(value: DetectionOutput) -> Self {
+        Self {
+            name: value.name,
+            columns: value.columns.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<geoengine_operators::machine_learning::DetectionOutput> for DetectionOutput {
+    fn from(value: geoengine_operators::machine_learning::DetectionOutput) -> Self {
+        Self {
+            name: value.name,
+            columns: value.columns.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<DetectionColumn> for geoengine_operators::machine_learning::DetectionColumn {
+    fn from(value: DetectionColumn) -> Self {
+        match value {
+            DetectionColumn::X1 => Self::X1,
+            DetectionColumn::Y1 => Self::Y1,
+            DetectionColumn::X2 => Self::X2,
+            DetectionColumn::Y2 => Self::Y2,
+            DetectionColumn::Cx => Self::Cx,
+            DetectionColumn::Cy => Self::Cy,
+            DetectionColumn::W => Self::W,
+            DetectionColumn::H => Self::H,
+            DetectionColumn::Score => Self::Score,
+            DetectionColumn::Class => Self::Class,
+            DetectionColumn::Ignore => Self::Ignore,
+        }
+    }
+}
+
+impl From<geoengine_operators::machine_learning::DetectionColumn> for DetectionColumn {
+    fn from(value: geoengine_operators::machine_learning::DetectionColumn) -> Self {
+        use geoengine_operators::machine_learning::DetectionColumn as Column;
+        match value {
+            Column::X1 => Self::X1,
+            Column::Y1 => Self::Y1,
+            Column::X2 => Self::X2,
+            Column::Y2 => Self::Y2,
+            Column::Cx => Self::Cx,
+            Column::Cy => Self::Cy,
+            Column::W => Self::W,
+            Column::H => Self::H,
+            Column::Score => Self::Score,
+            Column::Class => Self::Class,
+            Column::Ignore => Self::Ignore,
+        }
+    }
 }
 
 /// The order of the dimensions of a model's input and output tensors, after an optional batch dimension:
@@ -1770,6 +1985,7 @@ impl From<MlModelMetadata> for geoengine_operators::machine_learning::MlModelMet
             output_measurement: value.output_measurement.into(),
             input_dim_order: value.input_dim_order.into(),
             resolution_independent: value.resolution_independent,
+            detection: value.detection.map(Into::into),
         }
     }
 }
@@ -1786,6 +2002,7 @@ impl From<geoengine_operators::machine_learning::MlModelMetadata> for MlModelMet
             output_measurement: value.output_measurement.into(),
             input_dim_order: value.input_dim_order.into(),
             resolution_independent: value.resolution_independent,
+            detection: value.detection.map(Into::into),
         }
     }
 }
@@ -1814,6 +2031,55 @@ mod tests {
         metadata["inputDimOrder"] = json!("bandsFirst");
         let metadata: MlModelMetadata = serde_json::from_value(metadata).unwrap();
         assert_eq!(metadata.input_dim_order, MlModelInputDimOrder::BandsFirst);
+    }
+
+    #[test]
+    fn it_reads_the_detection_descriptions_of_both_decoders() {
+        use geoengine_operators::machine_learning::{
+            DetectionColumn as Column, DetectionCoordinates as Coordinates, DetectionOutput,
+            MlModelDetection as Detection,
+        };
+        let yolo: MlModelDetection = serde_json::from_value(json!({"decoder": "yolo"})).unwrap();
+        assert_eq!(
+            Detection::from(yolo),
+            Detection::Yolo {
+                objectness: false,
+                angle: false,
+                coordinates: Coordinates::Pixels
+            }
+        );
+
+        let boxes = json!({
+            "decoder": "boxes",
+            "coordinates": "normalized",
+            "outputs": [
+                {"name": "detection_boxes", "columns": ["y1", "x1", "y2", "x2"]},
+                {"name": "detection_scores", "columns": ["score"]},
+                {"name": "detection_classes", "columns": ["class"]}
+            ],
+            "count": "num_detections"
+        });
+        let parsed: MlModelDetection = serde_json::from_value(boxes.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), boxes);
+        let Detection::Boxes {
+            coordinates,
+            outputs,
+            count,
+        } = parsed.into()
+        else {
+            panic!("the decoder is `boxes`");
+        };
+        assert_eq!(coordinates, Coordinates::Normalized);
+        assert_eq!(
+            outputs[0],
+            DetectionOutput {
+                name: "detection_boxes".to_string(),
+                columns: vec![Column::Y1, Column::X1, Column::Y2, Column::X2]
+            }
+        );
+        assert_eq!(count.as_deref(), Some("num_detections"));
+
+        assert!(serde_json::from_value::<MlModelDetection>(json!({"decoder": "detr"})).is_err());
     }
 
     #[test]

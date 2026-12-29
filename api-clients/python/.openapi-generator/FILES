@@ -42,6 +42,7 @@ docs/BandwiseExpressionParameters.md
 docs/BoundingBox2D.md
 docs/BoxPlot.md
 docs/BoxPlotParameters.md
+docs/BoxesDetection.md
 docs/Breakpoint.md
 docs/CacheApi.md
 docs/ClassHistogram.md
@@ -88,6 +89,9 @@ docs/DensityParams.md
 docs/DeriveOutRasterSpecsSource.md
 docs/DerivedColor.md
 docs/DerivedNumber.md
+docs/DetectionColumn.md
+docs/DetectionCoordinates.md
+docs/DetectionOutput.md
 docs/Downsampling.md
 docs/DownsamplingMethod.md
 docs/DownsamplingParameters.md
@@ -176,6 +180,7 @@ docs/Measurement.md
 docs/MetaDataDefinition.md
 docs/MetaDataSuggestion.md
 docs/MlModel.md
+docs/MlModelDetection.md
 docs/MlModelInputDimOrder.md
 docs/MlModelInputNoDataHandling.md
 docs/MlModelInputNoDataHandlingVariant.md
@@ -231,6 +236,8 @@ docs/OgrSourceTimeFormatAuto.md
 docs/OgrSourceTimeFormatCustom.md
 docs/OgrSourceTimeFormatUnixTimeStamp.md
 docs/Onnx.md
+docs/OnnxObjectDetection.md
+docs/OnnxObjectDetectionParameters.md
 docs/OnnxParameters.md
 docs/OperatorQuota.md
 docs/OrderBy.md
@@ -483,6 +490,7 @@ docs/WmsResponseFormat.md
 docs/WmsService.md
 docs/WmsVersion.md
 docs/WrappedPlotOutput.md
+docs/YoloDetection.md
 geoengine_api_client/__init__.py
 geoengine_api_client/api/__init__.py
 geoengine_api_client/api/cache_api.py
@@ -547,6 +555,7 @@ geoengine_api_client/models/bandwise_expression_parameters.py
 geoengine_api_client/models/bounding_box2_d.py
 geoengine_api_client/models/box_plot.py
 geoengine_api_client/models/box_plot_parameters.py
+geoengine_api_client/models/boxes_detection.py
 geoengine_api_client/models/breakpoint.py
 geoengine_api_client/models/class_histogram.py
 geoengine_api_client/models/class_histogram_parameters.py
@@ -591,6 +600,9 @@ geoengine_api_client/models/density_params.py
 geoengine_api_client/models/derive_out_raster_specs_source.py
 geoengine_api_client/models/derived_color.py
 geoengine_api_client/models/derived_number.py
+geoengine_api_client/models/detection_column.py
+geoengine_api_client/models/detection_coordinates.py
+geoengine_api_client/models/detection_output.py
 geoengine_api_client/models/downsampling.py
 geoengine_api_client/models/downsampling_method.py
 geoengine_api_client/models/downsampling_parameters.py
@@ -676,6 +688,7 @@ geoengine_api_client/models/measurement.py
 geoengine_api_client/models/meta_data_definition.py
 geoengine_api_client/models/meta_data_suggestion.py
 geoengine_api_client/models/ml_model.py
+geoengine_api_client/models/ml_model_detection.py
 geoengine_api_client/models/ml_model_input_dim_order.py
 geoengine_api_client/models/ml_model_input_no_data_handling.py
 geoengine_api_client/models/ml_model_input_no_data_handling_variant.py
@@ -727,6 +740,8 @@ geoengine_api_client/models/ogr_source_time_format_auto.py
 geoengine_api_client/models/ogr_source_time_format_custom.py
 geoengine_api_client/models/ogr_source_time_format_unix_time_stamp.py
 geoengine_api_client/models/onnx.py
+geoengine_api_client/models/onnx_object_detection.py
+geoengine_api_client/models/onnx_object_detection_parameters.py
 geoengine_api_client/models/onnx_parameters.py
 geoengine_api_client/models/operator_quota.py
 geoengine_api_client/models/order_by.py
@@ -970,6 +985,7 @@ geoengine_api_client/models/wms_response_format.py
 geoengine_api_client/models/wms_service.py
 geoengine_api_client/models/wms_version.py
 geoengine_api_client/models/wrapped_plot_output.py
+geoengine_api_client/models/yolo_detection.py
 geoengine_api_client/py.typed
 geoengine_api_client/rest.py
 git_push.sh
@@ -1018,6 +1034,7 @@ test/test_bandwise_expression_parameters.py
 test/test_bounding_box2_d.py
 test/test_box_plot.py
 test/test_box_plot_parameters.py
+test/test_boxes_detection.py
 test/test_breakpoint.py
 test/test_cache_api.py
 test/test_class_histogram.py
@@ -1064,6 +1081,9 @@ test/test_density_params.py
 test/test_derive_out_raster_specs_source.py
 test/test_derived_color.py
 test/test_derived_number.py
+test/test_detection_column.py
+test/test_detection_coordinates.py
+test/test_detection_output.py
 test/test_downsampling.py
 test/test_downsampling_method.py
 test/test_downsampling_parameters.py
@@ -1152,6 +1172,7 @@ test/test_meta_data_definition.py
 test/test_meta_data_suggestion.py
 test/test_ml_api.py
 test/test_ml_model.py
+test/test_ml_model_detection.py
 test/test_ml_model_input_dim_order.py
 test/test_ml_model_input_no_data_handling.py
 test/test_ml_model_input_no_data_handling_variant.py
@@ -1207,6 +1228,8 @@ test/test_ogr_source_time_format_auto.py
 test/test_ogr_source_time_format_custom.py
 test/test_ogr_source_time_format_unix_time_stamp.py
 test/test_onnx.py
+test/test_onnx_object_detection.py
+test/test_onnx_object_detection_parameters.py
 test/test_onnx_parameters.py
 test/test_operator_quota.py
 test/test_order_by.py
@@ -1459,4 +1482,5 @@ test/test_wms_response_format.py
 test/test_wms_service.py
 test/test_wms_version.py
 test/test_wrapped_plot_output.py
+test/test_yolo_detection.py
 tox.ini

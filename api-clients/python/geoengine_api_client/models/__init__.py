@@ -52,6 +52,7 @@ from geoengine_api_client.models.bandwise_expression_parameters import BandwiseE
 from geoengine_api_client.models.bounding_box2_d import BoundingBox2D
 from geoengine_api_client.models.box_plot import BoxPlot
 from geoengine_api_client.models.box_plot_parameters import BoxPlotParameters
+from geoengine_api_client.models.boxes_detection import BoxesDetection
 from geoengine_api_client.models.breakpoint import Breakpoint
 from geoengine_api_client.models.class_histogram import ClassHistogram
 from geoengine_api_client.models.class_histogram_parameters import ClassHistogramParameters
@@ -96,6 +97,9 @@ from geoengine_api_client.models.density_params import DensityParams
 from geoengine_api_client.models.derive_out_raster_specs_source import DeriveOutRasterSpecsSource
 from geoengine_api_client.models.derived_color import DerivedColor
 from geoengine_api_client.models.derived_number import DerivedNumber
+from geoengine_api_client.models.detection_column import DetectionColumn
+from geoengine_api_client.models.detection_coordinates import DetectionCoordinates
+from geoengine_api_client.models.detection_output import DetectionOutput
 from geoengine_api_client.models.downsampling import Downsampling
 from geoengine_api_client.models.downsampling_method import DownsamplingMethod
 from geoengine_api_client.models.downsampling_parameters import DownsamplingParameters
@@ -181,6 +185,7 @@ from geoengine_api_client.models.measurement import Measurement
 from geoengine_api_client.models.meta_data_definition import MetaDataDefinition
 from geoengine_api_client.models.meta_data_suggestion import MetaDataSuggestion
 from geoengine_api_client.models.ml_model import MlModel
+from geoengine_api_client.models.ml_model_detection import MlModelDetection
 from geoengine_api_client.models.ml_model_input_dim_order import MlModelInputDimOrder
 from geoengine_api_client.models.ml_model_input_no_data_handling import MlModelInputNoDataHandling
 from geoengine_api_client.models.ml_model_input_no_data_handling_variant import MlModelInputNoDataHandlingVariant
@@ -232,6 +237,8 @@ from geoengine_api_client.models.ogr_source_time_format_auto import OgrSourceTim
 from geoengine_api_client.models.ogr_source_time_format_custom import OgrSourceTimeFormatCustom
 from geoengine_api_client.models.ogr_source_time_format_unix_time_stamp import OgrSourceTimeFormatUnixTimeStamp
 from geoengine_api_client.models.onnx import Onnx
+from geoengine_api_client.models.onnx_object_detection import OnnxObjectDetection
+from geoengine_api_client.models.onnx_object_detection_parameters import OnnxObjectDetectionParameters
 from geoengine_api_client.models.onnx_parameters import OnnxParameters
 from geoengine_api_client.models.operator_quota import OperatorQuota
 from geoengine_api_client.models.order_by import OrderBy
@@ -475,4 +482,5 @@ from geoengine_api_client.models.wms_response_format import WmsResponseFormat
 from geoengine_api_client.models.wms_service import WmsService
 from geoengine_api_client.models.wms_version import WmsVersion
 from geoengine_api_client.models.wrapped_plot_output import WrappedPlotOutput
+from geoengine_api_client.models.yolo_detection import YoloDetection
 

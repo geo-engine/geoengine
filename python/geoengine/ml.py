@@ -47,6 +47,7 @@ def register_ml_model(
         input_shape=model_config.metadata.input_shape,
         out_shape=model_config.metadata.output_shape,
         bands_first=model_config.metadata.input_dim_order == MlModelInputDimOrder.BANDSFIRST,
+        is_detection=model_config.metadata.detection is not None,
     )
 
     session = get_session()
@@ -149,8 +150,12 @@ def validate_model_config(
     input_shape: MlTensorShape3D,
     out_shape: MlTensorShape3D,
     bands_first: bool = False,
+    is_detection: bool = False,
 ):
-    """Validates the model config. Raises an exception if the model config is invalid"""
+    """Validates the model config. Raises an exception if the model config is invalid.
+
+    The outputs of a detection model are no rasters, the server checks them against its `detection` description.
+    """
 
     def check_data_type(data_type: TypeProto, expected_type: RasterDataType, prefix: str):
         if not data_type.tensor_type:
@@ -174,6 +179,9 @@ def validate_model_config(
     dim = model_inputs[0].type.tensor_type.shape.dim
     if not model_dims_fit(dim, input_shape, bands_first):
         raise InputException(f"Input dimensions {dims_to_list(dim)} do not fit the metadata {input_shape}!")
+
+    if is_detection:
+        return
 
     if len(model_outputs) < 1:
         raise InputException("Models with no outputs are not supported")

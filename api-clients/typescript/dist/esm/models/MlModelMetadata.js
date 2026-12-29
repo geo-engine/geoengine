@@ -12,6 +12,7 @@
  */
 import { MeasurementFromJSON, MeasurementToJSON, } from './Measurement';
 import { MlModelOutputNoDataHandlingFromJSON, MlModelOutputNoDataHandlingToJSON, } from './MlModelOutputNoDataHandling';
+import { MlModelDetectionFromJSON, MlModelDetectionToJSON, } from './MlModelDetection';
 import { MlModelInputDimOrderFromJSON, MlModelInputDimOrderToJSON, } from './MlModelInputDimOrder';
 import { MlModelInputNoDataHandlingFromJSON, MlModelInputNoDataHandlingToJSON, } from './MlModelInputNoDataHandling';
 import { MlTensorShape3DFromJSON, MlTensorShape3DToJSON, } from './MlTensorShape3D';
@@ -55,6 +56,7 @@ export function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
         'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
+        'detection': json['detection'] === undefined ? undefined : json['detection'] === null ? null : MlModelDetectionFromJSON(json['detection']),
     };
 }
 export function MlModelMetadataToJSON(json) {
@@ -74,5 +76,6 @@ export function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
         'resolutionIndependent': value['resolutionIndependent'],
+        'detection': MlModelDetectionToJSON(value['detection']),
     };
 }

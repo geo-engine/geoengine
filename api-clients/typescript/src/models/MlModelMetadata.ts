@@ -26,6 +26,13 @@ import {
     MlModelOutputNoDataHandlingToJSON,
     MlModelOutputNoDataHandlingToJSONTyped,
 } from './MlModelOutputNoDataHandling';
+import type { MlModelDetection } from './MlModelDetection';
+import {
+    MlModelDetectionFromJSON,
+    MlModelDetectionFromJSONTyped,
+    MlModelDetectionToJSON,
+    MlModelDetectionToJSONTyped,
+} from './MlModelDetection';
 import type { MlModelInputDimOrder } from './MlModelInputDimOrder';
 import {
     MlModelInputDimOrderFromJSON,
@@ -98,6 +105,12 @@ export interface MlModelMetadata {
      * may run on overview levels. Otherwise, a zoomed-out map runs it on the full resolution.
      */
     resolutionIndependent?: boolean;
+    /**
+     * How the outputs of a detection model are read into boxes, for `OnnxObjectDetection`.
+     * A model with it is no raster model: `outputShape` and `outputType` are not used, and
+     * `Onnx` rejects it.
+     */
+    detection?: MlModelDetection | null;
 }
 
 
@@ -136,6 +149,7 @@ export function MlModelMetadataFromJSONTyped(json: any, ignoreDiscriminator: boo
         'outputMeasurement': MeasurementFromJSON(json['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderFromJSON(json['inputDimOrder']),
         'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
+        'detection': json['detection'] === undefined ? undefined : json['detection'] === null ? null : MlModelDetectionFromJSON(json['detection']),
     };
 }
 
@@ -159,6 +173,7 @@ export function MlModelMetadataToJSONTyped(value?: MlModelMetadata | null, ignor
         'outputMeasurement': MeasurementToJSON(value['outputMeasurement']),
         'inputDimOrder': MlModelInputDimOrderToJSON(value['inputDimOrder']),
         'resolutionIndependent': value['resolutionIndependent'],
+        'detection': MlModelDetectionToJSON(value['detection']),
     };
 }
 

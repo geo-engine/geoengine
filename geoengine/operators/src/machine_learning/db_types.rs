@@ -2,6 +2,7 @@ use geoengine_datatypes::delegate_from_to_sql;
 use postgres_types::{FromSql, ToSql};
 
 use crate::error::Error;
+use crate::machine_learning::{DetectionCoordinates, DetectionOutput, MlModelDetection};
 
 #[derive(Debug, ToSql, FromSql)]
 pub enum MlModelInputNoDataHandlingVariant {
@@ -108,6 +109,76 @@ impl TryFrom<MlModelOutputNoDataHandlingDbType>
         }
     }
 }
+
+#[derive(Debug, ToSql, FromSql)]
+pub enum MlModelDetectionDecoder {
+    Yolo,
+    Boxes,
+}
+
+#[derive(Debug, ToSql, FromSql)]
+#[postgres(name = "MlModelDetection")]
+pub struct MlModelDetectionDbType {
+    decoder: MlModelDetectionDecoder,
+    coordinates: DetectionCoordinates,
+    objectness: Option<bool>,
+    angle: Option<bool>,
+    outputs: Option<Vec<DetectionOutput>>,
+    count: Option<String>,
+}
+
+impl From<&MlModelDetection> for MlModelDetectionDbType {
+    fn from(value: &MlModelDetection) -> Self {
+        match value {
+            MlModelDetection::Yolo {
+                objectness,
+                angle,
+                coordinates,
+            } => Self {
+                decoder: MlModelDetectionDecoder::Yolo,
+                coordinates: *coordinates,
+                objectness: Some(*objectness),
+                angle: Some(*angle),
+                outputs: None,
+                count: None,
+            },
+            MlModelDetection::Boxes {
+                coordinates,
+                outputs,
+                count,
+            } => Self {
+                decoder: MlModelDetectionDecoder::Boxes,
+                coordinates: *coordinates,
+                objectness: None,
+                angle: None,
+                outputs: Some(outputs.clone()),
+                count: count.clone(),
+            },
+        }
+    }
+}
+
+impl TryFrom<MlModelDetectionDbType> for MlModelDetection {
+    type Error = Error;
+
+    fn try_from(value: MlModelDetectionDbType) -> Result<Self, Self::Error> {
+        let invalid = || geoengine_datatypes::error::Error::UnexpectedInvalidDbTypeConversion;
+        Ok(match value.decoder {
+            MlModelDetectionDecoder::Yolo => Self::Yolo {
+                objectness: value.objectness.ok_or_else(invalid)?,
+                angle: value.angle.ok_or_else(invalid)?,
+                coordinates: value.coordinates,
+            },
+            MlModelDetectionDecoder::Boxes => Self::Boxes {
+                coordinates: value.coordinates,
+                outputs: value.outputs.ok_or_else(invalid)?,
+                count: value.count,
+            },
+        })
+    }
+}
+
+delegate_from_to_sql!(MlModelDetection, MlModelDetectionDbType);
 
 delegate_from_to_sql!(
     super::MlModelInputNoDataHandling,

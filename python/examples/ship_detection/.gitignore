@@ -1,0 +1,5 @@
+# Model artifacts are downloaded at runtime into ~/.cache/geoengine_ship_detection/
+# (see 00_export_yolo_onnx.ipynb) and must never be committed (AGPL-3.0 weights).
+*.onnx
+*.pt
+runs/

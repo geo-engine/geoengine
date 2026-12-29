@@ -1,0 +1,252 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "stac_version": "1.1.0",
+      "stac_extensions": [
+        "https://stac-extensions.github.io/eo/v2.0.0/schema.json",
+        "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+        "https://stac-extensions.github.io/raster/v2.0.0/schema.json"
+      ],
+      "id": "S2A_L1C_T34VEN_20220624",
+      "bbox": [
+        20.999626281785662, 60.33378043305085, 23.05056402364598,
+        61.334442483047106
+      ],
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [20.999626281785662, 61.334442483047106],
+            [23.05056402364598, 61.318967992193514],
+            [22.9884361698209, 60.33378043305085],
+            [20.99963761391447, 60.34864481910252],
+            [20.999626281785662, 61.334442483047106]
+          ]
+        ]
+      },
+      "properties": {
+        "datetime": "2022-06-24T10:00:41Z",
+        "updated": "2026-09-02T00:00:00Z",
+        "proj:code": "EPSG:32634"
+      },
+      "assets": {
+        "B02_10m": {
+          "title": "B02",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B02",
+              "eo:common_name": "blue"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 499980.0, 0.0, -10.0, 6800040.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/B02.jp2"
+        },
+        "B03_10m": {
+          "title": "B03",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B03",
+              "eo:common_name": "green"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 499980.0, 0.0, -10.0, 6800040.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/B03.jp2"
+        },
+        "B04_10m": {
+          "title": "B04",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B04",
+              "eo:common_name": "red"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 499980.0, 0.0, -10.0, 6800040.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/B04.jp2"
+        },
+        "B08_10m": {
+          "title": "B08",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B08",
+              "eo:common_name": "nir"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 499980.0, 0.0, -10.0, 6800040.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/B08.jp2"
+        },
+        "TCI_10m": {
+          "title": "TCI",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B04",
+              "eo:common_name": "red"
+            },
+            {
+              "name": "B03",
+              "eo:common_name": "green"
+            },
+            {
+              "name": "B02",
+              "eo:common_name": "blue"
+            }
+          ],
+          "data_type": "uint8",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 499980.0, 0.0, -10.0, 6800040.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/V/EN/2022/6/24/0/TCI.jp2"
+        }
+      },
+      "links": []
+    },
+    {
+      "type": "Feature",
+      "stac_version": "1.1.0",
+      "stac_extensions": [
+        "https://stac-extensions.github.io/eo/v2.0.0/schema.json",
+        "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+        "https://stac-extensions.github.io/raster/v2.0.0/schema.json"
+      ],
+      "id": "S2A_L1C_T34WFT_20220627",
+      "bbox": [
+        23.10684367223625, 64.77074135111195, 25.58149323931755,
+        65.80593069481522
+      ],
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [23.187043417326954, 65.80593069481522],
+            [25.58149323931755, 65.7528861628761],
+            [25.41401079091541, 64.77074135111195],
+            [23.10684367223625, 64.82145077453065],
+            [23.187043417326954, 65.80593069481522]
+          ]
+        ]
+      },
+      "properties": {
+        "datetime": "2022-06-27T10:12:37Z",
+        "updated": "2026-09-02T00:00:00Z",
+        "proj:code": "EPSG:32634"
+      },
+      "assets": {
+        "B02_10m": {
+          "title": "B02",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B02",
+              "eo:common_name": "blue"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 600000.0, 0.0, -10.0, 7300020.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/B02.jp2"
+        },
+        "B03_10m": {
+          "title": "B03",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B03",
+              "eo:common_name": "green"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 600000.0, 0.0, -10.0, 7300020.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/B03.jp2"
+        },
+        "B04_10m": {
+          "title": "B04",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B04",
+              "eo:common_name": "red"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 600000.0, 0.0, -10.0, 7300020.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/B04.jp2"
+        },
+        "B08_10m": {
+          "title": "B08",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B08",
+              "eo:common_name": "nir"
+            }
+          ],
+          "data_type": "uint16",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 600000.0, 0.0, -10.0, 7300020.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/B08.jp2"
+        },
+        "TCI_10m": {
+          "title": "TCI",
+          "type": "image/jp2",
+          "bands": [
+            {
+              "name": "B04",
+              "eo:common_name": "red"
+            },
+            {
+              "name": "B03",
+              "eo:common_name": "green"
+            },
+            {
+              "name": "B02",
+              "eo:common_name": "blue"
+            }
+          ],
+          "data_type": "uint8",
+          "gsd": 10,
+          "proj:code": "EPSG:32634",
+          "proj:transform": [10.0, 0.0, 600000.0, 0.0, -10.0, 7300020.0],
+          "proj:shape": [10980, 10980],
+          "href": "https://sentinel-s2-l1c.s3.amazonaws.com/tiles/34/W/FT/2022/6/27/0/TCI.jp2"
+        }
+      },
+      "links": []
+    }
+  ],
+  "links": [],
+  "numberReturned": 2,
+  "numberMatched": 2
+}

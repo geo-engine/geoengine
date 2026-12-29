@@ -19,6 +19,7 @@ exports.MlModelMetadataToJSON = MlModelMetadataToJSON;
 exports.MlModelMetadataToJSONTyped = MlModelMetadataToJSONTyped;
 const Measurement_1 = require("./Measurement");
 const MlModelOutputNoDataHandling_1 = require("./MlModelOutputNoDataHandling");
+const MlModelDetection_1 = require("./MlModelDetection");
 const MlModelInputDimOrder_1 = require("./MlModelInputDimOrder");
 const MlModelInputNoDataHandling_1 = require("./MlModelInputNoDataHandling");
 const MlTensorShape3D_1 = require("./MlTensorShape3D");
@@ -62,6 +63,7 @@ function MlModelMetadataFromJSONTyped(json, ignoreDiscriminator) {
         'outputMeasurement': (0, Measurement_1.MeasurementFromJSON)(json['outputMeasurement']),
         'inputDimOrder': (0, MlModelInputDimOrder_1.MlModelInputDimOrderFromJSON)(json['inputDimOrder']),
         'resolutionIndependent': json['resolutionIndependent'] == null ? undefined : json['resolutionIndependent'],
+        'detection': json['detection'] === undefined ? undefined : json['detection'] === null ? null : (0, MlModelDetection_1.MlModelDetectionFromJSON)(json['detection']),
     };
 }
 function MlModelMetadataToJSON(json) {
@@ -81,5 +83,6 @@ function MlModelMetadataToJSONTyped(value, ignoreDiscriminator = false) {
         'outputMeasurement': (0, Measurement_1.MeasurementToJSON)(value['outputMeasurement']),
         'inputDimOrder': (0, MlModelInputDimOrder_1.MlModelInputDimOrderToJSON)(value['inputDimOrder']),
         'resolutionIndependent': value['resolutionIndependent'],
+        'detection': (0, MlModelDetection_1.MlModelDetectionToJSON)(value['detection']),
     };
 }
