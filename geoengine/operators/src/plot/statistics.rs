@@ -1042,7 +1042,7 @@ mod tests {
     #[tokio::test]
     async fn vector_no_column() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1143,7 +1143,7 @@ mod tests {
     #[tokio::test]
     async fn vector_single_column() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1235,7 +1235,7 @@ mod tests {
     #[tokio::test]
     async fn vector_two_columns() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(
@@ -1336,7 +1336,7 @@ mod tests {
     #[tokio::test]
     async fn raster_percentile() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let result_descriptor = RasterResultDescriptor {
             data_type: RasterDataType::U8,
@@ -1427,7 +1427,7 @@ mod tests {
     #[tokio::test]
     async fn vector_percentiles() {
         let tile_size = TileSize::new_unchecked(3, 2);
-        let tiling_specification = TilingSpecification::new(tile_size);
+        let tiling_specification = TilingSpecification { tile_size };
 
         let vector_source = MockFeatureCollectionSource::multiple(vec![
             DataCollection::from_slices(

@@ -82,7 +82,7 @@ impl RasterOperator for Onnx {
         let tile_size = model_tile_size(
             &model_loading_info.metadata,
             in_descriptor.spatial_grid.tile_size(),
-            context.tiling_specification().max_tile_size_pixels,
+            context.tile_size_limits().max,
         )?;
         let [halo_y, halo_x] = model_loading_info.metadata.halo();
         check_model_input_features(
