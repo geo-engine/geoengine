@@ -1,5 +1,7 @@
-// generated code of `_OgrDatasetIterator` needs this lint for the `peeked` field
-#![allow(clippy::option_option)]
+#![expect(
+    clippy::mem_forget,
+    reason = "the generated code of `ouroboros` uses it"
+)]
 
 use super::{AttributeFilter, CsvHeader, FeaturesProvider, FormatSpecifics, OgrSourceDataset};
 use crate::error::{self};
@@ -27,7 +29,7 @@ pub struct OgrDatasetIterator {
     was_time_filtered_by_ogr: bool,
 }
 
-// We can implement `Send` for the combination of OGR dataset and layer
+// SAFETY: We can implement `Send` for the combination of OGR dataset and layer
 // as long we have a one-to-one relation. The layer mutates the dataset.
 // So it is not `Send` if there is more than one layer.
 unsafe impl Send for OgrDatasetIterator {}
@@ -44,7 +46,6 @@ struct _OgrDatasetIterator {
 }
 
 impl OgrDatasetIterator {
-    #[allow(clippy::needless_pass_by_value)]
     pub fn new(
         dataset_information: &OgrSourceDataset,
         query_rectangle: &VectorQueryRectangle,
@@ -291,7 +292,6 @@ impl OgrDatasetIterator {
     }
 }
 
-#[allow(clippy::copy_iterator)]
 impl<'f> Iterator for &'f mut OgrDatasetIterator {
     type Item = Feature<'f>;
 
@@ -306,6 +306,7 @@ impl<'f> Iterator for &'f mut OgrDatasetIterator {
         // We somehow have to tell the reference to adhere to the lifetime `'f`
         // On the other hand, we could implement this for `&'f _` instead of `&'f mut _` and get rid of the transmute.
         // However, it makes more sense to require a mutable reference here.
+        // SAFETY: the iterator is mutably borrowed for `'f`, so the provider is neither moved nor dropped before `'f` ends
         let features_provider = unsafe { std::mem::transmute::<&'_ _, &'f _>(features_provider) };
 
         let next = feature_iterator_next(features_provider);
@@ -325,10 +326,12 @@ impl FusedIterator for &mut OgrDatasetIterator {}
 fn feature_iterator_next<'f>(features_provider: &'f FeaturesProvider) -> Option<Feature<'f>> {
     let layer_ref = features_provider.layer_ref();
 
+    // SAFETY: `layer_ref` is a valid layer while it is borrowed
     let c_feature = unsafe { gdal_sys::OGR_L_GetNextFeature(layer_ref.c_layer()) };
     if c_feature.is_null() {
         None
     } else {
+        // SAFETY: `c_feature` is not null, belongs to this layer and is owned by the caller, so it is destroyed only once
         Some(unsafe { Feature::from_c_feature(layer_ref.defn(), c_feature) })
     }
 }

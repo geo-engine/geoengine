@@ -498,6 +498,10 @@ pub(super) async fn first_part(
 }
 
 /// Check trace classification once before measurements, when TRACE events are available.
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the benchmark runs on a single thread"
+)]
 pub(super) async fn validate_trace_capture() {
     use geoengine_datatypes::primitives::{
         BandSelection, DateTime, SpatialPartition2D, TimeInterval,

@@ -196,7 +196,7 @@ where
 {
     type Item = Result<RasterTile2D<T>>;
 
-    #[allow(clippy::too_many_lines)] // TODO: refactor
+    #[expect(clippy::too_many_lines, reason = "TODO: refactor")]
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let RasterArrayTimeAdapterProjection {
             sources,

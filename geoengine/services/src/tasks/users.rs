@@ -63,8 +63,8 @@ impl UserTaskManager {
         let is_visible = self
             .backend
             .task_type_by_id
-            .get(&task_id)
-            .is_some_and(|task_type| check_task_type_is_allowed(&self.session, *task_type).is_ok());
+            .view(&task_id, |_, task_type| *task_type)
+            .is_some_and(|task_type| check_task_type_is_allowed(&self.session, task_type).is_ok());
 
         if is_visible {
             Ok(())
@@ -124,16 +124,9 @@ impl TaskManager<SimpleTaskManagerContext> for UserTaskManager {
             })
             .await?;
 
-        let task_types = &self.backend.task_type_by_id;
-
         Ok(tasks
             .iter()
-            .filter(|t| {
-                if let Some(task_type) = task_types.get(&t.task_id) {
-                    return check_task_type_is_allowed(&self.session, *task_type).is_ok();
-                }
-                false
-            })
+            .filter(|t| self.ensure_task_is_visible(t.task_id).is_ok())
             .skip(options.offset as usize)
             .take(options.limit as usize)
             .cloned()

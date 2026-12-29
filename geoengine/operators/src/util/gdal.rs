@@ -53,7 +53,7 @@ pub fn create_ndvi_meta_data_cropped_to_valid_webmercator_bounds() -> GdalMetaDa
     create_ndvi_meta_data_with_cache_ttl(CacheTtlSeconds::new(0))
 }
 
-#[allow(clippy::missing_panics_doc)]
+#[expect(clippy::missing_panics_doc, reason = "only used in tests")]
 pub fn create_ndvi_meta_data_with_cache_ttl(cache_ttl: CacheTtlSeconds) -> GdalMetaDataRegular {
     let no_data_value = Some(0.); // TODO: is it really 0?
     let time_bounds = TimeInterval::new_unchecked(
@@ -99,7 +99,7 @@ pub fn create_ndvi_meta_data_with_cache_ttl(cache_ttl: CacheTtlSeconds) -> GdalM
     }
 }
 
-#[allow(clippy::missing_panics_doc)]
+#[expect(clippy::missing_panics_doc, reason = "only used in tests")]
 pub fn create_ndvi_result_descriptor(as_regular_timeseries: bool) -> RasterResultDescriptor {
     let time_bounds = TimeInterval::new_unchecked(
         TimeInstance::from_str("2014-01-01T00:00:00.000Z")
@@ -135,7 +135,7 @@ pub fn create_ndvi_result_descriptor(as_regular_timeseries: bool) -> RasterResul
     }
 }
 
-#[allow(clippy::missing_panics_doc)]
+#[expect(clippy::missing_panics_doc, reason = "only used in tests")]
 pub fn create_ndvi_meta_data_cropped_to_valid_webmercator_bounds_with_cache_ttl(
     cache_ttl: CacheTtlSeconds,
 ) -> GdalMetaDataRegular {
@@ -215,7 +215,7 @@ pub fn add_ndvi_dataset_cropped_to_valid_webmercator_bounds(
     name
 }
 
-#[allow(clippy::missing_panics_doc)]
+#[expect(clippy::missing_panics_doc, reason = "only used in tests")]
 pub fn create_ndvi_downscaled_3x_meta_data_with_cache_ttl(
     cache_ttl: CacheTtlSeconds,
 ) -> GdalMetaDataRegular {
@@ -301,7 +301,6 @@ pub fn add_ndvi_downscaled_3x_dataset(ctx: &mut MockExecutionContext) -> NamedDa
     name
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub fn create_ports_meta_data()
 -> StaticMetaData<OgrSourceDataset, VectorResultDescriptor, VectorQueryRectangle> {
     StaticMetaData {

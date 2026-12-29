@@ -131,7 +131,10 @@ pub struct CopernicusDataspaceDataProvider {
 }
 
 impl CopernicusDataspaceDataProvider {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments are the fields of the definition"
+    )]
     fn new(
         id: DataProviderId,
         name: String,

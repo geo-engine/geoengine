@@ -37,7 +37,10 @@ use super::{abortable_query_execution, spawn_blocking};
 ///
 /// Note: the entire process is done in memory, and will take 2x the size of the raster
 ///       time series
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TODO: refactor to reduce arguments"
+)]
 pub async fn raster_stream_to_multiband_geotiff_bytes<T, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: RasterQueryRectangle,

@@ -228,7 +228,10 @@ where
     }
 
     /// Append a null to `column` if possible
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the types have an entry for each builder"
+    )]
     pub fn push_null(&mut self, column: &str) -> Result<()> {
         // also checks that column exists
         let Some(data_builder) = self.builders.get_mut(column) else {
@@ -369,7 +372,10 @@ where
     ///
     /// This call fails if the lengths of the columns do not match the number of times `finish_row()` was called.
     ///
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the types have an entry for each builder"
+    )]
     pub fn build(mut self) -> Result<FeatureCollection<CollectionType>> {
         for builder in self
             .builders
