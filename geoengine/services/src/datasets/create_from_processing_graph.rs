@@ -324,7 +324,6 @@ pub async fn schedule_raster_dataset_from_processing_graph_task<C: SessionContex
 /// with paths relative to the folder, so an admin can import a copy of the folder into a volume.
 pub const DATASET_MANIFEST_FILE_NAME: &str = "dataset.json";
 
-#[allow(clippy::too_many_lines)]
 async fn create_dataset<C: SessionContext>(
     info: &RasterDatasetFromProcessingGraphParams,
     written: WrittenRaster,

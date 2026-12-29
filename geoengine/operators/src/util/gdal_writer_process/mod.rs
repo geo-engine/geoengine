@@ -178,7 +178,11 @@ fn tile_request<P: Pixel + NoUninit>(
 ///
 /// # Errors
 /// Fails if the query, the IPC or the writer fails. Files of a failed write may remain in `out_dir`.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "TODO: refactor to reduce arguments; split function"
+)]
 pub async fn raster_stream_to_files<P, C, G>(
     out_dir: &Path,
     processor: BoxRasterQueryProcessor<P>,
