@@ -202,7 +202,6 @@ impl ApproxEq for SpatialResolution {
 /// Resolutions are ordered per axis, i.e., a resolution is less than another one if it is finer
 /// or equal in both axes and they are not equal.
 /// Resolutions that are finer in one axis and coarser in the other are incomparable.
-#[allow(clippy::float_cmp)]
 impl PartialOrd for SpatialResolution {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         if self.x == other.x && self.y == other.y {

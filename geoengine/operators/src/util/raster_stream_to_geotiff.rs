@@ -47,7 +47,10 @@ use super::{abortable_query_execution, spawn_blocking};
 ///
 /// Note: the entire process is done in memory, and will take 2x the size of the raster
 ///       time series
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TODO: refactor to reduce arguments"
+)]
 pub async fn raster_stream_to_multiband_geotiff_bytes<T, C: QueryContext + 'static>(
     processor: BoxRasterQueryProcessor<T>,
     query_rect: RasterQueryRectangle,
@@ -367,7 +370,11 @@ where
     Ok(tiles)
 }
 
-#[allow(clippy::too_many_arguments, clippy::missing_panics_doc)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::missing_panics_doc,
+    reason = "TODO: refactor to reduce arguments; a query of one time step has one result"
+)]
 pub async fn single_timestep_raster_stream_to_geotiff_bytes<
     G: ToGeoTiffProgressConsumer + Send,
     T,
@@ -409,7 +416,10 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TODO: refactor to reduce arguments"
+)]
 pub async fn raster_stream_to_geotiff_bytes<
     G: ToGeoTiffProgressConsumer + Send,
     T,
@@ -451,10 +461,11 @@ where
     Ok(result)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     clippy::missing_panics_doc,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    reason = "TODO: split function; the dataset exists after writing the tiles"
 )]
 pub async fn raster_stream_to_geotiff<
     G: ToGeoTiffProgressConsumer + Send,

@@ -108,6 +108,14 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    spawn_blocking_erased(Box::new(f))
+}
+
+/// tokio compiles its task code (task cell, harness, wakers) once for every closure type it is given. Our closures
+/// sit in code that is generic over the pixel type, so that code existed per call site and pixel type, and with
+/// rayon's `install` job it was a quarter of all code generated for this crate. With the closure boxed, it exists
+/// once per result type. The price is one small allocation per task, next to the one tokio makes anyway.
+fn spawn_blocking_erased<R: Send + 'static>(f: Box<dyn FnOnce() -> R + Send>) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking").or_current();
 
@@ -127,6 +135,14 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    spawn_blocking_with_thread_pool_erased(thread_pool, Box::new(f))
+}
+
+/// As `spawn_blocking_erased`: tokio's and rayon's task code is compiled per result type, not per closure.
+fn spawn_blocking_with_thread_pool_erased<R: Send + 'static>(
+    thread_pool: Arc<ThreadPool>,
+    f: Box<dyn FnOnce() -> R + Send>,
+) -> JoinHandle<R> {
     // `or_current`: without TRACE, the span is disabled and spans in `f` would lose their parent
     let current_span = span!(Level::TRACE, "spawn_blocking_with_thread_pool").or_current();
 
@@ -147,14 +163,10 @@ where
     T: Future + Send + 'static,
     T::Output: Send + 'static,
 {
-    let current_span = span!(Level::TRACE, "spawn");
+    // `or_current`: without TRACE, the span is disabled and spans in `future` would lose their parent
+    let current_span = span!(Level::TRACE, "spawn").or_current();
 
-    tokio::task::spawn(async move {
-        // TODO: check if we need to move a span into here
-        let _entered_span = current_span.enter();
-
-        future.await
-    })
+    tokio::task::spawn(future.instrument(current_span))
 }
 
 /// execute a future that consumes a query and abort it using the trigger if the abort future completes
@@ -190,6 +202,29 @@ mod tests {
     use geoengine_datatypes::util::test::TestDefault;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn it_returns_the_result_of_a_blocking_task() {
+        assert_eq!(spawn_blocking(|| 42_u8).await.unwrap(), 42);
+
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+        let tile = spawn_blocking_with_thread_pool(pool, || vec![1.5_f32; 3]);
+        assert_eq!(tile.await.unwrap(), vec![1.5; 3]);
+    }
+
+    #[tokio::test]
+    async fn it_reports_a_panic_of_a_blocking_task() {
+        let error = spawn_blocking(|| -> u8 { panic!("oops") })
+            .await
+            .unwrap_err();
+        assert!(error.is_panic());
+
+        let pool = Arc::new(rayon::ThreadPoolBuilder::new().build().unwrap());
+        let error = spawn_blocking_with_thread_pool(pool, || -> u8 { panic!("oops") })
+            .await
+            .unwrap_err();
+        assert!(error.is_panic());
+    }
 
     /// Produces 0, 1, 2, … forever and counts what it produced.
     struct Counting {
@@ -256,6 +291,39 @@ mod tests {
 
     fn query_ctx() -> Box<dyn QueryContext> {
         Box::new(MockExecutionContext::test_default().mock_query_context_test_default())
+    }
+
+    #[test]
+    fn it_leaves_the_span_of_a_spawned_task_while_the_task_waits() {
+        // both tasks share the thread
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        tracing::subscriber::with_default(tracing_subscriber::registry(), || {
+            runtime.block_on(async {
+                let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+                let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
+
+                let task = tracing::error_span!("caller").in_scope(|| {
+                    spawn(async move {
+                        started_tx.send(tracing::Span::current()).unwrap();
+                        finish_rx.await.unwrap();
+                        tracing::Span::current()
+                    })
+                });
+
+                let span_of_task = started_rx.await.unwrap();
+                assert!(!span_of_task.is_none());
+                assert!(
+                    tracing::Span::current().is_none(),
+                    "the span of the waiting task is still entered"
+                );
+
+                finish_tx.send(()).unwrap();
+                assert_eq!(task.await.unwrap(), span_of_task);
+            });
+        });
     }
 
     #[tokio::test]

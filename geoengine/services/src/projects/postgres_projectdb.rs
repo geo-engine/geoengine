@@ -129,7 +129,6 @@ where
             .await
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn update_project(&self, update: UpdateProject) -> Result<Project, ProjectDbError> {
         let mut conn = self.conn_pool.get().await.context(Bb8)?;
 
@@ -185,7 +184,6 @@ where
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn load_project_version(
         &self,
         project: ProjectId,

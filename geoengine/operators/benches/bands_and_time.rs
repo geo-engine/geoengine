@@ -3,6 +3,11 @@
 //! steps of the query.
 //!
 //! `cargo bench -p geoengine-operators --bench bands_and_time`
+#![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
 #![allow(clippy::unwrap_used, reason = "okay in benchmarks")]
 
 mod common;
