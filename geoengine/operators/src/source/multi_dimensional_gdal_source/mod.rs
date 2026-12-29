@@ -126,7 +126,6 @@ where
     type Selection = BandSelection;
     type ResultDescription = RasterResultDescriptor;
 
-    #[allow(clippy::too_many_lines)]
     async fn _query<'a>(
         &'a self,
         query: RasterQueryRectangle,
