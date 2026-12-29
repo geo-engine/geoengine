@@ -259,12 +259,15 @@ describe('EOdyssey debug reprojection', () => {
         const layers = TestBed.inject(EOdysseyLayerService);
         const appliedVariant = layers.appliedVariant as WritableSignal<DataSourceVariant | undefined>;
         const centerVariant = layers.mapCenterVariantKey as WritableSignal<string | undefined>;
+        const coverage = parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}');
         appliedVariant.set({
             key: 'EPSG:32632',
             name: 'UTM 32N',
             crs: 'EPSG:32632',
             collectionId: 'region-32',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[6,0],[12,0],[12,84],[6,84],[6,0]]]}'),
+            coverage,
+            // as for a region without data bounds: its imagery can be where its coverage is
+            dataBounds: coverage,
         });
         const element = fixture.nativeElement as HTMLElement;
         view.setCenter(fromLonLat([13, 51]));
@@ -289,16 +292,50 @@ describe('EOdyssey debug reprojection', () => {
         expect(element.querySelector('.map-notice')).toBeNull();
     });
 
+    it('tells there is no imagery only beyond where tiles overlapping the region can reach', () => {
+        const appliedVariant = TestBed.inject(EOdysseyLayerService).appliedVariant as WritableSignal<DataSourceVariant | undefined>;
+        appliedVariant.set({
+            key: 'EPSG:32633',
+            name: 'UTM 33N',
+            crs: 'EPSG:32633',
+            collectionId: 'region-33',
+            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[12,0],[18,0],[18,56],[12,56],[12,0]]]}'),
+            // the coverage widened by 109.8 km, as the bootstrapper publishes it
+            dataBounds: parseCoverage(
+                '{"type":"Polygon","coordinates":[[[10.234,-0.988],[19.766,-0.988],[19.766,56.988],[10.234,56.988],[10.234,-0.988]]]}',
+            ),
+        });
+        const element = fixture.nativeElement as HTMLElement;
+        view.setResolution(100);
+        // the view ends about 0.35° west of the zone, where its tiles still reach
+        view.setCenter(fromLonLat([11.2, 52]));
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice')).toBeNull();
+
+        // about 2.5° west of the zone, beyond its tiles
+        view.setCenter(fromLonLat([9, 52]));
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice .notice-title')?.textContent).toBe('No imagery of UTM 33N here');
+
+        // without usable data bounds, it is not known where its imagery can be
+        appliedVariant.update((variant) => variant && {...variant, dataBounds: undefined});
+        fixture.detectChanges();
+        expect(element.querySelector('.map-notice')).toBeNull();
+    });
+
     it('uses the selected region for the notice while only the data availability is shown', () => {
         const layers = TestBed.inject(EOdysseyLayerService) as unknown as {mapTileLayer: Mock};
         layers.mapTileLayer.mockReturnValue(undefined);
         const selectedVariant = TestBed.inject(EOdysseyLayerService).selectedVariant as WritableSignal<DataSourceVariant | undefined>;
+        const coverage = parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}');
         selectedVariant.set({
             key: 'EPSG:32629',
             name: 'UTM 29N',
             crs: 'EPSG:32629',
             collectionId: 'region-29',
-            coverage: parseCoverage('{"type":"Polygon","coordinates":[[[-12,0],[-6,0],[-6,84],[-12,84],[-12,0]]]}'),
+            coverage,
+            // as for a region without data bounds: its imagery can be where its coverage is
+            dataBounds: coverage,
         });
         (TestBed.inject(EOdysseyLayerService).mapCenterVariantKey as WritableSignal<string | undefined>).set('EPSG:32633');
         const footprints = TestBed.inject(FootprintsService);
