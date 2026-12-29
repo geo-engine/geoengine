@@ -116,7 +116,7 @@ pub fn area_of_use_intersection<T>(
 where
     T: AxisAlignedRectangle,
 {
-    use crate::operations::reproject::Reproject;
+    use crate::operations::reproject::area_of_use_in;
     use crate::spatial_reference::{CoordinateProjection, DefaultCoordinateProjector};
 
     // a projector from WGS 84 into the spatial reference whose coordinates are returned
@@ -128,8 +128,9 @@ where
     let area_out = metadata.lookup(spatial_reference)?.area_of_use::<T>()?;
     let area_other = metadata.lookup(other)?.area_of_use::<T>()?;
 
-    area_out
+    Ok(area_out
         .intersection(&area_other)
-        .map(|x| x.reproject(&valid_bounds_proj))
-        .transpose()
+        .map(|x| area_of_use_in(x, &valid_bounds_proj, metadata))
+        .transpose()?
+        .flatten())
 }

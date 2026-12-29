@@ -1,7 +1,7 @@
 import {Injectable, inject} from '@angular/core';
-import {getIntersection} from 'ol/extent';
+import {boundingExtent, getIntersection, isEmpty} from 'ol/extent';
 import {get as olGetProjection, addProjection as olAddProjection} from 'ol/proj';
-import {transformExtent} from 'ol/proj';
+import {getTransform, transformExtent} from 'ol/proj';
 import {register as olProj4Register} from 'ol/proj/proj4';
 import OlProjection from 'ol/proj/Projection';
 import {Units} from 'ol/proj/Units';
@@ -20,6 +20,9 @@ import {CoreConfig} from '../config.service';
 
 export const WEB_MERCATOR = new NamedSpatialReference('WGS 84 / Pseudomercator', 'EPSG:3857');
 export const WGS_84 = new NamedSpatialReference('WGS 84', 'EPSG:4326');
+
+/** Intervals per axis of the grid of points that `reprojectBbox` projects. */
+const BBOX_SAMPLE_INTERVALS = 20;
 
 /**
  * Service for managing spatial references and projections
@@ -101,8 +104,35 @@ export class SpatialReferenceService {
         }
     }
 
+    /**
+     * `bbox` in `to`, within the extent of `to`.
+     *
+     * Parts of `bbox` can lie outside of the domain of `to`, e.g., beyond the horizon of a geostationary satellite view,
+     * where points have no finite coordinates. So a grid of points over `bbox` is projected, and only the finite ones
+     * count. If there is none, `bbox` lies completely outside and the result is the extent of `to`.
+     */
     reprojectBbox(bbox: BBoxDict, from: SpatialReference, to: SpatialReference): BBoxDict {
-        return extentToBboxDict(this.reprojectExtent(bboxDictToExtent(bbox), from, to));
+        const [minX, minY, maxX, maxY] = bboxDictToExtent(bbox);
+        const transform = getTransform(from.srsString, to.srsString);
+        if (!transform) {
+            throw new Error(`No transformation from ${from.srsString} to ${to.srsString}`);
+        }
+        const toExtent = this.getOlProjection(to).getExtent();
+
+        const projected: Array<[number, number]> = [];
+        for (let i = 0; i <= BBOX_SAMPLE_INTERVALS; i++) {
+            for (let j = 0; j <= BBOX_SAMPLE_INTERVALS; j++) {
+                const point = [minX + ((maxX - minX) * i) / BBOX_SAMPLE_INTERVALS, minY + ((maxY - minY) * j) / BBOX_SAMPLE_INTERVALS];
+                const [x, y] = transform(point);
+                if (Number.isFinite(x) && Number.isFinite(y)) {
+                    projected.push([x, y]);
+                }
+            }
+        }
+
+        const bounds = projected.length ? boundingExtent(projected) : toExtent;
+        const clipped = toExtent ? getIntersection(bounds, toExtent) : bounds;
+        return extentToBboxDict((isEmpty(clipped) ? toExtent : clipped) as [number, number, number, number]);
     }
 
     private registerDefaults(): void {

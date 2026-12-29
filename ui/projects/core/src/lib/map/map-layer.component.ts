@@ -763,8 +763,8 @@ export class OlOgcApiMapTileLayerComponent
      * the tiling scheme it links to.
      *
      * The backend does not offer `Custom:{srs}` or `CustomWebMercator` for a layer that it cannot reproject into that
-     * projection, e.g., a layer in or a map in SR-ORG:81. Then the tiles are those of `Custom`, which OpenLayers
-     * reprojects.
+     * projection, e.g., a map in a projection without an area of use. Then the tiles are those of `Custom`, which
+     * OpenLayers reprojects.
      */
     private async tmsUrl(loader: TileLoader, abortSignal: AbortSignal, tms: TMSId): Promise<string> {
         if (!isReprojectedByBackend(tms)) {

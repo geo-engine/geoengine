@@ -81,29 +81,34 @@ impl SamplePoints for GridBoundingBox2D {
 
         let capacity = (self.axis_size_x() / step) * 2 + (self.axis_size_y() / step) * 2;
 
-        let (long_range_id, long_range, b, b_max, m) = if self.axis_size_x() > self.axis_size_y() {
-            (
-                LongAxis::X,
-                x_range,
-                y_min,
-                y_max,
-                (self.axis_size_y() as f32 / self.axis_size_x() as f32),
-            )
-        } else {
-            (
-                LongAxis::Y,
-                y_range,
-                x_min,
-                x_max,
-                (self.axis_size_x() as f32 / self.axis_size_y() as f32),
-            )
-        };
+        let (long_range_id, long_range, long_min, b, b_max, m) =
+            if self.axis_size_x() > self.axis_size_y() {
+                (
+                    LongAxis::X,
+                    x_range,
+                    x_min,
+                    y_min,
+                    y_max,
+                    (self.axis_size_y() as f32 / self.axis_size_x() as f32),
+                )
+            } else {
+                (
+                    LongAxis::Y,
+                    y_range,
+                    y_min,
+                    x_min,
+                    x_max,
+                    (self.axis_size_x() as f32 / self.axis_size_y() as f32),
+                )
+            };
 
         let mut collected: Vec<Self::Coord> = Vec::with_capacity(capacity);
 
         for l in long_range {
-            let s = (l as f32 * m) as isize + b;
-            let s_inv = b_max - (l as f32 * m) as isize;
+            // along the diagonal from the start of the long axis, which need not be at 0
+            let short_offset = ((l - long_min) as f32 * m) as isize;
+            let s = b + short_offset;
+            let s_inv = b_max - short_offset;
 
             match long_range_id {
                 LongAxis::X => {
@@ -252,5 +257,24 @@ mod tests {
             GridIdx2D::new_y_x(0, 4),
         ];
         assert_eq!(ds, exp);
+    }
+
+    /// The same diagonals as for bounds that start at 0, moved with the bounds
+    #[test]
+    fn it_samples_the_diagonals_of_bounds_that_do_not_start_at_zero() {
+        for (min_y, min_x) in [(-2, -2), (-7, 3), (5, -11)] {
+            for (size_y, size_x) in [(4, 4), (2, 4), (4, 2)] {
+                let at_zero = GridBoundingBox2D::new_min_max(0, size_y, 0, size_x).unwrap();
+                let moved =
+                    GridBoundingBox2D::new_min_max(min_y, min_y + size_y, min_x, min_x + size_x)
+                        .unwrap();
+                let expected: Vec<GridIdx2D> = at_zero
+                    .sample_diagonals(1)
+                    .into_iter()
+                    .map(|idx| idx + GridIdx2D::new_y_x(min_y, min_x))
+                    .collect();
+                assert_eq!(moved.sample_diagonals(1), expected, "{moved:?}");
+            }
+        }
     }
 }

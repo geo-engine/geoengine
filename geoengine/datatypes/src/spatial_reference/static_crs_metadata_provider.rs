@@ -1,12 +1,14 @@
 use crate::primitives::{BoundingBox2D, Coordinate2D};
 use crate::spatial_reference::{
     CrsMetadata, CrsMetadataLookup, SpatialReference, SpatialReferenceAuthority,
+    custom_crs_metadata,
 };
 use crate::util::{PositiveFiniteF64, Result};
 use crs_constants::{Authority, CrsBounds};
 
 /// A [`CrsMetadataLookup`] backed by the compile-time EPSG and ESRI metadata of the
-/// `crs-constants` crate (generated from PROJ's database).
+/// `crs-constants` crate (generated from PROJ's database), and the metadata of the custom spatial
+/// references of [`custom_crs_metadata`].
 ///
 /// Unlike a library-backed provider it needs neither PROJ nor geodesy at
 /// runtime, but it only knows the CRSs that are present in the generated
@@ -21,7 +23,8 @@ impl StaticCrsMetadataProvider {
         let authority = match spatial_reference.authority() {
             SpatialReferenceAuthority::Epsg => Authority::Epsg,
             SpatialReferenceAuthority::Esri => Authority::Esri,
-            SpatialReferenceAuthority::SrOrg | SpatialReferenceAuthority::Iau2000 => return None,
+            SpatialReferenceAuthority::SrOrg => return custom_crs_metadata(spatial_reference),
+            SpatialReferenceAuthority::Iau2000 => return None,
         };
         let CrsBounds {
             wgs84_bounds: [x1, y1, x2, y2],

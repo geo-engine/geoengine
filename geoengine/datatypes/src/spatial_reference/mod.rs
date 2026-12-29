@@ -27,6 +27,11 @@ pub use projjson::{ProjJsonAxis, ProjJsonCrs, ProjJsonUnitKind};
 mod geodesy_projector;
 pub use geodesy_projector::{Error as GeodesyProjectorError, GeodesyCoordinateProjector};
 
+mod custom_crs_metadata;
+pub use custom_crs_metadata::{
+    GEOSTATIONARY_SATELLITE, GEOSTATIONARY_SATELLITE_HALF_DISK, custom_crs_metadata,
+};
+
 mod static_crs_metadata_provider;
 /// The order of the axes of a CRS, as defined by its authority
 pub use crs_constants::AxisOrder;
@@ -78,7 +83,7 @@ pub struct SpatialReference {
 }
 
 impl SpatialReference {
-    pub fn new(authority: SpatialReferenceAuthority, code: u32) -> Self {
+    pub const fn new(authority: SpatialReferenceAuthority, code: u32) -> Self {
         Self { authority, code }
     }
 

@@ -29,11 +29,17 @@ pub struct ProjCoordinateProjector {
     p: Proj,
 }
 
+/// A PROJ transformation from `from` to `to`, defined by their PROJ strings, since PROJ does not
+/// know every spatial reference by its code, e.g., SR-ORG:81
+fn new_proj(from: SpatialReference, to: SpatialReference) -> Result<Proj> {
+    Proj::new_known_crs(&from.proj_string()?, &to.proj_string()?, None)
+        .map_err(|_| error::Error::NoCoordinateProjector { from, to })
+}
+
 impl CoordinateProjection for ProjCoordinateProjector {
     #[instrument]
     fn from_known_srs(from: SpatialReference, to: SpatialReference) -> Result<Self> {
-        let p = Proj::new_known_crs(&from.srs_string(), &to.srs_string(), None)
-            .map_err(|_| error::Error::NoCoordinateProjector { from, to })?;
+        let p = new_proj(from, to)?;
 
         Ok(ProjCoordinateProjector { from, to, p })
     }
@@ -111,7 +117,7 @@ impl Clone for ProjCoordinateProjector {
     fn clone(&self) -> Self {
         let start_time: std::time::Instant = std::time::Instant::now();
 
-        let p = Proj::new_known_crs(&self.from.to_string(), &self.to.to_string(), None)
+        let p = new_proj(self.from, self.to)
                 .expect("the Proj object creation should work because it already worked in the creation of the `CoordinateProjector`");
 
         tracing::trace!(
@@ -322,6 +328,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn it_projects_into_and_out_of_a_geostationary_satellite_view() {
+        let wgs84 = SpatialReference::epsg_4326();
+        let geos = SpatialReference::from_str("SR-ORG:81").unwrap();
+        let into = ProjCoordinateProjector::from_known_srs(wgs84, geos).unwrap();
+        let out_of = ProjCoordinateProjector::from_known_srs(geos, wgs84).unwrap();
+
+        let origin = into.project_coordinate((0., 0.).into()).unwrap();
+        assert!(origin.x.abs() < 1e-6 && origin.y.abs() < 1e-6, "{origin:?}");
+
+        // longitude and latitude, as for EPSG:4326 everywhere else
+        let point: Coordinate2D = (10., 20.).into();
+        let projected = into.project_coordinate(point).unwrap();
+        assert!(
+            projected.x > 0. && projected.y > projected.x,
+            "{projected:?}"
+        );
+        let back = out_of.project_coordinate(projected).unwrap();
+        assert!(
+            (back.x - point.x).abs() < 1e-9 && (back.y - point.y).abs() < 1e-9,
+            "{back:?}"
+        );
+
+        // the satellite does not see the other side of the earth
+        assert!(into.project_coordinate((120., 0.).into()).is_err());
+
+        let cloned = into.clone();
+        assert_eq!(cloned.project_coordinate(point).unwrap(), projected);
     }
 
     #[test]
