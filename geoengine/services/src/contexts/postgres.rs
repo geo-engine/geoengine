@@ -226,7 +226,11 @@ where
         })
     }
 
-    #[allow(clippy::too_many_arguments, clippy::missing_panics_doc)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::missing_panics_doc,
+        reason = "the arguments are parts of the config; the cache config was validated"
+    )]
     pub async fn new_with_oidc(
         config: Config,
         tls: Tls,
@@ -314,7 +318,11 @@ where
 
     // TODO: check if the datasets exist already and don't output warnings when skipping them
     #[instrument(skip_all)]
-    #[allow(clippy::too_many_arguments, clippy::missing_panics_doc)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::missing_panics_doc,
+        reason = "the arguments are parts of the config; the cache config was validated"
+    )]
     pub async fn new_with_data(
         config: Config,
         tls: Tls,
@@ -439,7 +447,6 @@ where
         Ok(app_ctx)
     }
 
-    #[allow(clippy::too_many_lines)]
     /// Creates the database schema. Returns true if the schema was created, false if it already existed.
     pub(crate) async fn create_pro_database(mut conn: Object) -> Result<bool> {
         Self::maybe_clear_database(&conn).await?;

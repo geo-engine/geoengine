@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)] // okay in tests
+#![expect(clippy::unwrap_used, reason = "okay in tests")]
 
 use geoengine_datatypes::util::NonZeroFiniteF64;
 
@@ -89,7 +89,6 @@ use tracing::debug;
 
 /// A GDAL worker pool without workers, for tests that never read through GDAL. It works without a
 /// Tokio runtime; reads through it never finish.
-#[allow(clippy::missing_panics_doc)]
 pub fn gdal_process_pool_without_workers()
 -> Arc<geoengine_operators::source::gdal_worker_process::GdalProcessPool> {
     use geoengine_operators::source::gdal_worker_process::{
@@ -129,7 +128,6 @@ pub fn gdal_process_pool_with_workers(
     )
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn create_project_helper(
     ctx: &<PostgresContext<NoTls> as ApplicationContext>::SessionContext,
 ) -> ProjectId {
@@ -146,7 +144,6 @@ pub async fn create_project_helper(
 }
 
 /// Registers a raster processing graph that project layers in tests can refer to.
-#[allow(clippy::missing_panics_doc)]
 pub async fn register_project_layer_processing_graph_helper<D: ProcessingGraphRegistry>(
     db: &D,
 ) -> ProcessingGraphId {
@@ -203,14 +200,12 @@ pub fn update_project_helper(
     }
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn register_ndvi_processing_graph_helper(
     app_ctx: &PostgresContext<NoTls>,
 ) -> (ProcessingGraph, ProcessingGraphId) {
     register_ndvi_processing_graph_helper_with_cache_ttl(app_ctx, CacheTtlSeconds::new(0)).await
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn register_ndvi_processing_graph_helper_with_cache_ttl(
     app_ctx: &PostgresContext<NoTls>,
     cache_ttl: CacheTtlSeconds,
@@ -307,7 +302,7 @@ pub async fn add_ndvi_to_datasets_with_cache_ttl(
     (dataset_id, named_data)
 }
 
-#[allow(clippy::missing_panics_doc, clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "long dataset definition")]
 pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
     let ndvi = DatasetDefinition {
         properties: AddDataset {
@@ -412,7 +407,6 @@ pub async fn add_land_cover_to_datasets<D: GeoEngineDb>(db: &D) -> DatasetName {
         .name
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn register_ne2_multiband_processing_graph(
     app_ctx: &PostgresContext<NoTls>,
 ) -> (ProcessingGraph, ProcessingGraphId) {
@@ -501,7 +495,6 @@ pub async fn register_ne2_multiband_processing_graph(
 }
 
 /// Add a definition from a file to the datasets.
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_file_definition_to_datasets<D: GeoEngineDb>(
     db: &D,
     definition: &Path,
@@ -547,6 +540,7 @@ pub async fn add_file_definition_to_datasets<D: GeoEngineDb>(
         MetaDataDefinition::GdalMultiBand(meta_data) => {
             MetaDataDefinition::GdalMultiBand(meta_data)
         }
+        #[expect(clippy::todo, reason = "no test uses other types yet")]
         _ => todo!("Implement for other meta data types when used"),
     };
 
@@ -565,7 +559,6 @@ pub async fn add_file_definition_to_datasets<D: GeoEngineDb>(
 }
 
 /// Add a definition from a file to the datasets.
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_file_definition_to_datasets_and_return_layer<D: GeoEngineDb>(
     db: &D,
     definition: &Path,
@@ -621,7 +614,6 @@ pub async fn add_file_definition_to_datasets_and_return_layer<D: GeoEngineDb>(
 }
 
 /// Add a definition from a file to the layers.
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_file_definition_to_layers<D: GeoEngineDb>(
     db: &D,
     definition: &Path,
@@ -656,7 +648,6 @@ pub async fn add_file_definition_to_layers<D: GeoEngineDb>(
 }
 
 /// Add a definition from a file to the datasets as admin.
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_pro_file_definition_to_datasets_as_admin(
     app_ctx: &PostgresContext<NoTls>,
     definition: &Path,
@@ -1212,7 +1203,6 @@ where
     }
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn create_session_helper<C: UserAuth>(app_ctx: &C) -> UserSession {
     app_ctx
         .register_user(UserRegistration {
@@ -1250,7 +1240,6 @@ pub fn create_random_user_session_helper() -> UserSession {
     }
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn create_project_helper2<C: ApplicationContext<Session = UserSession> + UserAuth>(
     app_ctx: &C,
 ) -> (UserSession, ProjectId) {
@@ -1272,7 +1261,6 @@ pub async fn create_project_helper2<C: ApplicationContext<Session = UserSession>
     (session, project)
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_ndvi_to_datasets2<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
     share_with_users: bool,
@@ -1329,7 +1317,6 @@ pub async fn add_ndvi_to_datasets2<C: ApplicationContext<Session = UserSession>>
     (dataset_id, dataset_name.into())
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_ndvi_to_layers<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
 ) -> (DataProviderId, LayerId) {
@@ -1387,11 +1374,7 @@ pub fn ndvi_255_symbology() -> Symbology {
     })
 }
 
-#[allow(
-    clippy::missing_panics_doc,
-    clippy::too_many_lines,
-    reason = "Test function"
-)]
+#[expect(clippy::too_many_lines, reason = "Test function")]
 pub fn ndvi_255_colorizer() -> Colorizer {
     let breakpoints = [
         (0, [236, 224, 215, 0]),
@@ -1663,7 +1646,6 @@ pub fn ndvi_255_colorizer() -> Colorizer {
     .unwrap()
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_ndvi_3857_to_layers<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
 ) -> (DataProviderId, LayerId) {
@@ -1671,7 +1653,6 @@ pub async fn add_ndvi_3857_to_layers<C: ApplicationContext<Session = UserSession
 }
 
 /// Adds a layer of the Modis NDVI dataset, reprojected to `target_spatial_reference`.
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_ndvi_reprojected_to_layers<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
     target_spatial_reference: SpatialReference,
@@ -1730,7 +1711,6 @@ pub async fn add_ndvi_reprojected_to_layers<C: ApplicationContext<Session = User
     (INTERNAL_PROVIDER_ID, layer_id)
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn add_ports_to_datasets<C: ApplicationContext<Session = UserSession>>(
     app_ctx: &C,
     share_with_users: bool,
@@ -1787,7 +1767,6 @@ pub async fn add_ports_to_datasets<C: ApplicationContext<Session = UserSession>>
     (dataset_id, dataset_name.into())
 }
 
-#[allow(clippy::missing_panics_doc)]
 pub async fn admin_login<C: ApplicationContext<Session = UserSession> + UserAuth>(
     ctx: &C,
 ) -> UserSession {

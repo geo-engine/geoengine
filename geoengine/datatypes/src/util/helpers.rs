@@ -216,7 +216,7 @@ pub fn snap_next(start: f64, step: f64, value: f64) -> f64 {
 }
 
 /// test if a vlue is equal to another ot if both are NAN
-#[allow(clippy::eq_op)]
+#[expect(clippy::eq_op, reason = "only NaN is not equal to itself")]
 #[inline]
 pub fn equals_or_both_nan<T: PartialEq>(value: &T, no_data_value: &T) -> bool {
     value == no_data_value || (value != value && no_data_value != no_data_value)

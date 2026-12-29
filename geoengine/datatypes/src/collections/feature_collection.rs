@@ -43,7 +43,6 @@ use std::iter::FromIterator;
 
 use super::{GeometryCollection, geo_feature_collection::ReplaceRawArrayCoords};
 
-#[allow(clippy::unsafe_derive_deserialize)]
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     rename_all = "camelCase",
@@ -668,7 +667,6 @@ where
         ))
     }
 
-    #[allow(clippy::too_many_lines)]
     fn sort_by_time_asc(&self) -> Result<Self::Output> {
         let time_column = self
             .table
@@ -859,7 +857,7 @@ where
     GeometryIter: std::iter::Iterator<Item = GeometryRef>,
     GeometryRef: crate::primitives::GeometryRef,
 {
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(clippy::missing_panics_doc, reason = "only reads columns that exist")]
     pub fn new<CollectionType: Geometry + ArrowTyped>(
         collection: &'a FeatureCollection<CollectionType>,
         geometries: GeometryIter,
@@ -1029,12 +1027,7 @@ where
                 }
                 FeatureDataType::Text => {
                     let array: &arrow::array::StringArray = downcast_array(column);
-                    let fixed_nulls = if column.null_count() > 0 {
-                        array.nulls()
-                    } else {
-                        None // StringBuilder assigns some null_bitmap even if there are no nulls
-                    };
-                    TextDataRef::new(array.value_data(), array.value_offsets(), fixed_nulls).into()
+                    TextDataRef::new(array).into()
                 }
                 FeatureDataType::Int => {
                     let array: &arrow::array::Int64Array = downcast_array(column);
@@ -1052,6 +1045,8 @@ where
                 }
                 FeatureDataType::DateTime => {
                     let array: &arrow::array::Date64Array = downcast_array(column);
+                    // SAFETY: `TimeInstance` is `repr(C)` with a single `i64`, and the slice has the length of the array.
+                    // The collection owns the buffer, so it lives as long as `&self`.
                     let timestamps = unsafe {
                         slice::from_raw_parts(
                             array.values().as_ptr().cast::<TimeInstance>(),
@@ -1076,6 +1071,8 @@ where
         let timestamps_ref = features.values();
         let timestamps: &arrow::array::Int64Array = downcast_array(timestamps_ref);
 
+        // SAFETY: `TimeInterval` is `repr(C)` with two `i64`, and the child array has two of them per feature.
+        // The collection owns the buffer, so it lives as long as `&self`.
         unsafe {
             slice::from_raw_parts(
                 timestamps.values().as_ptr().cast::<TimeInterval>(),
@@ -1149,7 +1146,10 @@ where
     ///
     /// assert_eq!(pc.len(), 0);
     /// ```
-    #[allow(clippy::missing_panics_doc)]
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "creating an empty collection cannot fail"
+    )]
     pub fn empty() -> Self {
         Self::from_data(vec![], vec![], Default::default(), CacheHint::no_cache())
             .expect("should not fail because no data is given")
@@ -1698,6 +1698,8 @@ where
         let projected_coords = projector.project_coordinates(coords_ref)?;
 
         // transform the coordinates into a byte slice and create a Buffer from it.
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has no padding, and any byte is a valid `u8`.
+        // The bytes are copied while the vector is alive.
         let coords_buffer = unsafe {
             let coord_bytes: &[u8] = slice::from_raw_parts(
                 projected_coords.as_ptr().cast::<u8>(),

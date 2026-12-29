@@ -1243,7 +1243,7 @@ impl MetaDataProvider<GdalLoadingInfo, RasterResultDescriptor, RasterQueryRectan
 impl MultiBandGdalMetaDataProvider for EdrDataProvider {}
 
 // TODO: proper error handling
-#[allow(clippy::unnecessary_wraps)]
+#[expect(clippy::unnecessary_wraps, reason = "TODO: proper error handling")]
 fn time_interval_from_strings(
     start: &str,
     end: &str,

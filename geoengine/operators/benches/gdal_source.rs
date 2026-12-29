@@ -6,6 +6,11 @@
 //!
 //! `cargo bench -p geoengine-operators --bench gdal_source`
 #![allow(
+    clippy::allow_attributes,
+    clippy::allow_attributes_without_reason,
+    reason = "exceptions outside of the production code need no explanation"
+)]
+#![allow(
     clippy::unwrap_used,
     clippy::print_stderr,
     reason = "okay in benchmarks"
