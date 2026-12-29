@@ -838,26 +838,32 @@ class ProcessingGraph:
             record_batch = reader.get_record_batch(0)
             return record_batch
 
+        def read_geo_arrow(record_batch: pa.RecordBatch) -> gpd.GeoDataFrame:
+            if record_batch.num_rows > 0:
+                return gpd.GeoDataFrame.from_arrow(record_batch, geometry=api.GEOMETRY_COLUMN_NAME)
+
+            # `from_arrow` fails for empty geometry columns
+            data_frame = record_batch.drop_columns([api.GEOMETRY_COLUMN_NAME]).to_pandas()
+            geometry = gpd.GeoSeries([], crs=self.__result_descriptor.spatial_reference or None)
+            return gpd.GeoDataFrame(data_frame.assign(**{api.GEOMETRY_COLUMN_NAME: geometry})).set_geometry(
+                api.GEOMETRY_COLUMN_NAME
+            )
+
         def create_geo_data_frame(
             record_batch: pa.RecordBatch, time_start_column: str, time_end_column: str
         ) -> gpd.GeoDataFrame:
-            metadata = record_batch.schema.metadata
-            spatial_reference = metadata[b"spatialReference"].decode("utf-8")
+            geo_data_frame = read_geo_arrow(record_batch)
 
-            data_frame = record_batch.to_pandas()
-
-            geometry = gpd.GeoSeries.from_wkt(data_frame[api.GEOMETRY_COLUMN_NAME])
-            # delete the duplicated column
-            del data_frame[api.GEOMETRY_COLUMN_NAME]
-
+            # put the geometry behind the attributes, it replaces an attribute of the same name
+            geometry = geo_data_frame.pop(api.GEOMETRY_COLUMN_NAME)
             geo_data_frame = gpd.GeoDataFrame(
-                data_frame,
+                geo_data_frame.drop(columns="geometry", errors="ignore"),
                 geometry=geometry,
-                crs=spatial_reference,
             )
 
             # split time column
-            geo_data_frame[[time_start_column, time_end_column]] = geo_data_frame[api.TIME_COLUMN_NAME].tolist()
+            time_intervals = np.array(geo_data_frame[api.TIME_COLUMN_NAME].tolist(), dtype=np.int64).reshape(-1, 2)
+            geo_data_frame[[time_start_column, time_end_column]] = time_intervals
             # delete the duplicated column
             del geo_data_frame[api.TIME_COLUMN_NAME]
 

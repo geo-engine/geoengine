@@ -1210,8 +1210,8 @@ class VectorDataType(StrEnum):
         name_map = {
             "Point": VectorDataType.MULTI_POINT,
             "MultiPoint": VectorDataType.MULTI_POINT,
-            "Line": VectorDataType.MULTI_LINE_STRING,
-            "MultiLine": VectorDataType.MULTI_LINE_STRING,
+            "LineString": VectorDataType.MULTI_LINE_STRING,
+            "MultiLineString": VectorDataType.MULTI_LINE_STRING,
             "Polygon": VectorDataType.MULTI_POLYGON,
             "MultiPolygon": VectorDataType.MULTI_POLYGON,
         }

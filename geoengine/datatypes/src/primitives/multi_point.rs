@@ -4,7 +4,8 @@ use crate::error::Error;
 use crate::primitives::{BoundingBox2D, GeometryRef, PrimitivesError, TypedGeometry, error};
 use crate::primitives::{Coordinate2D, Geometry};
 use crate::util::Result;
-use crate::util::arrow::{ArrowTyped, padded_buffer_size};
+use crate::util::arrow::{ArrowTyped, non_null_element_field, padded_buffer_size};
+use arrow::datatypes::{DataType, FieldRef};
 use arrow::error::ArrowError;
 use fallible_iterator::FallibleIterator;
 use float_cmp::{ApproxEq, F64Margin};
@@ -212,12 +213,19 @@ impl<'a> FromSql<'a> for MultiPoint {
     }
 }
 
+impl MultiPoint {
+    /// The points of a feature, named as recommended by the `GeoArrow` specification
+    fn arrow_points_field() -> FieldRef {
+        non_null_element_field("points", Coordinate2D::arrow_data_type())
+    }
+}
+
 impl ArrowTyped for MultiPoint {
     type ArrowArray = arrow::array::ListArray;
     type ArrowBuilder = arrow::array::ListBuilder<<Coordinate2D as ArrowTyped>::ArrowBuilder>;
 
-    fn arrow_data_type() -> arrow::datatypes::DataType {
-        Coordinate2D::arrow_list_data_type()
+    fn arrow_data_type() -> DataType {
+        DataType::List(Self::arrow_points_field())
     }
 
     fn estimate_array_memory_size(builder: &mut Self::ArrowBuilder) -> usize {
@@ -233,6 +241,7 @@ impl ArrowTyped for MultiPoint {
 
     fn arrow_builder(capacity: usize) -> Self::ArrowBuilder {
         arrow::array::ListBuilder::new(Coordinate2D::arrow_builder(capacity))
+            .with_field(Self::arrow_points_field())
     }
 
     fn from_vec(multi_points: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>

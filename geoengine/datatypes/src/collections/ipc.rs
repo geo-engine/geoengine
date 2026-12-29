@@ -1,87 +1,72 @@
-use std::{collections::HashMap, sync::Arc};
-
-use super::{FeatureCollection, IntoGeometryOptionsIterator};
-use crate::{spatial_reference::SpatialReferenceOption, util::Result};
+use super::{FeatureCollection, VectorDataType};
+use crate::{primitives::Geometry, spatial_reference::SpatialReferenceOption, util::Result};
 use arrow::{
-    array::ArrayRef,
     datatypes::{Field, Schema},
     ipc::writer::{FileWriter, IpcWriteOptions},
     record_batch::RecordBatch,
 };
-use wkt::ToWkt;
+use arrow_schema::extension::{EXTENSION_TYPE_METADATA_KEY, EXTENSION_TYPE_NAME_KEY};
+use serde_json::json;
+use std::{collections::HashMap, sync::Arc};
 
-pub const SPATIAL_REF_KEY: &str = "spatialReference";
+/// Exports feature collections with [`GeoArrow`](https://geoarrow.org) geometries.
+///
+/// The memory layout of our geometries already is the one of `GeoArrow` with interleaved coordinates.
+/// The export only adds the metadata to the geometry field that tells clients how to read it.
+pub trait FeatureCollectionIpc {
+    /// Returns the columns of the collection with the `GeoArrow` metadata at the geometry field.
+    ///
+    /// A collection does not know its spatial reference, so the caller has to pass it.
+    /// The metadata lacks the `crs` exactly if the `spatial_reference` is `Unreferenced`.
+    fn to_arrow_record_batch(
+        &self,
+        spatial_reference: SpatialReferenceOption,
+    ) -> Result<RecordBatch>;
 
-pub trait FeatureCollectionIpc<'g> {
-    fn to_arrow_record_batch(&'g self) -> Result<arrow::record_batch::RecordBatch>;
-
-    fn to_arrow_ipc_file_bytes(&'g self, spatial_ref: SpatialReferenceOption) -> Result<Vec<u8>>;
+    /// Returns an Arrow IPC file with [`Self::to_arrow_record_batch`] as its only record batch.
+    fn to_arrow_ipc_file_bytes(&self, spatial_reference: SpatialReferenceOption)
+    -> Result<Vec<u8>>;
 }
 
-impl<'g, G> FeatureCollectionIpc<'g> for FeatureCollection<G>
-where
-    Self: IntoGeometryOptionsIterator<'g>,
-{
-    fn to_arrow_record_batch(&'g self) -> Result<arrow::record_batch::RecordBatch> {
-        // Currently, PyArrow does not support our storage of geometries
-        // Thus, we will transform them to WKTs.
-        // TODO: use the table directly instead
+impl<G: Geometry> FeatureCollectionIpc for FeatureCollection<G> {
+    fn to_arrow_record_batch(
+        &self,
+        spatial_reference: SpatialReferenceOption,
+    ) -> Result<RecordBatch> {
+        let Some(extension_name) = geo_arrow_extension_name(G::DATA_TYPE) else {
+            return Ok(self.table.clone());
+        };
 
-        let mut wkts = Vec::with_capacity(self.table.num_rows());
-        for geometry_option in self.geometry_options() {
-            if let Some(geometry) = geometry_option {
-                wkts.push(geometry.wkt_string());
-            } else {
-                wkts.push(String::new());
-            }
-        }
-        let wkt_array = Arc::new(arrow::array::StringArray::from(wkts));
-
-        let mut record_batch_fields = Vec::with_capacity(self.table.num_columns());
-        let mut record_batch_columns: Vec<ArrayRef> = Vec::with_capacity(self.table.num_columns());
-
-        for (field, column) in self
+        let fields: Vec<Arc<Field>> = self
             .table
             .schema_ref()
             .fields()
             .iter()
-            .zip(self.table.columns())
-        {
-            if field.name() == Self::GEOMETRY_COLUMN_NAME {
-                record_batch_fields.push(Arc::new(Field::new(
-                    Self::GEOMETRY_COLUMN_NAME,
-                    arrow::datatypes::DataType::Utf8,
-                    false,
-                )));
+            .map(|field| {
+                if field.name() == Self::GEOMETRY_COLUMN_NAME {
+                    let metadata = geo_arrow_metadata(extension_name, spatial_reference);
+                    Arc::new(field.as_ref().clone().with_metadata(metadata))
+                } else {
+                    field.clone()
+                }
+            })
+            .collect();
 
-                record_batch_columns.push(wkt_array.clone());
-
-                continue;
-            }
-
-            record_batch_fields.push(field.clone());
-            record_batch_columns.push(column.clone());
-        }
-
-        let schema = Schema::new(record_batch_fields);
-        RecordBatch::try_new(Arc::new(schema), record_batch_columns).map_err(Into::into)
+        Ok(RecordBatch::try_new(
+            Arc::new(Schema::new(fields)),
+            self.table.columns().to_vec(),
+        )?)
     }
 
-    fn to_arrow_ipc_file_bytes(&'g self, spatial_ref: SpatialReferenceOption) -> Result<Vec<u8>> {
-        let record_batch = self.to_arrow_record_batch()?;
-
-        let metadata: HashMap<String, String> =
-            [(SPATIAL_REF_KEY.to_string(), spatial_ref.to_string())].into();
-
-        let schema: Schema = record_batch
-            .schema()
-            .as_ref()
-            .clone()
-            .with_metadata(metadata);
+    fn to_arrow_ipc_file_bytes(
+        &self,
+        spatial_reference: SpatialReferenceOption,
+    ) -> Result<Vec<u8>> {
+        let record_batch = self.to_arrow_record_batch(spatial_reference)?;
 
         let mut file_writer = FileWriter::try_new_with_options(
             Vec::new(),
-            &schema,
+            record_batch.schema_ref(),
             // TODO: find out why this does not work in Python for strings or differntly sized arrays
             // IpcWriteOptions::default().try_with_compression(Some(CompressionType::LZ4_FRAME))?,
             IpcWriteOptions::default(),
@@ -93,17 +78,197 @@ where
     }
 }
 
+fn geo_arrow_extension_name(data_type: VectorDataType) -> Option<&'static str> {
+    match data_type {
+        VectorDataType::Data => None,
+        VectorDataType::MultiPoint => Some("geoarrow.multipoint"),
+        VectorDataType::MultiLineString => Some("geoarrow.multilinestring"),
+        VectorDataType::MultiPolygon => Some("geoarrow.multipolygon"),
+    }
+}
+
+fn geo_arrow_metadata(
+    extension_name: &str,
+    spatial_reference: SpatialReferenceOption,
+) -> HashMap<String, String> {
+    let extension_metadata = match spatial_reference {
+        SpatialReferenceOption::SpatialReference(spatial_reference) => json!({
+            "crs": spatial_reference.to_string(),
+            "crs_type": "authority_code",
+        }),
+        SpatialReferenceOption::Unreferenced => json!({}),
+    };
+
+    HashMap::from([
+        (
+            EXTENSION_TYPE_NAME_KEY.to_string(),
+            extension_name.to_string(),
+        ),
+        (
+            EXTENSION_TYPE_METADATA_KEY.to_string(),
+            extension_metadata.to_string(),
+        ),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
-    use arrow::ipc::reader::FileReader;
+    use arrow::{
+        array::AsArray,
+        datatypes::{DataType, Metadata, TimeUnit, TimestampMillisecondType},
+        ipc::reader::FileReader,
+    };
 
     use super::*;
     use crate::{
-        collections::MultiPolygonCollection,
-        primitives::{FeatureData, MultiPolygon, TimeInterval},
+        collections::{
+            DataCollection, MultiLineStringCollection, MultiPointCollection, MultiPolygonCollection,
+        },
+        primitives::{
+            CacheHint, FeatureData, MultiLineString, MultiPoint, MultiPolygon, NoGeometry,
+            TimeInstance, TimeInterval,
+        },
         spatial_reference::SpatialReference,
         util::well_known_data::{COLOGNE_EPSG_4326, HAMBURG_EPSG_4326, MARBURG_EPSG_4326},
     };
+
+    fn geometry_metadata(batch: &RecordBatch) -> &Metadata {
+        batch
+            .schema_ref()
+            .field_with_name("__geometry")
+            .unwrap()
+            .metadata()
+    }
+
+    /// Exports one feature, checks the metadata, and returns the data type of the geometry column
+    fn check_export<G: Geometry>(collection: &FeatureCollection<G>, extension_name: &str) -> String
+    where
+        FeatureCollection<G>: FeatureCollectionIpc,
+    {
+        let referenced = collection
+            .to_arrow_record_batch(SpatialReference::epsg_4326().into())
+            .unwrap();
+
+        let metadata = geometry_metadata(&referenced);
+        assert_eq!(metadata[EXTENSION_TYPE_NAME_KEY], extension_name);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&metadata[EXTENSION_TYPE_METADATA_KEY])
+                .unwrap(),
+            json!({"crs": "EPSG:4326", "crs_type": "authority_code"})
+        );
+
+        let unreferenced = collection
+            .to_arrow_record_batch(SpatialReferenceOption::Unreferenced)
+            .unwrap();
+
+        let metadata = geometry_metadata(&unreferenced);
+        assert_eq!(metadata[EXTENSION_TYPE_NAME_KEY], extension_name);
+        assert_eq!(metadata[EXTENSION_TYPE_METADATA_KEY], "{}");
+
+        // only the metadata changes
+        assert_eq!(referenced.columns(), collection.table.columns());
+
+        referenced
+            .column_by_name("__geometry")
+            .unwrap()
+            .data_type()
+            .to_string()
+    }
+
+    #[test]
+    fn it_exports_geo_arrow_geometries() {
+        let time = [TimeInterval::default()];
+        let no_data: [(&str, FeatureData); 0] = [];
+        let ring = vec![
+            HAMBURG_EPSG_4326,
+            MARBURG_EPSG_4326,
+            COLOGNE_EPSG_4326,
+            HAMBURG_EPSG_4326,
+        ];
+
+        let points = MultiPointCollection::from_slices(
+            &[MultiPoint::new(ring.clone()).unwrap()],
+            &time,
+            &no_data,
+        )
+        .unwrap();
+        assert_eq!(
+            check_export(&points, "geoarrow.multipoint"),
+            "List(non-null FixedSizeList(2 x non-null Float64, field: 'xy'), field: 'points')"
+        );
+
+        let lines = MultiLineStringCollection::from_slices(
+            &[MultiLineString::new(vec![ring.clone()]).unwrap()],
+            &time,
+            &no_data,
+        )
+        .unwrap();
+        assert_eq!(
+            check_export(&lines, "geoarrow.multilinestring"),
+            "List(non-null List(non-null FixedSizeList(2 x non-null Float64, field: 'xy'), field: 'vertices'), field: 'linestrings')"
+        );
+
+        let polygons = MultiPolygonCollection::from_slices(
+            &[MultiPolygon::new(vec![vec![ring]]).unwrap()],
+            &time,
+            &no_data,
+        )
+        .unwrap();
+        assert_eq!(
+            check_export(&polygons, "geoarrow.multipolygon"),
+            "List(non-null List(non-null List(non-null FixedSizeList(2 x non-null Float64, field: 'xy'), field: 'vertices'), field: 'rings'), field: 'polygons')"
+        );
+    }
+
+    #[test]
+    fn it_exports_data_without_geo_arrow_metadata() {
+        let collection = DataCollection::from_data(
+            vec![NoGeometry],
+            vec![TimeInterval::default()],
+            HashMap::from([("A".to_string(), FeatureData::Int(vec![1]))]),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let batch = collection
+            .to_arrow_record_batch(SpatialReference::epsg_4326().into())
+            .unwrap();
+
+        assert_eq!(batch, collection.table);
+    }
+
+    #[test]
+    fn it_exports_date_times_with_their_time_of_day() {
+        let date_time = TimeInstance::from_millis(1_700_000_000_123).unwrap();
+        let collection = DataCollection::from_data(
+            vec![NoGeometry; 2],
+            vec![TimeInterval::default(); 2],
+            HashMap::from([(
+                "A".to_string(),
+                FeatureData::NullableDateTime(vec![Some(date_time), None]),
+            )]),
+            CacheHint::no_cache(),
+        )
+        .unwrap();
+
+        let batch = collection
+            .to_arrow_record_batch(SpatialReferenceOption::Unreferenced)
+            .unwrap();
+        let column = batch.column_by_name("A").unwrap();
+
+        // `Date64` would be read as a date without a time of day
+        assert_eq!(
+            column.data_type(),
+            &DataType::Timestamp(TimeUnit::Millisecond, Some("+00:00".into()))
+        );
+        assert_eq!(
+            column
+                .as_primitive::<TimestampMillisecondType>()
+                .iter()
+                .collect::<Vec<_>>(),
+            [Some(1_700_000_000_123), None]
+        );
+    }
 
     #[test]
     fn test_multi_polygon_to_ipc() {
@@ -143,8 +308,6 @@ mod tests {
         )
         .unwrap();
 
-        let _record_batch = collection.to_arrow_record_batch().unwrap();
-
         let bytes = collection
             .to_arrow_ipc_file_bytes(SpatialReference::epsg_4326().into())
             .unwrap();
@@ -152,11 +315,14 @@ mod tests {
         // read bytes
 
         let mut reader = FileReader::try_new(std::io::Cursor::new(bytes), None).unwrap();
-        let schema = reader.schema();
-
-        assert_eq!(schema.metadata()[SPATIAL_REF_KEY], "EPSG:4326");
-
         let data = reader.next().unwrap().unwrap();
+
+        assert_eq!(
+            data,
+            collection
+                .to_arrow_record_batch(SpatialReference::epsg_4326().into())
+                .unwrap()
+        );
 
         assert_eq!(
             data.num_columns(),
