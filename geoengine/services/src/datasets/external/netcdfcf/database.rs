@@ -251,8 +251,8 @@ pub(crate) async fn lock_overview(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<bool> {
-    let updated_rows = connection
-        .execute(
+    let stmt = connection
+        .prepare_cached(
             "
             INSERT INTO ebv_provider_dataset_locks (
                 provider_id,
@@ -262,8 +262,11 @@ pub(crate) async fn lock_overview(
                 $2
             ) ON CONFLICT DO NOTHING;
         ",
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let updated_rows = connection
+        .execute(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?;
 
@@ -275,8 +278,8 @@ pub(crate) async fn unlock_overview(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<()> {
-    connection
-        .execute(
+    let stmt = connection
+        .prepare_cached(
             "
             DELETE FROM ebv_provider_dataset_locks
             WHERE
@@ -284,8 +287,11 @@ pub(crate) async fn unlock_overview(
                 file_name = $2
             ;
         ",
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    connection
+        .execute(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?;
 
@@ -297,8 +303,8 @@ pub(crate) async fn overviews_exist(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<bool> {
-    let exists = connection
-        .query_one(
+    let stmt = connection
+        .prepare_cached(
             "
             SELECT EXISTS (
                 SELECT 1
@@ -314,8 +320,11 @@ pub(crate) async fn overviews_exist(
                     file_name = $2
             )
         ",
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let exists = connection
+        .query_one(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?
         .get::<_, bool>(0);
@@ -494,8 +503,8 @@ pub(crate) async fn loading_info(
     group_path: &[String],
     entity: usize,
 ) -> Result<Option<GdalMetaDataList>> {
-    let Some(row) = transaction
-        .query_opt(
+    let stmt = transaction
+        .prepare_cached(
             r#"
             SELECT meta_data :: "GdalMetaDataList"
             FROM ebv_provider_loading_infos
@@ -505,6 +514,12 @@ pub(crate) async fn loading_info(
                 group_names = $3 :: TEXT[] AND
                 entity_id = $4
         "#,
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let Some(row) = transaction
+        .query_opt(
+            &stmt,
             &[&provider_id, &file_name, &group_path, &(entity as i64)],
         )
         .await
@@ -523,8 +538,8 @@ async fn overview_metadata(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<Option<NetCdfOverviewMetadata>> {
-    let Some(row) = transaction
-        .query_opt(
+    let stmt = transaction
+        .prepare_cached(
             r#"
             SELECT
                 o.file_name,
@@ -546,8 +561,11 @@ async fn overview_metadata(
                 o.file_name = $2 AND
                 l.file_name IS NULL
         "#,
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let Some(row) = transaction
+        .query_opt(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?
     else {
@@ -576,8 +594,8 @@ async fn entity(
     file_name: &str,
     entity: usize,
 ) -> Result<Option<NetCdfEntity>> {
-    let Some(row) = transaction
-        .query_opt(
+    let stmt = transaction
+        .prepare_cached(
             "
             SELECT
                 id,
@@ -589,8 +607,11 @@ async fn entity(
                 file_name = $2 AND
                 id = $3
             ",
-            &[&provider_id, &file_name, &(entity as i64)],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let Some(row) = transaction
+        .query_opt(&stmt, &[&provider_id, &file_name, &(entity as i64)])
         .await
         .boxed_context(error::UnexpectedExecution)?
     else {
@@ -612,8 +633,8 @@ async fn entities(
     offset: u32,
     limit: u32,
 ) -> Result<impl Iterator<Item = NetCdfEntity> + use<>> {
-    let entities = transaction
-        .query(
+    let stmt = transaction
+        .prepare_cached(
             "
             SELECT
                 id, name
@@ -626,6 +647,12 @@ async fn entities(
             OFFSET $3
             LIMIT $4
             ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let entities = transaction
+        .query(
+            &stmt,
             &[
                 &provider_id,
                 &file_name,
@@ -650,8 +677,8 @@ async fn group_metadata(
     file_name: &str,
     group_path: &[String],
 ) -> Result<Option<NetCdfGroupMetadata>> {
-    let Some(row) = transaction
-        .query_opt(
+    let stmt = transaction
+        .prepare_cached(
             r#"
                 SELECT
                     name,
@@ -667,8 +694,11 @@ async fn group_metadata(
                     file_name = $2 AND
                     name = $3
             "#,
-            &[&provider_id, &file_name, &group_path],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let Some(row) = transaction
+        .query_opt(&stmt, &[&provider_id, &file_name, &group_path])
         .await
         .boxed_context(error::UnexpectedExecution)?
     else {
@@ -695,8 +725,8 @@ async fn subgroup_metadata(
     offset: u32,
     limit: u32,
 ) -> Result<Vec<NetCdfGroupMetadata>> {
-    let subgroups = transaction
-        .query(
+    let stmt = transaction
+        .prepare_cached(
             r#"
                 SELECT
                     name,
@@ -714,6 +744,12 @@ async fn subgroup_metadata(
                 ORDER BY name ASC
                 OFFSET $5 LIMIT $6
                 "#,
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let subgroups = transaction
+        .query(
+            &stmt,
             &[
                 &provider_id,
                 &file_name,
@@ -745,8 +781,8 @@ async fn data_range(
     file_name: &str,
     group_path: &[String],
 ) -> Result<Option<DataRange>> {
-    let Some(row) = transaction
-        .query_opt(
+    let stmt = transaction
+        .prepare_cached(
             "
             SELECT
                 data_range
@@ -756,8 +792,11 @@ async fn data_range(
                 file_name = $2 AND
                 name = $3
             ",
-            &[&provider_id, &file_name, &group_path],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let Some(row) = transaction
+        .query_opt(&stmt, &[&provider_id, &file_name, &group_path])
         .await
         .boxed_context(error::UnexpectedExecution)?
     else {
@@ -774,8 +813,8 @@ async fn timestamps(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<Vec<TimeInstance>> {
-    let timestamps = transaction
-        .query(
+    let stmt = transaction
+        .prepare_cached(
             r#"
             SELECT
                 "time"
@@ -785,8 +824,11 @@ async fn timestamps(
                 file_name = $2
             ORDER BY "time" ASC
             "#,
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let timestamps = transaction
+        .query(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?
         .into_iter()
@@ -801,8 +843,8 @@ async fn insert_overview(
     provider_id: DataProviderId,
     metadata: &NetCdfOverview,
 ) -> Result<()> {
-    transaction
-        .execute(
+    let stmt = transaction
+        .prepare_cached(
             "
             INSERT INTO ebv_provider_overviews (
                 provider_id,
@@ -826,6 +868,12 @@ async fn insert_overview(
                 $9
             );
             ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    transaction
+        .execute(
+            &stmt,
             &[
                 &provider_id,
                 &metadata.file_name,
@@ -1058,8 +1106,8 @@ pub(crate) async fn remove_overviews(
     provider_id: DataProviderId,
     file_name: &str,
 ) -> Result<bool> {
-    let removed_rows = transaction
-        .execute(
+    let stmt = transaction
+        .prepare_cached(
             "
             DELETE FROM
                 ebv_provider_overviews
@@ -1067,8 +1115,11 @@ pub(crate) async fn remove_overviews(
                 provider_id = $1 AND
                 file_name = $2
             ",
-            &[&provider_id, &file_name],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let removed_rows = transaction
+        .execute(&stmt, &[&provider_id, &file_name])
         .await
         .boxed_context(error::UnexpectedExecution)?;
 

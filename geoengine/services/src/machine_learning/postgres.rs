@@ -32,8 +32,8 @@ where
     ) -> Result<Vec<MlModel>, MachineLearningError> {
         let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
                 SELECT
                     m.id,
@@ -53,6 +53,12 @@ where
                     $2
                 LIMIT 
                     $3",
+            )
+            .await
+            .context(Postgres)?;
+        let rows = conn
+            .query(
+                &stmt,
                 &[
                     &self.session.user.id,
                     &i64::from(options.offset),
@@ -80,8 +86,8 @@ where
     async fn load_model(&self, name: &MlModelName) -> Result<MlModel, MachineLearningError> {
         let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
-        let Some(row) = conn
-            .query_opt(
+        let stmt = conn
+            .prepare_cached(
                 "SELECT
                     m.id,
                     m.name,
@@ -94,8 +100,11 @@ where
                     user_permitted_ml_models u JOIN ml_models m ON (u.ml_model_id = m.id)
                 WHERE 
                     u.user_id = $1 AND m.name = $2::\"MlModelName\"",
-                &[&self.session.user.id, name],
             )
+            .await
+            .context(Postgres)?;
+        let Some(row) = conn
+            .query_opt(&stmt, &[&self.session.user.id, name])
             .await
             .context(Postgres)?
         else {
@@ -121,8 +130,9 @@ where
 
         let id = MlModelId::new();
 
-        tx.query_one(
-            "INSERT INTO ml_models (
+        let stmt = tx
+            .prepare_cached(
+                "INSERT INTO ml_models (
                     id,
                     name, 
                     display_name, 
@@ -131,6 +141,11 @@ where
                     metadata,
                     file_name
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id;",
+            )
+            .await
+            .context(Postgres)?;
+        tx.query_one(
+            &stmt,
             &[
                 &id,
                 &model.name,

@@ -137,8 +137,8 @@ where
 
         // TODO: load from config
         let session_duration = chrono::Duration::days(30);
-        let row = tx
-            .query_one(
+        let stmt = tx
+            .prepare_cached(
                 "
                 INSERT INTO 
                     sessions (id, user_id, created, valid_until) 
@@ -147,6 +147,11 @@ where
                 RETURNING 
                     created, valid_until;
                 ",
+            )
+            .await?;
+        let row = tx
+            .query_one(
+                &stmt,
                 &[
                     &session_id,
                     &user_id,
@@ -199,8 +204,8 @@ where
             // TODO: load from config
             let session_duration = chrono::Duration::days(30);
 
-            let row = tx
-                .query_one(
+            let stmt = tx
+                .prepare_cached(
                     "
                     INSERT INTO 
                         sessions (id, user_id, created, valid_until) 
@@ -209,6 +214,11 @@ where
                     RETURNING 
                         created, valid_until;
                     ",
+                )
+                .await?;
+            let row = tx
+                .query_one(
+                    &stmt,
                     &[
                         &session_id,
                         &user_id,
@@ -321,8 +331,8 @@ where
 
         let session_id = SessionId::new();
 
-        let row = tx
-            .query_one(
+        let stmt = tx
+            .prepare_cached(
                 "
                 INSERT INTO 
                     sessions (id, user_id, created, valid_until) 
@@ -331,6 +341,11 @@ where
                 RETURNING 
                     created, valid_until;
                 ",
+            )
+            .await?;
+        let row = tx
+            .query_one(
+                &stmt,
                 &[
                     &session_id,
                     &user_id,
@@ -579,8 +594,8 @@ pub(crate) async fn refresh_oidc_session_tokens(
         )
         .await?;
 
-        let expiration = tx
-            .query_one(
+        let stmt = tx
+            .prepare_cached(
                 "
                 UPDATE
                     sessions
@@ -591,6 +606,11 @@ pub(crate) async fn refresh_oidc_session_tokens(
                 RETURNING
                     valid_until;
                 ",
+            )
+            .await?;
+        let expiration = tx
+            .query_one(
+                &stmt,
                 &[&session, &(oidc_tokens.expires_in.num_seconds() as f64)],
             )
             .await?
@@ -617,8 +637,8 @@ pub(crate) async fn oidc_access_token_of_session(
 
     let tx = conn.build_transaction().start().await?;
 
-    let row = tx
-        .query_opt(
+    let stmt = tx
+        .prepare_cached(
             "
             SELECT
                 access_token,
@@ -627,9 +647,9 @@ pub(crate) async fn oidc_access_token_of_session(
             FROM
                 oidc_session_tokens
             WHERE session_id = $1;",
-            &[&session],
         )
         .await?;
+    let row = tx.query_opt(&stmt, &[&session]).await?;
 
     let Some(mut row) = row else {
         return Ok(None);
@@ -639,8 +659,8 @@ pub(crate) async fn oidc_access_token_of_session(
         // Locks the tokens, so that concurrent requests of the session wait for one of them to
         // refresh them instead of all refreshing the same refresh token, and then use the
         // refreshed access token.
-        row = tx
-            .query_opt(
+        let stmt = tx
+            .prepare_cached(
                 "
                 SELECT
                     access_token,
@@ -650,8 +670,10 @@ pub(crate) async fn oidc_access_token_of_session(
                     oidc_session_tokens
                 WHERE session_id = $1
                 FOR UPDATE;",
-                &[&session],
             )
+            .await?;
+        row = tx
+            .query_opt(&stmt, &[&session])
             .await?
             .ok_or(Error::InvalidSession)?;
     }
@@ -703,11 +725,10 @@ where
             .await
             .boxed_context(error::PermissionDb)?;
 
-        tx.execute(
-            "UPDATE sessions SET project_id = $1 WHERE id = $2;",
-            &[&project, &self.session.id],
-        )
-        .await?;
+        let stmt = tx
+            .prepare_cached("UPDATE sessions SET project_id = $1 WHERE id = $2;")
+            .await?;
+        tx.execute(&stmt, &[&project, &self.session.id]).await?;
 
         tx.commit().await?;
 
@@ -767,7 +788,8 @@ where
             WHERE users.id = quota_changes.id;
         ";
 
-        conn.execute(query, &[&users, &quotas]).await?;
+        let stmt = conn.prepare_cached(query).await?;
+        conn.execute(&stmt, &[&users, &quotas]).await?;
 
         Ok(())
     }
@@ -868,8 +890,9 @@ where
                 (SELECT * FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[]))
         ";
 
+        let stmt = conn.prepare_cached(query).await?;
         conn.execute(
-            query,
+            &stmt,
             &[
                 &users,
                 &processing_graphs,
@@ -893,8 +916,8 @@ where
 
         let conn = self.conn_pool.get().await?;
 
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
             SELECT
                 computation_id,
@@ -912,6 +935,11 @@ where
                 MIN(TIMESTAMP) DESC
             OFFSET $2
             LIMIT $3;",
+            )
+            .await?;
+        let rows = conn
+            .query(
+                &stmt,
                 &[&self.session.user.id, &(offset as i64), &(limit as i64)],
             )
             .await?;
@@ -933,8 +961,8 @@ where
     ) -> Result<Vec<OperatorQuota>> {
         let conn = self.conn_pool.get().await?;
 
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
             SELECT
                 operator_name,
@@ -949,8 +977,10 @@ where
                 operator_name, operator_path
             ORDER BY 
             operator_name DESC;",
-                &[&self.session.user.id, &computation_id],
             )
+            .await?;
+        let rows = conn
+            .query(&stmt, &[&self.session.user.id, &computation_id])
             .await?;
 
         Ok(rows
@@ -968,8 +998,8 @@ where
 
         let conn = self.conn_pool.get().await?;
 
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
             SELECT
                 user_id,
@@ -992,8 +1022,10 @@ where
                 $1
             LIMIT
                 $2;",
-                &[&(offset as i64), &(limit as i64)],
             )
+            .await?;
+        let rows = conn
+            .query(&stmt, &[&(offset as i64), &(limit as i64)])
             .await?;
 
         Ok(rows
@@ -1030,8 +1062,8 @@ where
         };
 
         let rows = if let Some(dataset) = dataset {
-            conn.query(
-                &format!(
+            let stmt = conn
+                .prepare_cached(&format!(
                     "
             SELECT
                 date_trunc('{trunc}', timestamp) AS trunc,
@@ -1049,13 +1081,13 @@ where
                 $1
             LIMIT 
                 $2;",
-                ),
-                &[&(offset as i64), &(limit as i64), &dataset],
-            )
-            .await?
+                ))
+                .await?;
+            conn.query(&stmt, &[&(offset as i64), &(limit as i64), &dataset])
+                .await?
         } else {
-            conn.query(
-                &format!(
+            let stmt = conn
+                .prepare_cached(&format!(
                     "
             SELECT
                 date_trunc('{trunc}', timestamp) AS trunc,
@@ -1073,10 +1105,10 @@ where
                 $1
             LIMIT 
                 $2;",
-                ),
-                &[&(offset as i64), &(limit as i64)],
-            )
-            .await?
+                ))
+                .await?;
+            conn.query(&stmt, &[&(offset as i64), &(limit as i64)])
+                .await?
         };
 
         Ok(rows
@@ -1130,12 +1162,11 @@ where
 
         let id = RoleId::new();
 
-        let res = tx
-            .execute(
-                "INSERT INTO roles (id, name) VALUES ($1, $2);",
-                &[&id, &role_name],
-            )
-            .await;
+        let stmt = tx
+            .prepare_cached("INSERT INTO roles (id, name) VALUES ($1, $2);")
+            .await
+            .context(Postgres)?;
+        let res = tx.execute(&stmt, &[&id, &role_name]).await;
 
         if let Err(err) = res
             && err.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)
@@ -1153,8 +1184,12 @@ where
     async fn load_role_by_name(&self, role_name: &str) -> Result<RoleId, RoleDbError> {
         let conn = self.conn_pool.get().await.context(PostgresPool)?;
 
+        let stmt = conn
+            .prepare_cached("SELECT id FROM roles WHERE name = $1;")
+            .await
+            .context(Postgres)?;
         let row = conn
-            .query_opt("SELECT id FROM roles WHERE name = $1;", &[&role_name])
+            .query_opt(&stmt, &[&role_name])
             .await
             .context(Postgres)?
             .ok_or(RoleDbError::RoleNameDoesNotExist {
@@ -1171,10 +1206,11 @@ where
 
         self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
-        let deleted = tx
-            .execute("DELETE FROM roles WHERE id = $1;", &[&role_id])
+        let stmt = tx
+            .prepare_cached("DELETE FROM roles WHERE id = $1;")
             .await
             .context(Postgres)?;
+        let deleted = tx.execute(&stmt, &[&role_id]).await.context(Postgres)?;
 
         tx.commit().await.context(Postgres)?;
 
@@ -1190,20 +1226,24 @@ where
 
         self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
-        tx.execute(
-            "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
-            &[&user_id, &role_id],
-        )
-        .await
-        .map_err(|source| {
-            if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
-                RoleDbError::RoleIdDoesNotExist { role_id: *role_id }
-            } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id") {
-                RoleDbError::UserIdDoesNotExist { user_id: *user_id }
-            } else {
-                RoleDbError::Postgres { source }
-            }
-        })?;
+        let stmt = tx
+            .prepare_cached(
+                "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;",
+            )
+            .await
+            .context(Postgres)?;
+        tx.execute(&stmt, &[&user_id, &role_id])
+            .await
+            .map_err(|source| {
+                if postgres_error_is_foreign_key_violation(&source, "user_roles", "role_id") {
+                    RoleDbError::RoleIdDoesNotExist { role_id: *role_id }
+                } else if postgres_error_is_foreign_key_violation(&source, "user_roles", "user_id")
+                {
+                    RoleDbError::UserIdDoesNotExist { user_id: *user_id }
+                } else {
+                    RoleDbError::Postgres { source }
+                }
+            })?;
 
         tx.commit().await.context(Postgres)?;
 
@@ -1217,11 +1257,12 @@ where
 
         self.ensure_admin_in_tx(&tx).await.context(PermissionDb)?;
 
+        let stmt = tx
+            .prepare_cached("DELETE FROM user_roles WHERE user_id= $1 AND role_id = $2;")
+            .await
+            .context(Postgres)?;
         let deleted = tx
-            .execute(
-                "DELETE FROM user_roles WHERE user_id= $1 AND role_id = $2;",
-                &[&user_id, &role_id],
-            )
+            .execute(&stmt, &[&user_id, &role_id])
             .await
             .context(Postgres)?;
 

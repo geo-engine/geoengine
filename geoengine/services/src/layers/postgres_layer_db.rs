@@ -77,11 +77,18 @@ where
             .register_processing_graph_in_tx(layer.processing_graph, &transaction)
             .await?;
 
-        transaction.execute(
+        let stmt = transaction
+            .prepare_cached(
                 "
                 UPDATE layers
-                SET name = $1, description = $2, symbology = $3, properties = $4, metadata = $5, processing_graph_id = $6
+                SET name = $1, description = $2, symbology = $3, properties = $4, metadata = $5,
+                    processing_graph_id = $6
                 WHERE id = $7;",
+            )
+            .await?;
+        transaction
+            .execute(
+                &stmt,
                 &[
                     &layer.name,
                     &layer.description,
@@ -110,14 +117,14 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        transaction
-            .execute(
+        let stmt = transaction
+            .prepare_cached(
                 "
             DELETE FROM layers
             WHERE id = $1;",
-                &[&layer_id],
             )
             .await?;
+        transaction.execute(&stmt, &[&layer_id]).await?;
 
         transaction.commit().await.map_err(Into::into)
     }
@@ -331,11 +338,16 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        transaction
-            .execute(
+        let stmt = transaction
+            .prepare_cached(
                 "UPDATE layer_collections
                 SET name = $1, description = $2, properties = $3
                 WHERE id = $4;",
+            )
+            .await?;
+        transaction
+            .execute(
+                &stmt,
                 &[
                     &update.name,
                     &update.description,
@@ -821,13 +833,10 @@ where
     }
 
     async fn id_exists(tx: &Transaction<'_>, id: &DataProviderId) -> Result<bool> {
-        Ok(tx
-            .query_one(
-                "SELECT EXISTS(SELECT 1 FROM layer_providers WHERE id = $1)",
-                &[&id],
-            )
-            .await?
-            .get::<usize, bool>(0))
+        let stmt = tx
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM layer_providers WHERE id = $1)")
+            .await?;
+        Ok(tx.query_one(&stmt, &[&id]).await?.get::<usize, bool>(0))
     }
 }
 
@@ -1038,9 +1047,12 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
+        let stmt = tx
+            .prepare_cached("SELECT type_name = $2 FROM layer_providers WHERE id = $1")
+            .await?;
         let type_name_matches: bool = tx
             .query_one(
-                "SELECT type_name = $2 FROM layer_providers WHERE id = $1",
+                &stmt,
                 &[&id, &DataProviderDefinition::<Self>::type_name(&provider)],
             )
             .await?

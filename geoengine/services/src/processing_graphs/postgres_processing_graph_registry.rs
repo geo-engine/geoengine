@@ -25,9 +25,14 @@ where
     ) -> Result<ProcessingGraphId> {
         let processing_graph_id = ProcessingGraphId::from_hash(&processing_graph);
 
-        tx.execute(
-            "INSERT INTO processing_graphs (id, processing_graph) VALUES ($1, $2) 
+        let stmt = tx
+            .prepare_cached(
+                "INSERT INTO processing_graphs (id, processing_graph) VALUES ($1, $2) 
             ON CONFLICT DO NOTHING;",
+            )
+            .await?;
+        tx.execute(
+            &stmt,
             &[
                 &processing_graph_id,
                 &serde_json::to_value(&processing_graph).context(error::SerdeJson)?,

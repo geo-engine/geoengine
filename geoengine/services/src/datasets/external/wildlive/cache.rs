@@ -235,8 +235,8 @@ where
     ) -> Result<Option<String>> {
         let connection = get_connection!(self.conn_pool);
 
-        let row = connection
-            .query_opt(
+        let stmt = connection
+            .prepare_cached(
                 "
                 SELECT name
                 FROM wildlive_projects
@@ -247,8 +247,11 @@ where
                 ORDER BY cache_date DESC
                 LIMIT 1
                 ",
-                &[&provider_id, &scope.as_str(), &project_id],
             )
+            .await
+            .boxed_context(error::UnexpectedExecution)?;
+        let row = connection
+            .query_opt(&stmt, &[&provider_id, &scope.as_str(), &project_id])
             .await
             .boxed_context(error::UnexpectedExecution)?;
 
@@ -297,8 +300,8 @@ pub(crate) async fn delete_old_cached_projects(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
 ) -> Result<()> {
-    transaction
-        .execute(
+    let stmt = transaction
+        .prepare_cached(
             "
             DELETE FROM wildlive_projects
             WHERE
@@ -306,8 +309,11 @@ pub(crate) async fn delete_old_cached_projects(
                 (cache_date <> $2 OR auth_scope = $3)
             ;
         ",
-            &[&provider_id, &current_date, &scope.as_str()],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    transaction
+        .execute(&stmt, &[&provider_id, &current_date, &scope.as_str()])
         .await
         .boxed_context(error::UnexpectedExecution)?;
 
@@ -323,8 +329,8 @@ pub(crate) async fn delete_old_cached_stations(
     current_date: &NaiveDate,
     project_id: &str,
 ) -> Result<()> {
-    transaction
-        .execute(
+    let stmt = transaction
+        .prepare_cached(
             "
             DELETE FROM wildlive_stations
             WHERE
@@ -332,6 +338,12 @@ pub(crate) async fn delete_old_cached_stations(
                 (cache_date <> $2 OR (auth_scope = $3 AND project_id = $4))
             ;
         ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    transaction
+        .execute(
+            &stmt,
             &[&provider_id, &current_date, &scope.as_str(), &project_id],
         )
         .await
@@ -349,8 +361,8 @@ pub(crate) async fn delete_old_cached_captures(
     current_date: &NaiveDate,
     project_id: &str,
 ) -> Result<()> {
-    transaction
-        .execute(
+    let stmt = transaction
+        .prepare_cached(
             "
             DELETE FROM wildlive_captures
             WHERE
@@ -358,6 +370,12 @@ pub(crate) async fn delete_old_cached_captures(
                 (cache_date <> $2 OR (auth_scope = $3 AND project_id = $4))
             ;
         ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    transaction
+        .execute(
+            &stmt,
             &[&provider_id, &current_date, &scope.as_str(), &project_id],
         )
         .await
@@ -372,8 +390,8 @@ pub(crate) async fn has_projects(
     scope: &WildliveAuthScope,
     current_date: &NaiveDate,
 ) -> Result<bool> {
-    let exists = connection
-        .query_one(
+    let stmt = connection
+        .prepare_cached(
             "
                 SELECT EXISTS (
                     SELECT 1
@@ -384,8 +402,11 @@ pub(crate) async fn has_projects(
                         auth_scope = $3
                 )
                 ",
-            &[&provider_id, &current_date, &scope.as_str()],
         )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let exists = connection
+        .query_one(&stmt, &[&provider_id, &current_date, &scope.as_str()])
         .await
         .boxed_context(error::UnexpectedExecution)?
         .get::<_, bool>(0);
@@ -400,8 +421,8 @@ pub(crate) async fn has_stations(
     current_date: &NaiveDate,
     project_id: &str,
 ) -> Result<bool> {
-    let exists = connection
-        .query_one(
+    let stmt = connection
+        .prepare_cached(
             "
                 SELECT EXISTS (
                     SELECT 1
@@ -413,6 +434,12 @@ pub(crate) async fn has_stations(
                         auth_scope = $4
                 )
                 ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let exists = connection
+        .query_one(
+            &stmt,
             &[&provider_id, &current_date, &project_id, &scope.as_str()],
         )
         .await
@@ -429,8 +456,8 @@ pub(crate) async fn has_captures(
     current_date: &NaiveDate,
     project_id: &str,
 ) -> Result<bool> {
-    let exists = connection
-        .query_one(
+    let stmt = connection
+        .prepare_cached(
             "
                 SELECT EXISTS (
                     SELECT 1
@@ -442,6 +469,12 @@ pub(crate) async fn has_captures(
                         auth_scope = $4
                 )
                 ",
+        )
+        .await
+        .boxed_context(error::UnexpectedExecution)?;
+    let exists = connection
+        .query_one(
+            &stmt,
             &[&provider_id, &current_date, &project_id, &scope.as_str()],
         )
         .await

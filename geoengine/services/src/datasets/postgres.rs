@@ -846,8 +846,8 @@ async fn resolve_first_time_end_before(
     conn: &Object,
     start: TimeInstance,
 ) -> Result<TimeInstance> {
-    let rows = conn
-        .query(
+    let stmt = conn
+        .prepare_cached(
             "
                 SELECT DISTINCT
                     (time).end
@@ -858,8 +858,13 @@ async fn resolve_first_time_end_before(
                 ORDER BY
                 (time).end DESC
                 LIMIT 1",
-            &[&dataset_id, &start],
         )
+        .await
+        .map_err(|e| geoengine_operators::error::Error::MetaData {
+            source: Box::new(e),
+        })?;
+    let rows = conn
+        .query(&stmt, &[&dataset_id, &start])
         .await
         .map_err(|e| geoengine_operators::error::Error::MetaData {
             source: Box::new(e),
@@ -876,8 +881,8 @@ async fn resolve_first_time_start_after(
     conn: &Object,
     end: TimeInstance,
 ) -> Result<TimeInstance> {
-    let rows = conn
-        .query(
+    let stmt = conn
+        .prepare_cached(
             "
             SELECT DISTINCT
                 (time).start
@@ -888,12 +893,16 @@ async fn resolve_first_time_start_after(
             ORDER BY
             (time).start ASC
             LIMIT 1",
-            &[&dataset_id, &end],
         )
         .await
         .map_err(|e| geoengine_operators::error::Error::MetaData {
             source: Box::new(e),
         })?;
+    let rows = conn.query(&stmt, &[&dataset_id, &end]).await.map_err(|e| {
+        geoengine_operators::error::Error::MetaData {
+            source: Box::new(e),
+        }
+    })?;
 
     Ok(if let Some(row) = rows.first() {
         row.get(0)
@@ -903,17 +912,16 @@ async fn resolve_first_time_start_after(
 }
 
 async fn resolve_time_dim(dataset_id: DatasetId, conn: &Object) -> Result<TimeDimension> {
-    let time_dim: TimeDimension = conn
-        .query_one(
+    let stmt = conn
+        .prepare_cached(
             r#"
         SELECT (result_descriptor).raster."time".dimension
         FROM datasets
         WHERE id = $1;
     "#,
-            &[&dataset_id],
         )
-        .await?
-        .get(0);
+        .await?;
+    let time_dim: TimeDimension = conn.query_one(&stmt, &[&dataset_id]).await?.get(0);
     Ok(time_dim)
 }
 
@@ -922,8 +930,8 @@ async fn collect_timesteps_in_query(
     query_time: TimeInterval,
     conn: &Object,
 ) -> Result<Vec<TimeInterval>> {
-    let rows = conn
-        .query(
+    let stmt = conn
+        .prepare_cached(
             "
             SELECT DISTINCT
                 time, (time).start
@@ -933,8 +941,13 @@ async fn collect_timesteps_in_query(
                 dataset_id = $1 AND time_interval_intersects(time, $2)
             ORDER BY
                (time).start",
-            &[&dataset_id, &query_time],
         )
+        .await
+        .map_err(|e| geoengine_operators::error::Error::MetaData {
+            source: Box::new(e),
+        })?;
+    let rows = conn
+        .query(&stmt, &[&dataset_id, &query_time])
         .await
         .map_err(|e| geoengine_operators::error::Error::MetaData {
             source: Box::new(e),
@@ -1089,8 +1102,8 @@ where
     ) -> Result<MultiBandGdalLoadingInfoPart, geoengine_operators::error::Error> {
         let files_time = files_time(query.query_rectangle.time_interval(), &time_steps)?;
 
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
         SELECT
             bbox, time, band, z_index, gdal_params
@@ -1103,6 +1116,14 @@ where
             band = ANY($4)
         ORDER BY
             (time).start, band, z_index",
+            )
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+        let rows = conn
+            .query(
+                &stmt,
                 &[
                     &self.dataset_id,
                     &query.query_rectangle.spatial_bounds(),
@@ -1159,8 +1180,8 @@ where
             }
         })?;
         // in a fixed order, as merging the boxes of a step with many files depends on it
-        let rows = conn
-            .query(
+        let stmt = conn
+            .prepare_cached(
                 "
         SELECT
             bbox, time
@@ -1173,6 +1194,14 @@ where
             band = ANY($4)
         ORDER BY
             (time).start, band, z_index, id",
+            )
+            .await
+            .map_err(|e| geoengine_operators::error::Error::MetaData {
+                source: Box::new(e),
+            })?;
+        let rows = conn
+            .query(
+                &stmt,
                 &[
                     &self.dataset_id,
                     &query.spatial_bounds(),
@@ -1277,8 +1306,9 @@ where
 
         let tx = conn.build_transaction().start().await?;
 
-        tx.execute(
-            "
+        let stmt = tx
+            .prepare_cached(
+                "
                 INSERT INTO datasets (
                     id,
                     name,
@@ -1293,6 +1323,10 @@ where
                     data_path
                 )
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text[], $11)",
+            )
+            .await?;
+        tx.execute(
+            &stmt,
             &[
                 &id,
                 &name,
@@ -1345,8 +1379,16 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
+        let stmt = tx
+            .prepare_cached(
+                "
+                UPDATE datasets
+                SET name = $2, display_name = $3, description = $4, tags = $5
+                WHERE id = $1;",
+            )
+            .await?;
         tx.execute(
-            "UPDATE datasets SET name = $2, display_name = $3, description = $4, tags = $5 WHERE id = $1;",
+            &stmt,
             &[
                 &dataset,
                 &update.name,
@@ -1382,8 +1424,13 @@ where
 
         let typed_meta_data = meta_data.to_typed_metadata();
 
+        let stmt = tx
+            .prepare_cached(
+                "UPDATE datasets SET meta_data = $2, result_descriptor = $3 WHERE id = $1;",
+            )
+            .await?;
         tx.execute(
-            "UPDATE datasets SET meta_data = $2, result_descriptor = $3 WHERE id = $1;",
+            &stmt,
             &[&dataset, &meta_data, &typed_meta_data.result_descriptor],
         )
         .await?;
@@ -1406,11 +1453,10 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        tx.execute(
-            "UPDATE datasets SET symbology = $2 WHERE id = $1;",
-            &[&dataset, &symbology],
-        )
-        .await?;
+        let stmt = tx
+            .prepare_cached("UPDATE datasets SET symbology = $2 WHERE id = $1;")
+            .await?;
+        tx.execute(&stmt, &[&dataset, &symbology]).await?;
 
         tx.commit().await?;
 
@@ -1430,11 +1476,10 @@ where
             .await
             .boxed_context(crate::error::PermissionDb)?;
 
-        tx.execute(
-            "UPDATE datasets SET provenance = $2 WHERE id = $1;",
-            &[&dataset, &provenance],
-        )
-        .await?;
+        let stmt = tx
+            .prepare_cached("UPDATE datasets SET provenance = $2 WHERE id = $1;")
+            .await?;
+        tx.execute(&stmt, &[&dataset, &provenance]).await?;
 
         tx.commit().await?;
 
@@ -1513,17 +1558,16 @@ async fn validate_time(
     tiles: &[AddDatasetTile],
 ) -> Result<()> {
     // validate the time of the tiles
-    let time_dim: TimeDimension = tx
-        .query_one(
+    let stmt = tx
+        .prepare_cached(
             r#"
                     SELECT (result_descriptor).raster."time".dimension
                     FROM datasets
                     WHERE id = $1;
                 "#,
-            &[&dataset],
         )
-        .await?
-        .get(0);
+        .await?;
+    let time_dim: TimeDimension = tx.query_one(&stmt, &[&dataset]).await?.get(0);
 
     match time_dim {
         TimeDimension::Regular(regular_time_dimension) => {
@@ -1544,8 +1588,8 @@ async fn validate_time(
             // check if any tile conflicts with time of existing tiles. there must be no overlaps.
             let times = tiles.iter().map(|tile| tile.time).collect::<Vec<_>>();
 
-            let incompatible_times = tx
-                .query(
+            let stmt = tx
+                .prepare_cached(
                     r#"
                 SELECT DISTINCT
                     dt.time,
@@ -1560,9 +1604,9 @@ async fn validate_time(
                         (dt.time)."end" != (nt)."end"
                     );
                 "#,
-                    &[&dataset, &times],
                 )
                 .await?;
+            let incompatible_times = tx.query(&stmt, &[&dataset, &times]).await?;
 
             if !incompatible_times.is_empty() {
                 return Err(Error::DatasetTileTimeConflict {
@@ -1591,8 +1635,8 @@ async fn validate_z_index(
             z_index: tile.z_index,
         })
         .collect::<Vec<_>>();
-    let incompatible_z_index = tx
-        .query(
+    let stmt = tx
+        .prepare_cached(
             r#"
                 SELECT DISTINCT
                     (gdal_params).file_path
@@ -1606,9 +1650,9 @@ async fn validate_z_index(
                     dt.z_index = tk.z_index
                 ;
                 "#,
-            &[&dataset, &tile_keys],
         )
         .await?;
+    let incompatible_z_index = tx.query(&stmt, &[&dataset, &tile_keys]).await?;
 
     if !incompatible_z_index.is_empty() {
         return Err(Error::DatasetTileZIndexConflict {
@@ -1638,14 +1682,15 @@ async fn batch_insert_tiles(
         })
         .collect::<Vec<_>>();
 
-    tx.execute(
-        r#"
+    let stmt = tx
+        .prepare_cached(
+            r#"
             INSERT INTO dataset_tiles (id, dataset_id, time, bbox, band, z_index, gdal_params)
                 SELECT * FROM unnest($1::"TileEntry"[]);
             "#,
-        &[&tile_entries],
-    )
-    .await?;
+        )
+        .await?;
+    tx.execute(&stmt, &[&tile_entries]).await?;
 
     Ok(())
 }
@@ -1677,8 +1722,8 @@ async fn update_dataset_extents(
     tiles: &[AddDatasetTile],
 ) -> Result<()> {
     // update the dataset extents
-    let row = tx
-        .query_one(
+    let stmt = tx
+        .prepare_cached(
             r#"
             SELECT
                 (result_descriptor).raster.spatial_grid.spatial_grid,
@@ -1688,9 +1733,9 @@ async fn update_dataset_extents(
             WHERE
                 id = $1;
             "#,
-            &[&dataset],
         )
         .await?;
+    let row = tx.query_one(&stmt, &[&dataset]).await?;
 
     let (mut dataset_grid, mut time_bounds): (SpatialGridDefinition, Option<TimeInterval>) =
         (row.get(0), row.get(1));
@@ -1701,8 +1746,9 @@ async fn update_dataset_extents(
         time_bounds = Some(extend_time_bounds(time_bounds, tile.time.into()));
     }
 
-    tx.execute(
-        r#"
+    let stmt = tx
+        .prepare_cached(
+            r#"
             UPDATE datasets
             SET 
                 result_descriptor.raster.spatial_grid.spatial_grid = $2,
@@ -1711,9 +1757,10 @@ async fn update_dataset_extents(
                 meta_data.gdal_multi_band.result_descriptor."time".bounds = $3
             WHERE id = $1;
             "#,
-        &[&dataset, &dataset_grid, &time_bounds],
-    )
-    .await?;
+        )
+        .await?;
+    tx.execute(&stmt, &[&dataset, &dataset_grid, &time_bounds])
+        .await?;
 
     Ok(())
 }
