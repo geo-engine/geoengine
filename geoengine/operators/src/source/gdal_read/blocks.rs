@@ -421,24 +421,8 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
-        match self
-            .cache
-            .get_block::<T>(block_key::<T>(file, level_window, piece))
-            .await
-        {
-            Ok(Some(tile)) => {
-                if let Ok(grid) = tile
-                    .grid_array
-                    .set_grid_bounds(level_window.piece_bounds(piece))
-                {
-                    return Ok(Some(Arc::new(Block {
-                        grid,
-                        properties: tile.properties,
-                    })));
-                }
-            }
-            Ok(None) => {}
-            Err(err) => tracing::warn!("Failed to load a cached file block: {err}"),
+        if let Some(block) = self.cached_piece(file, level_window, piece).await {
+            return Ok(Some(block));
         }
 
         let this = self.clone();
@@ -462,7 +446,60 @@ impl BlockIo {
         })?
     }
 
+    /// The piece if it is cached.
+    async fn cached_piece<T>(
+        &self,
+        file: &Arc<str>,
+        level_window: &LevelWindow,
+        piece: [usize; 2],
+    ) -> Option<Arc<Block<T>>>
+    where
+        T: Pixel + SupportedRasterDataType,
+    {
+        let tile = self
+            .cache
+            .get_block::<T>(block_key::<T>(file, level_window, piece))
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!("Failed to load a cached file block: {err}");
+                None
+            })?;
+        let grid = tile
+            .grid_array
+            .set_grid_bounds(level_window.piece_bounds(piece))
+            .ok()?;
+        Some(Arc::new(Block {
+            grid,
+            properties: tile.properties,
+        }))
+    }
+
+    /// The whole unit of `piece` if all its pieces are cached.
+    async fn cached_unit<T>(
+        &self,
+        file: &Arc<str>,
+        level_window: &LevelWindow,
+        piece: [usize; 2],
+    ) -> Option<Arc<Block<T>>>
+    where
+        T: Pixel + SupportedRasterDataType,
+    {
+        let unit_bounds = level_window.unit_bounds(piece);
+        let mut pieces = Vec::new();
+        for other in level_window.pieces_in(unit_bounds) {
+            pieces.push(self.cached_piece::<T>(file, level_window, other).await?);
+        }
+        let properties = pieces.first()?.properties.clone();
+        Some(Arc::new(Block {
+            grid: compose(unit_bounds, &pieces),
+            properties,
+        }))
+    }
+
     /// Reads the unit of `piece` and caches all its pieces.
+    ///
+    /// Another read of the unit can end after its caller missed the cache and before this read
+    /// starts. It has cached the pieces by then, so this read looks for them again first.
     async fn read_unit<T>(
         self,
         params: GdalDatasetParameters,
@@ -474,6 +511,10 @@ impl BlockIo {
     where
         T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
     {
+        if let Some(unit) = self.cached_unit(&file, &level_window, piece).await {
+            return Ok(Some(unit));
+        }
+
         let unit_bounds = level_window.unit_bounds(piece);
         let read_advise = GdalReadAdvise {
             gdal_read_widow: GdalReadWindow::new(unit_bounds.min_index(), unit_bounds.grid_shape()),
@@ -850,9 +891,61 @@ fn level_window(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::gdal_worker_process::RasterLevelLayout;
+    use crate::source::gdal_worker_process::{
+        DEFAULT_HEADER_CACHE_ENTRIES, GdalProcessPool, GdalProcessPoolAccess, RasterLevelLayout,
+        WorkerConfig,
+    };
     use geoengine_datatypes::raster::RasterProperties;
     use geoengine_datatypes::raster::{Grid, GridIndexAccess, MaskedGrid};
+
+    /// A caller can miss the cache just before another read of the unit ends, see
+    /// [`BlockIo::read_unit`]. Reading twice in a row is the same as losing this race.
+    #[tokio::test]
+    async fn it_takes_a_unit_from_the_cache_that_another_read_has_just_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let params = super::super::tests::tiled_tiff(dir.path(), 64, &[]);
+
+        for (piece_size, pieces) in [(64, 1), (32, 4)] {
+            let pool = GdalProcessPool::new(
+                1,
+                1,
+                1,
+                DEFAULT_HEADER_CACHE_ENTRIES,
+                WorkerConfig::default(),
+            );
+            let cache = Arc::new(NewRasterCacheEnum::new_lru(100_000_000));
+            let blocks = BlockIo::new(
+                cache.clone(),
+                pool.get_gdal_worker(),
+                CacheTtlSeconds::new(60),
+            );
+            let level_window = LevelWindow {
+                factor: factor(1),
+                window: GridBoundingBox2D::new_min_max(0, 63, 0, 63).unwrap(),
+                level_size: [64, 64],
+                block_size: [64, 64],
+                piece_size: [piece_size, piece_size],
+            };
+            let read_unit = || {
+                blocks.clone().read_unit::<u16>(
+                    params.clone(),
+                    "file".into(),
+                    level_window,
+                    [0, 0],
+                    CacheHint::max_duration(),
+                )
+            };
+
+            let read = read_unit().await.unwrap().unwrap();
+            let cached = read_unit().await.unwrap().unwrap();
+
+            assert_eq!(cached.grid, read.grid);
+            assert_eq!(cached.properties, read.properties);
+            assert_eq!(pool.request_stats().reads, 1);
+            assert_eq!(cache.stats().stored, pieces);
+            assert_eq!(cache.stats().inserts_joined, 0);
+        }
+    }
 
     fn factor(factor: usize) -> NonZeroUsize {
         NonZeroUsize::new(factor).expect("not zero")
