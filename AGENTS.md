@@ -102,6 +102,24 @@ Besides automated tests, try new features against a running instance where that 
 - UI: where it makes sense, test UI changes in the browser against a live backend, not only with unit tests.
   Use `just ui run <project>` with a local `just backend run`, or `--type=nightly` if the change needs no backend changes (see `ui/AGENTS.md`).
 
+## Writing for people
+
+Write texts for people in plain language, whether in English or in German, by the principles of ISO 24495-1:2023 (German edition: DIN ISO 24495-1, "Einfache Sprache"): relevant, findable, understandable, usable.
+This covers chat replies, PR descriptions, review comments and replies, issues, Trello cards and comments, the docs in `www/`, and code comments, doc comments and docstrings.
+Apply it to text you write or change anyway; do not rewrite existing text just for this.
+
+- Write for a reader who has not followed your work: explain working labels, and do not point to earlier chat.
+- Start with what the reader needs most: the result, the decision or the question.
+- Use short sentences and active voice.
+- Break up long passages: a table for comparisons, a numbered list for steps, bullets for parallel points, a short paragraph for reasoning.
+  Add descriptive headings to longer texts.
+  Leave short texts and code comments as brief, plain prose.
+- Add a diagram where it explains more than text would, e.g. for flows, architecture or relationships.
+  Use Mermaid where it is rendered: on GitHub and in `www/`, including the doc comments that become `www/` pages.
+- Use the established technical terms, and explain those the reader may not know.
+- Keep what was done separate from what is only proposed, and ask for one decision at a time.
+- Leave out what the reader does not need, but never facts, risks or limitations that matter.
+
 ## PRs and commits
 
 Branch as `feat/<desc>` or `fix/<desc>`.
@@ -114,3 +132,6 @@ The PR description says how to test the change, the expected behavior, and any c
 
 After the first review, merge `main` instead of rebasing or force-pushing, so commit links in replies stay valid (PRs are squashed anyway).
 Make one commit per comment that needs a code change (closely related ones may share one), and reply with the commit and a short note.
+
+In PR comments and descriptions, link commits of the PR as `[<short sha>](https://github.com/geo-engine/geoengine/pull/<PR>/commits/<full sha>)`, never as a bare hash.
+GitHub links a bare hash to `/commit/<sha>`, and comments made there do not show up in the PR.
