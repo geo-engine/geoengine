@@ -19,6 +19,8 @@ exports.VisualPointClusteringParametersToJSON = VisualPointClusteringParametersT
 exports.VisualPointClusteringParametersToJSONTyped = VisualPointClusteringParametersToJSONTyped;
 const runtime_1 = require("../runtime");
 const AttributeAggregateDef_1 = require("./AttributeAggregateDef");
+const CircleTime_1 = require("./CircleTime");
+const ClusteringTime_1 = require("./ClusteringTime");
 /**
  * Check if a given object implements the VisualPointClusteringParameters interface.
  */
@@ -51,6 +53,8 @@ function VisualPointClusteringParametersFromJSONTyped(json, ignoreDiscriminator)
         'radiusColumn': json['radiusColumn'],
         'countColumn': json['countColumn'],
         'columnAggregates': ((0, runtime_1.mapValues)(json['columnAggregates'], AttributeAggregateDef_1.AttributeAggregateDefFromJSON)),
+        'time': json['time'] == null ? undefined : (0, ClusteringTime_1.ClusteringTimeFromJSON)(json['time']),
+        'circleTime': json['circleTime'] == null ? undefined : (0, CircleTime_1.CircleTimeFromJSON)(json['circleTime']),
     };
 }
 function VisualPointClusteringParametersToJSON(json) {
@@ -67,5 +71,7 @@ function VisualPointClusteringParametersToJSONTyped(value, ignoreDiscriminator =
         'radiusColumn': value['radiusColumn'],
         'countColumn': value['countColumn'],
         'columnAggregates': ((0, runtime_1.mapValues)(value['columnAggregates'], AttributeAggregateDef_1.AttributeAggregateDefToJSON)),
+        'time': (0, ClusteringTime_1.ClusteringTimeToJSON)(value['time']),
+        'circleTime': (0, CircleTime_1.CircleTimeToJSON)(value['circleTime']),
     };
 }

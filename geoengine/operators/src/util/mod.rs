@@ -1,5 +1,6 @@
 mod adapt_to_grid;
 mod async_util;
+pub(crate) mod feature_time_slices;
 pub mod gdal;
 mod gdal_config_options;
 pub mod input;

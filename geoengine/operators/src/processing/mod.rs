@@ -31,8 +31,8 @@ pub use band_neighborhood_aggregate::{
 };
 pub use bandwise_expression::{BandwiseExpression, BandwiseExpressionParams};
 pub use circle_merging_quadtree::{
-    AttributeAggregateDef, AttributeAggregateType, InitializedVisualPointClustering,
-    VisualPointClustering, VisualPointClusteringParams,
+    AttributeAggregateDef, AttributeAggregateType, CircleTime, ClusteringTime,
+    InitializedVisualPointClustering, VisualPointClustering, VisualPointClusteringParams,
 };
 pub use column_range_filter::{ColumnRangeFilter, ColumnRangeFilterParams};
 pub use downsample::{

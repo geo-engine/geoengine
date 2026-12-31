@@ -13,6 +13,7 @@ use crate::engine::{
 };
 use crate::error::{self, Error};
 use crate::optimization::{OptimizableOperator, OptimizationError};
+use crate::util::feature_time_slices::{FeatureTimeSlices, TIME_SCAN_BATCH_SIZE, feature_bounds};
 use crate::util::pixel_aggregation::{
     Boxed, ConstantAggregator, CountAggregator, FirstAggregator, LastAggregator, MaxAggregator,
     MeanAggregator, MinAggregator, PercentileEstimateAggregator, PixelAggregator, PropagateNoData,
@@ -40,7 +41,6 @@ use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 use rayon::slice::ParallelSliceMut;
 use serde::{Deserialize, Serialize};
 use snafu::ensure;
-use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::ops::Range;
 use std::sync::Arc;
@@ -147,9 +147,6 @@ pub enum RasterizationTime {
     AllFeatures,
 }
 
-/// How many slice boundaries one scan of the vector input collects for [`RasterizationTime::FeatureTimes`]
-const TIME_SCAN_BATCH_SIZE: usize = 1024;
-
 #[async_trait]
 impl RasterOperator for PolygonRasterization {
     async fn _initialize(
@@ -214,18 +211,7 @@ impl PolygonRasterization {
             );
         }
 
-        let spatial_bounds = in_desc
-            .bbox
-            .or_else(|| {
-                in_desc.spatial_reference.as_option().and_then(|srs| {
-                    context
-                        .crs_metadata()
-                        .lookup(srs)
-                        .and_then(|metadata| metadata.area_of_use_projected::<BoundingBox2D>())
-                        .ok()
-                })
-            })
-            .ok_or(Error::NoSpatialBoundsAvailable)?;
+        let spatial_bounds = feature_bounds(in_desc, context)?;
 
         let resolution = self.params.spatial_resolution;
         let geo_transform = GeoTransform::new(
@@ -506,7 +492,9 @@ impl<T: Pixel> RasterQueryProcessor for PolygonRasterizationQueryProcessor<T> {
         ctx: &'a dyn QueryContext,
     ) -> Result<BoxStream<'a, Result<TimeInterval>>> {
         match self.shared.time {
-            RasterizationTime::FeatureTimes => Ok(self.shared.feature_time_slices(query, ctx)),
+            RasterizationTime::FeatureTimes => {
+                Ok(self.shared.feature_time_slices().slices(query, ctx))
+            }
             RasterizationTime::Regular { .. } => {
                 let regular_time = self
                     .shared
@@ -572,6 +560,14 @@ impl<T: Pixel> PolygonRasterizationQueryProcessor<T> {
 }
 
 impl SharedQueryState {
+    fn feature_time_slices(&self) -> FeatureTimeSlices<'_, MultiPolygonCollection> {
+        FeatureTimeSlices {
+            input: self.input.as_ref(),
+            spatial_bounds: self.spatial_bounds,
+            batch_size: self.time_scan_batch_size,
+        }
+    }
+
     /// Burns the features into the pixels of the tile with the aggregator of the configured value.
     async fn burn_value(
         &self,
@@ -708,150 +704,6 @@ impl SharedQueryState {
         .await?;
 
         Ok((Some(values), cache_hint))
-    }
-
-    /// The time slices between consecutive start and end times of all features.
-    ///
-    /// The vector stream is not sorted by time, so the next slice boundary is only known after
-    /// reading all features.
-    /// To keep the memory bounded, each scan of the input collects only the next
-    /// `time_scan_batch_size` boundaries and the input is scanned again for the following ones.
-    fn feature_time_slices<'a>(
-        &'a self,
-        query: TimeInterval,
-        ctx: &'a dyn QueryContext,
-    ) -> BoxStream<'a, Result<TimeInterval>> {
-        stream::try_unfold(
-            Some(None),
-            move |cursor: Option<Option<TimeInstance>>| async move {
-                // `None`: done, `Some(None)`: first scan, `Some(Some(t))`: the next slice starts at `t`
-                let Some(cursor) = cursor else {
-                    return Ok::<_, Error>(None);
-                };
-
-                let (slice_start, scan) = match cursor {
-                    None => {
-                        // the first slice starts at the latest boundary at or before the query start
-                        let scan = self
-                            .scan_boundaries(
-                                TimeInterval::default(),
-                                query.start(),
-                                Some(query.start()),
-                                ctx,
-                            )
-                            .await?;
-                        (scan.last_at_or_before.unwrap_or(TimeInstance::MIN), scan)
-                    }
-                    Some(start) => {
-                        // only features that end after `start` have boundaries after it
-                        let scan = self
-                            .scan_boundaries(
-                                TimeInterval::new_unchecked(start, TimeInstance::MAX),
-                                start,
-                                None,
-                                ctx,
-                            )
-                            .await?;
-                        (start, scan)
-                    }
-                };
-
-                let exhausted = scan.next.len() < self.time_scan_batch_size;
-
-                let mut slices = Vec::with_capacity(scan.next.len() + 1);
-                let mut start = slice_start;
-                for &end in &scan.next {
-                    slices.push(TimeInterval::new_unchecked(start, end));
-                    start = end;
-                }
-                if exhausted {
-                    slices.push(TimeInterval::new_unchecked(start, TimeInstance::MAX));
-                }
-
-                // the slices are contiguous, so all slices after the first one that does not intersect
-                // the query are beyond the query
-                let intersecting: Vec<TimeInterval> = slices
-                    .into_iter()
-                    .take_while(|slice| slice.intersects(&query))
-                    .collect();
-
-                let next_cursor = if exhausted
-                    || !TimeInterval::new_unchecked(start, TimeInstance::MAX).intersects(&query)
-                {
-                    None
-                } else {
-                    Some(Some(start))
-                };
-
-                Ok(Some((
-                    stream::iter(intersecting.into_iter().map(Ok)),
-                    next_cursor,
-                )))
-            },
-        )
-        .try_flatten()
-        .boxed()
-    }
-
-    /// Scans the features of `scan_time` for their start and end times.
-    async fn scan_boundaries(
-        &self,
-        scan_time: TimeInterval,
-        after: TimeInstance,
-        at_or_before: Option<TimeInstance>,
-        ctx: &dyn QueryContext,
-    ) -> Result<BoundaryScan> {
-        let vector_query =
-            VectorQueryRectangle::new(self.spatial_bounds, scan_time, ColumnSelection::all());
-        let mut chunks = self.input.query(vector_query, ctx).await?;
-
-        let mut scan = BoundaryScan {
-            last_at_or_before: None,
-            next: BTreeSet::new(),
-        };
-
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk?;
-            for time in chunk.time_intervals() {
-                for boundary in [time.start(), time.end()] {
-                    if boundary == TimeInstance::MIN || boundary == TimeInstance::MAX {
-                        continue;
-                    }
-
-                    if let Some(at_or_before) = at_or_before
-                        && boundary <= at_or_before
-                    {
-                        scan.last_at_or_before = scan.last_at_or_before.max(Some(boundary));
-                    }
-
-                    if boundary > after {
-                        scan.insert_bounded(boundary, self.time_scan_batch_size);
-                    }
-                }
-            }
-        }
-
-        Ok(scan)
-    }
-}
-
-/// The result of one scan for time slice boundaries
-struct BoundaryScan {
-    /// The latest boundary at or before the start of the query
-    last_at_or_before: Option<TimeInstance>,
-    /// The smallest boundaries after the cursor
-    next: BTreeSet<TimeInstance>,
-}
-
-impl BoundaryScan {
-    fn insert_bounded(&mut self, boundary: TimeInstance, max_len: usize) {
-        if self.next.len() < max_len {
-            self.next.insert(boundary);
-        } else if self.next.last().is_some_and(|&last| boundary < last)
-            && self.next.insert(boundary)
-        {
-            self.next.pop_last();
-        }
     }
 }
 

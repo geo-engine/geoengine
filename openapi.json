@@ -7515,6 +7515,14 @@
         "format": "int32",
         "minimum": 0
       },
+      "CircleTime": {
+        "type": "string",
+        "description": "The time of a circle.",
+        "enum": [
+          "points",
+          "slice"
+        ]
+      },
       "ClassHistogram": {
         "type": "object",
         "title": "ClassHistogram",
@@ -7598,6 +7606,108 @@
               "format": "int32",
               "minimum": 0
             }
+          }
+        }
+      },
+      "ClusteringTime": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ClusteringTimeQueryInterval"
+          },
+          {
+            "$ref": "#/components/schemas/ClusteringTimeRegular"
+          },
+          {
+            "$ref": "#/components/schemas/ClusteringTimeAllFeatures"
+          },
+          {
+            "$ref": "#/components/schemas/ClusteringTimeFeatureTimes"
+          }
+        ],
+        "description": "Which points are clustered together, depending on their times.",
+        "discriminator": {
+          "propertyName": "type",
+          "mapping": {
+            "allFeatures": "#/components/schemas/ClusteringTimeAllFeatures",
+            "featureTimes": "#/components/schemas/ClusteringTimeFeatureTimes",
+            "queryInterval": "#/components/schemas/ClusteringTimeQueryInterval",
+            "regular": "#/components/schemas/ClusteringTimeRegular"
+          }
+        }
+      },
+      "ClusteringTimeAllFeatures": {
+        "type": "object",
+        "description": "One time slice that is valid forever and contains all points, regardless of their times.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "allFeatures"
+            ]
+          }
+        }
+      },
+      "ClusteringTimeFeatureTimes": {
+        "type": "object",
+        "description": "Every start and end time of a point is a slice boundary, i.e., the slices are the intervals\nbetween consecutive boundaries.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "featureTimes"
+            ]
+          }
+        }
+      },
+      "ClusteringTimeQueryInterval": {
+        "type": "object",
+        "description": "All points that intersect the query time.\n\nThe circles depend on the query, so a part of the query time can have other circles.\nThis is the behavior of processing graphs without a `time`.\nUse one of the other modes for new graphs.",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "queryInterval"
+            ]
+          }
+        }
+      },
+      "ClusteringTimeRegular": {
+        "type": "object",
+        "description": "Regular time slices that contain all points whose time intersects them.",
+        "required": [
+          "type",
+          "step"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "regular"
+            ]
+          },
+          "step": {
+            "$ref": "#/components/schemas/TimeStep",
+            "description": "The length of the time slices."
+          },
+          "reference": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TimeInstance",
+                "description": "Optional reference time to which the slices are aligned.\n\nIf omitted, the slices are aligned to `1970-01-01T00:00:00Z`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -18432,7 +18542,7 @@
       "VisualPointClustering": {
         "type": "object",
         "title": "Visual Point Clustering",
-        "description": "The `VisualPointClustering` is a clustering operator for point collections that removes clutter and preserves the spatial structure of the input.\nThe output is a point collection with a count and radius attribute.\nThe operator utilizes the input resolution of the query to determine when points, being displayed as circles, would overlap.\nMoreover, it allows aggregating non-geo attributes to preserve the other columns of the input.\nFor more information on the algorithm, cf. the paper [Beilschmidt, C. et al.: A Linear-Time Algorithm for the Aggregation and Visualization of Big Spatial Point Data. SIGSPATIAL/GIS 2017: 73:1-73:4](https://doi.org/10.1145/3139958.3140037).\n\nAn exemplary use case for this operator is the visualization of point data in an online map application.\nThere, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.\nThese circles then pose a decluttered view of the data, e.g., via a WFS endpoint.\n\n## Aggregate Types\n\nThe following describes how the values of all points in a circle are aggregated.\nMissing values are ignored.\n\n- `meanNumber`: The mean of all numbers.\n- `stringSample`: Up to three different texts or dates, separated by commas.\n  They are a random sample in which frequent values are more likely.\n  The same points in a circle always lead to the same sample, regardless of their order.\n\n## Errors\n\nIf the source value `vector` is not a point collection, an error is thrown.\n\nIf multiple columns in `columnAggregates` have the same names, an error is thrown.\n",
+        "description": "The `VisualPointClustering` is a clustering operator for point collections that removes clutter and preserves the spatial structure of the input.\nThe output is a point collection with a count and radius attribute.\nThe operator utilizes the input resolution of the query to determine when points, being displayed as circles, would overlap.\nMoreover, it allows aggregating non-geo attributes to preserve the other columns of the input.\nFor more information on the algorithm, cf. the paper [Beilschmidt, C. et al.: A Linear-Time Algorithm for the Aggregation and Visualization of Big Spatial Point Data. SIGSPATIAL/GIS 2017: 73:1-73:4](https://doi.org/10.1145/3139958.3140037).\n\nAn exemplary use case for this operator is the visualization of point data in an online map application.\nThere, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.\nThese circles then pose a decluttered view of the data, e.g., via a WFS endpoint.\n\n## Aggregate Types\n\nThe following describes how the values of all points in a circle are aggregated.\nMissing values are ignored.\n\n- `meanNumber`: The mean of all numbers.\n- `stringSample`: Up to three different texts or dates, separated by commas.\n  They are a random sample in which frequent values are more likely.\n  The same points in a circle always lead to the same sample, regardless of their order.\n\n## Time\n\n`time` selects which points are clustered together.\nExcept for `queryInterval`, the points form time slices that do not depend on the query.\nA query then returns circles of whole slices, even if it covers only a part of a slice.\nIf a query covers several slices, the circles of different slices can overlap.\n\n- `regular`: Slices of a fixed length, e.g., one month. A point counts in each slice its time intersects.\n- `allFeatures`: One slice with all points.\n- `featureTimes`: A new slice begins whenever a point starts or ends.\n  This suits points that are valid for a long time, e.g., stations.\n  It can be slow, because each query first reads the times of all points.\n- `queryInterval` (default): No slices. All points in the query time are clustered, so the circles depend on it.\n  This mode exists for older processing graphs.\n\n`circleTime` selects the time of the circles.\n\n- `points` (default): From the start of the first point of the circle to the end of the last one, limited to the slice.\n- `slice`: The whole slice.\n\n## Errors\n\nIf the source value `vector` is not a point collection, an error is thrown.\n\nIf multiple columns in `columnAggregates` have the same names, an error is thrown.\n\nIf `circleTime` is `slice` and `time` is `queryInterval`, an error is thrown.\n",
         "required": [
           "type",
           "params",
@@ -18473,7 +18583,15 @@
                   "columnName": "sample_names",
                   "aggregateType": "stringSample"
                 }
-              }
+              },
+              "time": {
+                "type": "regular",
+                "step": {
+                  "granularity": "months",
+                  "step": 1
+                }
+              },
+              "circleTime": "points"
             },
             "sources": {
               "vector": {
@@ -18561,6 +18679,14 @@
                 }
               ]
             }
+          },
+          "time": {
+            "$ref": "#/components/schemas/ClusteringTime",
+            "description": "Which points are clustered together, depending on their times.\n\nIf omitted, all points that intersect the query time are clustered (`queryInterval`)."
+          },
+          "circleTime": {
+            "$ref": "#/components/schemas/CircleTime",
+            "description": "The time of the circles.\n\nIf omitted, it is the time of their points (`points`)."
           }
         }
       },

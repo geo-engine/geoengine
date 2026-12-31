@@ -18,8 +18,10 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
-from typing import Any, ClassVar, Dict, List, Union
+from typing import Any, ClassVar, Dict, List, Optional, Union
 from geoengine_api_client.models.attribute_aggregate_def import AttributeAggregateDef
+from geoengine_api_client.models.circle_time import CircleTime
+from geoengine_api_client.models.clustering_time import ClusteringTime
 from typing import Optional, Set
 from typing_extensions import Self
 from pydantic_core import to_jsonable_python
@@ -34,7 +36,9 @@ class VisualPointClusteringParameters(BaseModel):
     radius_column: StrictStr = Field(description="Column name used to store the cluster radius.", alias="radiusColumn")
     count_column: StrictStr = Field(description="Column name used to store the number of clustered points.", alias="countColumn")
     column_aggregates: Dict[str, AttributeAggregateDef] = Field(description="Map of source columns to aggregation definitions used for clustered output attributes.", alias="columnAggregates")
-    __properties: ClassVar[List[str]] = ["minRadiusPx", "deltaPx", "resolution", "radiusColumn", "countColumn", "columnAggregates"]
+    time: Optional[ClusteringTime] = Field(default=None, description="Which points are clustered together, depending on their times.  If omitted, all points that intersect the query time are clustered (`queryInterval`).")
+    circle_time: Optional[CircleTime] = Field(default=None, description="The time of the circles.  If omitted, it is the time of their points (`points`).", alias="circleTime")
+    __properties: ClassVar[List[str]] = ["minRadiusPx", "deltaPx", "resolution", "radiusColumn", "countColumn", "columnAggregates", "time", "circleTime"]
 
     model_config = ConfigDict(
         validate_by_name=True,
@@ -81,6 +85,9 @@ class VisualPointClusteringParameters(BaseModel):
             for _key_column_aggregates in self.column_aggregates:
                 _field_dict[_key_column_aggregates] = self.column_aggregates[_key_column_aggregates].to_dict() if self.column_aggregates[_key_column_aggregates] is not None else None
             _dict['columnAggregates'] = _field_dict
+        # override the default output from pydantic by calling `to_dict()` of time
+        if self.time:
+            _dict['time'] = self.time.to_dict()
         return _dict
 
     @classmethod
@@ -103,7 +110,9 @@ class VisualPointClusteringParameters(BaseModel):
                 for _k, _v in obj["columnAggregates"].items()
             )
             if obj.get("columnAggregates") is not None
-            else None
+            else None,
+            "time": ClusteringTime.from_dict(obj["time"]) if obj.get("time") is not None else None,
+            "circleTime": obj.get("circleTime")
         })
         return _obj
 

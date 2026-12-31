@@ -29,7 +29,8 @@ use geoengine_operators::{
         BandNeighborhoodAggregateParams as OperatorsBandNeighborhoodAggregateParameters,
         BandwiseExpression as OperatorsBandwiseExpression,
         BandwiseExpressionParams as OperatorsBandwiseExpressionParameters,
-        BurnValue as OperatorsBurnValue, ColumnRangeFilter as OperatorsColumnRangeFilter,
+        BurnValue as OperatorsBurnValue, CircleTime as OperatorsCircleTime,
+        ClusteringTime as OperatorsClusteringTime, ColumnRangeFilter as OperatorsColumnRangeFilter,
         ColumnRangeFilterParams as OperatorsColumnRangeFilterParameters,
         DensityParams as OperatorsDensityParameters,
         DeriveOutRasterSpecsSource as OperatorsDeriveOutRasterSpecsSource,
@@ -3181,11 +3182,33 @@ impl TryFrom<VectorJoin> for OperatorsVectorJoin {
 ///   They are a random sample in which frequent values are more likely.
 ///   The same points in a circle always lead to the same sample, regardless of their order.
 ///
+/// ## Time
+///
+/// `time` selects which points are clustered together.
+/// Except for `queryInterval`, the points form time slices that do not depend on the query.
+/// A query then returns circles of whole slices, even if it covers only a part of a slice.
+/// If a query covers several slices, the circles of different slices can overlap.
+///
+/// - `regular`: Slices of a fixed length, e.g., one month. A point counts in each slice its time intersects.
+/// - `allFeatures`: One slice with all points.
+/// - `featureTimes`: A new slice begins whenever a point starts or ends.
+///   This suits points that are valid for a long time, e.g., stations.
+///   It can be slow, because each query first reads the times of all points.
+/// - `queryInterval` (default): No slices. All points in the query time are clustered, so the circles depend on it.
+///   This mode exists for older processing graphs.
+///
+/// `circleTime` selects the time of the circles.
+///
+/// - `points` (default): From the start of the first point of the circle to the end of the last one, limited to the slice.
+/// - `slice`: The whole slice.
+///
 /// ## Errors
 ///
 /// If the source value `vector` is not a point collection, an error is thrown.
 ///
 /// If multiple columns in `columnAggregates` have the same names, an error is thrown.
+///
+/// If `circleTime` is `slice` and `time` is `queryInterval`, an error is thrown.
 ///
 #[api_operator(
     title = "Visual Point Clustering",
@@ -3207,7 +3230,12 @@ impl TryFrom<VectorJoin> for OperatorsVectorJoin {
                     "columnName": "sample_names",
                     "aggregateType": "stringSample"
                 }
-            }
+            },
+            "time": {
+                "type": "regular",
+                "step": { "granularity": "months", "step": 1 }
+            },
+            "circleTime": "points"
         },
         "sources": {
             "vector": {
@@ -3246,6 +3274,145 @@ pub struct VisualPointClusteringParameters {
     /// Map of source columns to aggregation definitions used for clustered output attributes.
     #[schema(examples(json!({ "population": { "columnName": "mean_population", "aggregateType": "meanNumber", "measurement": { "type": "unitless" } } }))) ]
     pub column_aggregates: std::collections::HashMap<String, AttributeAggregateDef>,
+    /// Which points are clustered together, depending on their times.
+    ///
+    /// If omitted, all points that intersect the query time are clustered (`queryInterval`).
+    #[schema(examples(
+        json!({ "type": "regular", "step": { "granularity": "months", "step": 1 } }),
+        json!({ "type": "allFeatures" }),
+        json!({ "type": "featureTimes" })
+    ))]
+    // not serialized by default, so that the ids of existing graphs stay the same
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub time: ClusteringTime,
+    /// The time of the circles.
+    ///
+    /// If omitted, it is the time of their points (`points`).
+    #[schema(examples("points", "slice"))]
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub circle_time: CircleTime,
+}
+
+/// Which points are clustered together, depending on their times.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase", untagged)]
+#[schema(discriminator = "type")]
+pub enum ClusteringTime {
+    QueryInterval(ClusteringTimeQueryInterval),
+    Regular(ClusteringTimeRegular),
+    AllFeatures(ClusteringTimeAllFeatures),
+    FeatureTimes(ClusteringTimeFeatureTimes),
+}
+
+impl Default for ClusteringTime {
+    fn default() -> Self {
+        Self::QueryInterval(ClusteringTimeQueryInterval::default())
+    }
+}
+
+/// All points that intersect the query time.
+///
+/// The circles depend on the query, so a part of the query time can have other circles.
+/// This is the behavior of processing graphs without a `time`.
+/// Use one of the other modes for new graphs.
+#[type_tag(value = "queryInterval")]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, ToSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusteringTimeQueryInterval {}
+
+/// Regular time slices that contain all points whose time intersects them.
+#[type_tag(value = "regular")]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusteringTimeRegular {
+    /// The length of the time slices.
+    #[schema(examples(json!({ "granularity": "months", "step": 1 })))]
+    pub step: TimeStep,
+    /// Optional reference time to which the slices are aligned.
+    ///
+    /// If omitted, the slices are aligned to `1970-01-01T00:00:00Z`.
+    #[schema(examples("2020-01-01T00:00:00.000Z"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<TimeInstance>,
+}
+
+/// One time slice that is valid forever and contains all points, regardless of their times.
+#[type_tag(value = "allFeatures")]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, ToSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusteringTimeAllFeatures {}
+
+/// Every start and end time of a point is a slice boundary, i.e., the slices are the intervals
+/// between consecutive boundaries.
+#[type_tag(value = "featureTimes")]
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, ToSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClusteringTimeFeatureTimes {}
+
+/// The time of a circle.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum CircleTime {
+    /// From the start of the first to the end of the last of its points, limited to the time slice.
+    #[default]
+    Points,
+    /// The whole time slice.
+    Slice,
+}
+
+impl From<ClusteringTime> for OperatorsClusteringTime {
+    fn from(value: ClusteringTime) -> Self {
+        match value {
+            ClusteringTime::QueryInterval(_) => Self::QueryInterval,
+            ClusteringTime::Regular(regular) => Self::Regular {
+                step: regular.step.into(),
+                reference: regular.reference.map(Into::into),
+            },
+            ClusteringTime::AllFeatures(_) => Self::AllFeatures,
+            ClusteringTime::FeatureTimes(_) => Self::FeatureTimes,
+        }
+    }
+}
+
+impl From<OperatorsClusteringTime> for ClusteringTime {
+    fn from(value: OperatorsClusteringTime) -> Self {
+        match value {
+            OperatorsClusteringTime::QueryInterval => {
+                Self::QueryInterval(ClusteringTimeQueryInterval::default())
+            }
+            OperatorsClusteringTime::Regular { step, reference } => {
+                Self::Regular(ClusteringTimeRegular {
+                    r#type: Default::default(),
+                    step: step.into(),
+                    reference: reference.map(Into::into),
+                })
+            }
+            OperatorsClusteringTime::AllFeatures => {
+                Self::AllFeatures(ClusteringTimeAllFeatures::default())
+            }
+            OperatorsClusteringTime::FeatureTimes => {
+                Self::FeatureTimes(ClusteringTimeFeatureTimes::default())
+            }
+        }
+    }
+}
+
+impl From<CircleTime> for OperatorsCircleTime {
+    fn from(value: CircleTime) -> Self {
+        match value {
+            CircleTime::Points => Self::Points,
+            CircleTime::Slice => Self::Slice,
+        }
+    }
+}
+
+impl From<OperatorsCircleTime> for CircleTime {
+    fn from(value: OperatorsCircleTime) -> Self {
+        match value {
+            OperatorsCircleTime::Points => Self::Points,
+            OperatorsCircleTime::Slice => Self::Slice,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, ToSchema)]
@@ -3307,6 +3474,8 @@ impl TryFrom<VisualPointClustering> for OperatorsVisualPointClustering {
                         ))
                     })
                     .collect::<Result<_, anyhow::Error>>()?,
+                time: value.params.time.into(),
+                circle_time: value.params.circle_time.into(),
             },
             sources: (*value.sources).try_into()?,
         })
@@ -4302,6 +4471,8 @@ mod tests {
                 resolution: PositiveFiniteF64::new_unchecked(0.5),
                 radius_column: "radius".to_string(),
                 count_column: "count".to_string(),
+                time: ClusteringTime::default(),
+                circle_time: CircleTime::default(),
                 column_aggregates: std::collections::HashMap::from([(
                     "population".to_string(),
                     AttributeAggregateDef {

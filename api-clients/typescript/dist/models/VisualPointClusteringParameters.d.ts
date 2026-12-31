@@ -9,6 +9,8 @@
  * Do not edit the class manually.
  */
 import type { AttributeAggregateDef } from './AttributeAggregateDef';
+import type { CircleTime } from './CircleTime';
+import type { ClusteringTime } from './ClusteringTime';
 /**
  *
  * @export
@@ -41,6 +43,18 @@ export interface VisualPointClusteringParameters {
     columnAggregates: {
         [key: string]: AttributeAggregateDef;
     };
+    /**
+     * Which points are clustered together, depending on their times.
+     *
+     * If omitted, all points that intersect the query time are clustered (`queryInterval`).
+     */
+    time?: ClusteringTime;
+    /**
+     * The time of the circles.
+     *
+     * If omitted, it is the time of their points (`points`).
+     */
+    circleTime?: CircleTime;
 }
 /**
  * Check if a given object implements the VisualPointClusteringParameters interface.

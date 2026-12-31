@@ -1,4 +1,4 @@
-import {GeoJson, LineSimplification, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
+import {ClusteringTime, GeoJson, LineSimplification, ProcessingGraph, RasterOperator, VectorOperator} from '@geoengine/api-client';
 import {
     ClusteredPointSymbology,
     LayerMetadata,
@@ -29,6 +29,7 @@ export function createClusteredPointLayerQueryWorkflow(
     metadata: VectorLayerMetadata,
     mapSpatialReference: SpatialReference,
     resolution: number,
+    time: ClusteringTime,
 ): ProcessingGraph {
     if (workflow.type !== 'Vector') {
         throw new Error('Cannot create clustered point layer for a non-Vector processing graph.');
@@ -75,6 +76,9 @@ export function createClusteredPointLayerQueryWorkflow(
                 radiusColumn: ClusteredPointSymbology.RADIUS_COLUMN,
                 countColumn: ClusteredPointSymbology.COUNT_COLUMN,
                 columnAggregates,
+                time,
+                // the table shows when the points of a circle were recorded, clipped to the time slice
+                circleTime: 'points',
             },
             sources: {
                 vector: createProjectedOperator(workflow.operator, metadata, mapSpatialReference),

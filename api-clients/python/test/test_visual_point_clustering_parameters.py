@@ -45,7 +45,9 @@ class TestVisualPointClusteringParameters(unittest.TestCase):
                         column_name = '', 
                         aggregate_type = null, 
                         measurement = null, )
-                    }
+                    },
+                time = None,
+                circle_time = 'points'
             )
         else:
             return VisualPointClusteringParameters(

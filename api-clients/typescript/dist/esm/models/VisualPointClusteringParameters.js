@@ -12,6 +12,8 @@
  */
 import { mapValues } from '../runtime';
 import { AttributeAggregateDefFromJSON, AttributeAggregateDefToJSON, } from './AttributeAggregateDef';
+import { CircleTimeFromJSON, CircleTimeToJSON, } from './CircleTime';
+import { ClusteringTimeFromJSON, ClusteringTimeToJSON, } from './ClusteringTime';
 /**
  * Check if a given object implements the VisualPointClusteringParameters interface.
  */
@@ -44,6 +46,8 @@ export function VisualPointClusteringParametersFromJSONTyped(json, ignoreDiscrim
         'radiusColumn': json['radiusColumn'],
         'countColumn': json['countColumn'],
         'columnAggregates': (mapValues(json['columnAggregates'], AttributeAggregateDefFromJSON)),
+        'time': json['time'] == null ? undefined : ClusteringTimeFromJSON(json['time']),
+        'circleTime': json['circleTime'] == null ? undefined : CircleTimeFromJSON(json['circleTime']),
     };
 }
 export function VisualPointClusteringParametersToJSON(json) {
@@ -60,5 +64,7 @@ export function VisualPointClusteringParametersToJSONTyped(value, ignoreDiscrimi
         'radiusColumn': value['radiusColumn'],
         'countColumn': value['countColumn'],
         'columnAggregates': (mapValues(value['columnAggregates'], AttributeAggregateDefToJSON)),
+        'time': ClusteringTimeToJSON(value['time']),
+        'circleTime': CircleTimeToJSON(value['circleTime']),
     };
 }

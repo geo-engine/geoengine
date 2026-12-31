@@ -30,6 +30,12 @@ pub struct VisualPointClusteringParameters {
     /// Map of source columns to aggregation definitions used for clustered output attributes.
     #[serde(rename = "columnAggregates")]
     pub column_aggregates: std::collections::HashMap<String, models::AttributeAggregateDef>,
+    /// Which points are clustered together, depending on their times.  If omitted, all points that intersect the query time are clustered (`queryInterval`).
+    #[serde(rename = "time", skip_serializing_if = "Option::is_none")]
+    pub time: Option<Box<models::ClusteringTime>>,
+    /// The time of the circles.  If omitted, it is the time of their points (`points`).
+    #[serde(rename = "circleTime", skip_serializing_if = "Option::is_none")]
+    pub circle_time: Option<models::CircleTime>,
 }
 
 impl VisualPointClusteringParameters {
@@ -41,6 +47,8 @@ impl VisualPointClusteringParameters {
             radius_column,
             count_column,
             column_aggregates,
+            time: None,
+            circle_time: None,
         }
     }
 }

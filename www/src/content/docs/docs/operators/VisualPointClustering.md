@@ -22,22 +22,46 @@ Missing values are ignored.
   They are a random sample in which frequent values are more likely.
   The same points in a circle always lead to the same sample, regardless of their order.
 
+## Time
+
+`time` selects which points are clustered together.
+Except for `queryInterval`, the points form time slices that do not depend on the query.
+A query then returns circles of whole slices, even if it covers only a part of a slice.
+If a query covers several slices, the circles of different slices can overlap.
+
+- `regular`: Slices of a fixed length, e.g., one month. A point counts in each slice its time intersects.
+- `allFeatures`: One slice with all points.
+- `featureTimes`: A new slice begins whenever a point starts or ends.
+  This suits points that are valid for a long time, e.g., stations.
+  It can be slow, because each query first reads the times of all points.
+- `queryInterval` (default): No slices. All points in the query time are clustered, so the circles depend on it.
+  This mode exists for older processing graphs.
+
+`circleTime` selects the time of the circles.
+
+- `points` (default): From the start of the first point of the circle to the end of the last one, limited to the slice.
+- `slice`: The whole slice.
+
 ## Errors
 
 If the source value `vector` is not a point collection, an error is thrown.
 
 If multiple columns in `columnAggregates` have the same names, an error is thrown.
 
+If `circleTime` is `slice` and `time` is `queryInterval`, an error is thrown.
+
 ## Parameters
 
-| Name             | Type   | Description                                                                            | Examples                                                                                                                                                                             |
-| ---------------- | ------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| minRadiusPx      | number | Minimum circle radius in pixels.                                                       | `8`<br>`10`                                                                                                                                                                          |
-| deltaPx          | number | Minimum circle-to-circle distance in pixels.                                           | `1`                                                                                                                                                                                  |
-| resolution       | number | Spatial resolution used during clustering.                                             | `0.5`<br>`1`                                                                                                                                                                         |
-| radiusColumn     | string | Column name used to store the cluster radius.                                          | `"__radius"`                                                                                                                                                                         |
-| countColumn      | string | Column name used to store the number of clustered points.                              | `"__count"`                                                                                                                                                                          |
-| columnAggregates | object | Map of source columns to aggregation definitions used for clustered output attributes. | `{"population":{"columnName":"mean_population","aggregateType":"meanNumber","measurement":{"type":"unitless"}},"name":{"columnName":"sample_names","aggregateType":"stringSample"}}` |
+| Name             | Type           | Description                                                                                                                                                 | Examples                                                                                                                                                                             |
+| ---------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| minRadiusPx      | number         | Minimum circle radius in pixels.                                                                                                                            | `8`<br>`10`                                                                                                                                                                          |
+| deltaPx          | number         | Minimum circle-to-circle distance in pixels.                                                                                                                | `1`                                                                                                                                                                                  |
+| resolution       | number         | Spatial resolution used during clustering.                                                                                                                  | `0.5`<br>`1`                                                                                                                                                                         |
+| radiusColumn     | string         | Column name used to store the cluster radius.                                                                                                               | `"__radius"`                                                                                                                                                                         |
+| countColumn      | string         | Column name used to store the number of clustered points.                                                                                                   | `"__count"`                                                                                                                                                                          |
+| columnAggregates | object         | Map of source columns to aggregation definitions used for clustered output attributes.                                                                      | `{"population":{"columnName":"mean_population","aggregateType":"meanNumber","measurement":{"type":"unitless"}},"name":{"columnName":"sample_names","aggregateType":"stringSample"}}` |
+| time             | ClusteringTime | Which points are clustered together, depending on their times.<br><br>If omitted, all points that intersect the query time are clustered (`queryInterval`). | `{"type":"regular","step":{"granularity":"months","step":1}}`                                                                                                                        |
+| circleTime       | CircleTime     | The time of the circles.<br><br>If omitted, it is the time of their points (`points`).                                                                      | `"points"`                                                                                                                                                                           |
 
 ## Sources
 
@@ -68,7 +92,15 @@ If multiple columns in `columnAggregates` have the same names, an error is throw
                 "columnName": "sample_names",
                 "aggregateType": "stringSample"
             }
-        }
+        },
+        "time": {
+            "type": "regular",
+            "step": {
+                "granularity": "months",
+                "step": 1
+            }
+        },
+        "circleTime": "points"
     },
     "sources": {
         "vector": {

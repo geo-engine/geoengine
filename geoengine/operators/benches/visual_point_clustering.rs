@@ -34,12 +34,15 @@ use geoengine_operators::{
     },
     mock::MockFeatureCollectionSource,
     processing::{
-        AttributeAggregateDef, AttributeAggregateType, VisualPointClustering,
-        VisualPointClusteringParams,
+        AttributeAggregateDef, AttributeAggregateType, CircleTime, ClusteringTime,
+        VisualPointClustering, VisualPointClusteringParams,
     },
 };
 use rand::{RngExt, SeedableRng, rngs::SmallRng};
-use std::{collections::HashMap, hint::black_box};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hint::black_box,
+};
 
 const CHUNKS: usize = 16;
 const FULL_HD: (f64, f64) = (1920., 1080.);
@@ -138,7 +141,7 @@ fn clustering(case: &Case) -> VisualPointClustering {
             ))
             .collect()
     } else {
-        HashMap::new()
+        BTreeMap::new()
     };
 
     // radius and delta are the values of the UI
@@ -149,6 +152,8 @@ fn clustering(case: &Case) -> VisualPointClustering {
             resolution: PositiveFiniteF64::new(1.).unwrap(),
             radius_column: "radius".to_string(),
             count_column: "count".to_string(),
+            time: ClusteringTime::default(),
+            circle_time: CircleTime::default(),
             column_aggregates,
         },
         sources: SingleVectorSource {
