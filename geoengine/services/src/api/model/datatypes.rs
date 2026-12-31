@@ -1351,7 +1351,10 @@ impl<'de> Deserialize<'de> for TimeInstance {
     }
 }
 
-/// A time granularity.
+/// The unit of a time step.
+///
+/// `millis` to `days` have a fixed length, so all steps are equally long.
+/// `months` and `years` follow the calendar, so the length of the steps differs.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, FromSql, ToSql)]
 #[serde(rename_all = "camelCase")]
 pub enum TimeGranularity {
@@ -1392,10 +1395,25 @@ impl From<TimeGranularity> for geoengine_datatypes::primitives::TimeGranularity 
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema, FromSql, ToSql)]
+/// The length of a step in time, for example one month.
+///
+/// A series of steps is always counted from its reference time.
+/// If a month does not have the day of the reference, the step starts on the last day of this month.
+/// So monthly steps from 31 January 2024 start on 31 January, 29 February, 31 March and 30 April.
+/// For calendar months, use a reference on the first day of a month.
+///
+/// Requests can also use an ISO 8601 duration instead of the object, for example `"P1M"` for one month.
+/// Responses always contain the object.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, ToSchema, FromSql, ToSql)]
 pub struct TimeStep {
     pub granularity: TimeGranularity,
     pub step: u32, // TODO: ensure on deserialization it is > 0
+}
+
+impl<'de> Deserialize<'de> for TimeStep {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        geoengine_datatypes::primitives::TimeStep::deserialize(deserializer).map(Into::into)
+    }
 }
 
 impl From<geoengine_datatypes::primitives::TimeStep> for TimeStep {
@@ -2486,9 +2504,23 @@ impl PartialSchema for MlModelName {
 
 #[cfg(test)]
 mod tests {
-    use crate::api::model::datatypes::ClassificationMeasurement;
+    use crate::api::model::datatypes::{ClassificationMeasurement, TimeGranularity, TimeStep};
     use crate::error::Error;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn it_reads_time_steps_from_objects_and_iso_8601_durations() {
+        let object = serde_json::json!({"granularity": "months", "step": 1});
+        let month = TimeStep {
+            granularity: TimeGranularity::Months,
+            step: 1,
+        };
+
+        for input in [object.clone(), serde_json::json!("P1M")] {
+            assert_eq!(serde_json::from_value::<TimeStep>(input).unwrap(), month);
+        }
+        assert_eq!(serde_json::to_value(month).unwrap(), object);
+    }
 
     #[test]
     fn it_serializes_classification_measurement() -> Result<(), Error> {

@@ -2908,6 +2908,9 @@ impl TryFrom<TimeProjection> for OperatorsTimeProjection {
 /// Then, the operator shifts the query rectangle to January.
 /// The data, originally valid for January, is shifted forward to February again, to fit into the original query rectangle, which is February.
 ///
+/// If you shift by months or years, the resulting month must have the same day.
+/// Otherwise, the operator returns an error, for example for a query that starts on 31 March and is shifted to February.
+///
 #[api_operator(
     title = "Time Shift",
     examples(
