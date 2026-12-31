@@ -586,7 +586,7 @@ where
         }
         let gdal_result = self.gdal_process_pool.clear_caches().await;
         self.provider_registry.clear_caches().await;
-        self.tile_cache.clear().await;
+        self.tile_cache.clear();
         if let Some(cache) = &self.new_raster_cache {
             cache.clear();
         }

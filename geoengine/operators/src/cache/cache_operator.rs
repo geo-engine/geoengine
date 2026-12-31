@@ -484,23 +484,33 @@ mod tests {
     use crate::{
         engine::{
             ChunkByteSize, MockExecutionContext, MultipleRasterSources,
-            ProcessingGraphOperatorPath, RasterOperator, SingleRasterSource,
+            ProcessingGraphOperatorPath, RasterOperator, SingleRasterSource, SingleVectorSource,
+            StatisticsWrappingMockExecutionContext,
         },
-        processing::{Expression, ExpressionParams, RasterStacker, RasterStackerParams},
+        meta::quota::{QuotaCheck, QuotaTracking},
+        mock::{MockPointSource, MockPointSourceParams},
+        processing::{
+            Expression, ExpressionParams, RasterStacker, RasterStackerParams, Rasterization,
+            RasterizationParams,
+        },
         source::{GdalSource, GdalSourceParameters},
         util::gdal::create_ndvi_meta_data_with_cache_ttl,
     };
     use futures::{StreamExt, TryStreamExt};
     use geoengine_datatypes::{
         dataset::{DatasetId, NamedData},
-        primitives::{BandSelection, CacheTtlSeconds, RasterQueryRectangle, TimeInterval},
+        primitives::{
+            BandSelection, CacheTtlSeconds, Coordinate2D, RasterQueryRectangle, SpatialResolution,
+            TimeInterval,
+        },
         raster::{
-            GridBoundingBox2D, RasterDataType, RasterTile2D, RenameBands,
-            TilesEqualIgnoringCacheHint,
+            GridBoundingBox2D, RasterDataType, RasterTile2D, RenameBands, TileSize,
+            TilesEqualIgnoringCacheHint, TilingSpecification,
         },
         util::{Identifier, test::TestDefault},
     };
     use std::{sync::Arc, time::Duration};
+    use uuid::Uuid;
 
     /// Generous, so that only a cache that is never filled fails. Shorter than the TTL of the tiles.
     const CACHE_FILL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -997,5 +1007,106 @@ mod tests {
             band_1_count, tile_per_band_count.1,
             "The number of tiles for band 1 should match the previous query"
         );
+    }
+
+    struct UnlimitedQuota;
+
+    #[async_trait]
+    impl QuotaCheck for UnlimitedQuota {
+        async fn ensure_quota_available(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn rasterized_points(offset: f64) -> Box<dyn RasterOperator> {
+        let points = (0..500)
+            .map(|i| {
+                let i = f64::from(i);
+                Coordinate2D::new(
+                    (i * 0.71 + offset) % 350. - 175.,
+                    (i * 0.37 + offset) % 170. - 85.,
+                )
+            })
+            .collect();
+        let vector = MockPointSource {
+            params: MockPointSourceParams::new(points),
+        };
+
+        Box::new(Rasterization {
+            params: RasterizationParams {
+                spatial_resolution: SpatialResolution::new(0.1, 0.1).unwrap(),
+                origin_coordinate: (0., 0.).into(),
+                density_params: None,
+            },
+            sources: SingleVectorSource {
+                vector: vector.into(),
+            },
+        })
+    }
+
+    /// The raster cache prepares several tiles at once, each of which queries the vector cache. While
+    /// the consumer reads one raster, nobody polls the tiles of the other one. They must not keep the
+    /// vector cache locked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_reads_two_rasters_of_cached_vectors_in_turn() {
+        let mut inner = MockExecutionContext::new_with_tiling_spec(TilingSpecification::new(
+            TileSize::new_typed(256.try_into().unwrap(), 256.try_into().unwrap()),
+        ));
+        inner.default_cache_ttl = CacheTtlSeconds::max();
+        let exe_ctx = StatisticsWrappingMockExecutionContext {
+            inner,
+            cache_raster_operators: true,
+            cache_vector_operators: true,
+        };
+        let (quota_sender, _quota_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let query_ctx = exe_ctx.mock_query_context_with_query_extensions(
+            ChunkByteSize::test_default(),
+            Some(Arc::new(SharedCache::test_default())),
+            Some(QuotaTracking::new(
+                quota_sender,
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+            )),
+            Some(Box::new(UnlimitedQuota)),
+        );
+        let query_rectangle = RasterQueryRectangle::new(
+            GridBoundingBox2D::new([-900, -1800], [899, 1799]).unwrap(),
+            TimeInterval::default(),
+            BandSelection::first(),
+        );
+
+        let mut processors = Vec::new();
+        for offset in [0., 1.3] {
+            let operator = rasterized_points(offset)
+                .initialize(ProcessingGraphOperatorPath::initialize_root(), &exe_ctx)
+                .await
+                .unwrap();
+            processors.push(operator.query_processor().unwrap().get_f64().unwrap());
+        }
+        let first = processors[0]
+            .query(query_rectangle.clone(), &query_ctx)
+            .await
+            .unwrap();
+        let second = processors[1]
+            .query(query_rectangle, &query_ctx)
+            .await
+            .unwrap();
+
+        let read_in_turn = async {
+            let (mut first, mut second) = (first, second);
+            let mut number_of_tiles = 0;
+            while let Some(tile) = first.next().await {
+                tile.unwrap();
+                second.next().await.unwrap().unwrap();
+                number_of_tiles += 1;
+            }
+            number_of_tiles
+        };
+        let number_of_tiles = tokio::time::timeout(Duration::from_secs(30), read_in_turn)
+            .await
+            .expect("the tiles that are not polled should not block the others");
+
+        assert_eq!(number_of_tiles, 8 * 16);
     }
 }
