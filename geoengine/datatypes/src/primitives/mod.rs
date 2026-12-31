@@ -23,6 +23,7 @@ mod time_gap_fill_iter;
 mod time_instance;
 mod time_interval;
 mod time_step;
+mod time_step_duration;
 mod ttl;
 
 pub use bounding_box::{BoundingBox2D, bboxes_extent};
@@ -62,5 +63,5 @@ pub use time_gap_fill_iter::{
 };
 pub use time_instance::TimeInstance;
 pub use time_interval::{TimeInterval, time_interval_extent};
-pub use time_step::{TimeGranularity, TimeStep, TimeStepIter};
+pub use time_step::{TimeGranularity, TimeStep, TimeStepIntervalIter, TimeStepIter};
 pub use ttl::{CacheExpiration, CacheHint, CacheTtlSeconds, MAX_CACHE_TTL_SECONDS};

@@ -294,6 +294,18 @@ pub enum Error {
     #[error(invalid_input)]
     TimeStepIterStartMustNotBeBeginOfTime,
 
+    #[error(invalid_input, "`{duration}` is not a valid time step: {reason}")]
+    InvalidTimeStepDuration {
+        duration: String,
+        reason: &'static str,
+    },
+
+    #[error(
+        invalid_input,
+        "The time interval contains too many time steps: {steps}"
+    )]
+    TooManyTimeSteps { steps: i64 },
+
     #[error(
         invalid_input,
         "The number designated as minimum ({min}) is bigger than the maximum ({max})"

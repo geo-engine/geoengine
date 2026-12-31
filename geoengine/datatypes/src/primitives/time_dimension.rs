@@ -1,9 +1,10 @@
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
+use snafu::ensure;
 
 use crate::{
     delegate_from_to_sql,
-    error::Error,
+    error::{self, Error},
     primitives::{TimeInstance, TimeInterval, TimeStep, TimeStepIter},
     util::Result,
 };
@@ -29,14 +30,13 @@ impl RegularTimeDimension {
 
     /// Checks whether two `RegularTimeDimension`s are compatible, i.e. have the same step and
     /// their origins align on the same time steps.
+    ///
+    /// Both origins must be a step of the other dimension. One direction is not enough for months:
+    /// 28 February is a step of an origin on 31 January, but its own steps are on day 28.
     pub fn compatible_with(&self, other: RegularTimeDimension) -> bool {
         let step_identical = self.step == other.step;
         // TODO: handle special cases like 12 months and 1 year, or 60 seconds and 1 minute
-        let Ok(snapped_origin_other) = self.snap_prev(other.origin) else {
-            return false;
-        };
-        let origin_compatible = snapped_origin_other == other.origin;
-        step_identical && origin_compatible
+        step_identical && self.valid_step(other.origin) && other.valid_step(self.origin)
     }
 
     pub fn merge(&self, other: RegularTimeDimension) -> Option<RegularTimeDimension> {
@@ -73,10 +73,47 @@ impl RegularTimeDimension {
     pub fn snap_next(&self, time_instance: TimeInstance) -> Result<TimeInstance> {
         let snapped = self.snap_prev(time_instance)?;
         if snapped < time_instance {
-            snapped + self.step
+            self.next_step(time_instance)
         } else {
             Ok(snapped)
         }
+    }
+
+    /// The first step that is after `time_instance`, even if `time_instance` is a step itself.
+    ///
+    /// Prefer this over adding the step to a time, since the steps are counted from the origin.
+    /// With an origin on 31 January, the step after 29 February is 31 March and not 29 March.
+    pub fn next_step(&self, time_instance: TimeInstance) -> Result<TimeInstance> {
+        let steps = self.step.steps_since(self.origin, time_instance)?;
+        self.step.add_steps_to(self.origin, steps + 1)
+    }
+
+    /// The step before the latest one that is not after `time_instance`
+    fn previous_step(&self, time_instance: TimeInstance) -> Result<TimeInstance> {
+        let steps = self.step.steps_since(self.origin, time_instance)?;
+        self.step.add_steps_to(self.origin, steps - 1)
+    }
+
+    /// Returns an iterator over the steps that intersect with the given `time_interval`.
+    /// It has at least one step.
+    ///
+    /// # Errors
+    /// Fails if the origin or the start is the begin of time or if a step is outside of the valid times.
+    pub fn step_iter(&self, time_interval: TimeInterval) -> Result<TimeStepIter> {
+        ensure!(
+            !self.origin.is_min() && !time_interval.start().is_min(),
+            error::TimeStepIterStartMustNotBeBeginOfTime,
+        );
+
+        let first = self.step.steps_since(self.origin, time_interval.start())?;
+        let last = self.step.steps_since(self.origin, time_interval.end())?;
+        let end = if self.valid_step(time_interval.end()) {
+            last
+        } else {
+            last + 1
+        };
+
+        TimeStepIter::new_with_steps(self.origin, self.step, first, end.max(first + 1))
     }
 
     /// Returns the largest `TimeInterval` that is fully contained in the given `time_interval`.
@@ -87,13 +124,13 @@ impl RegularTimeDimension {
         let start = if time_interval.start() == intersected.start() {
             intersected.start()
         } else {
-            (intersected.start() + self.step)?
+            self.next_step(intersected.start())?
         };
 
         let end = if time_interval.end() == intersected.end() {
             intersected.end()
         } else {
-            (intersected.end() - self.step)?
+            self.previous_step(intersected.end())?
         };
 
         if end <= start {
@@ -127,9 +164,6 @@ impl RegularTimeDimension {
 
     /// Returns an iterator over all time steps that are fully contained in the given `time_interval`
     /// If no time steps are contained, `Ok(None)` is returned.
-    ///
-    /// # Panics
-    /// IF `time_interval` is not valid
     pub fn contained_intervals(
         &self,
         time_interval: TimeInterval,
@@ -137,34 +171,19 @@ impl RegularTimeDimension {
         let Some(contained) = self.contained_interval(time_interval)? else {
             return Ok(None);
         };
-        let iter = TimeStepIter::new_with_interval(contained, self.step)?;
-        let intervals = iter.map(|start| {
-            TimeInterval::new_unchecked(
-                start,
-                (start + self.step).expect("is included in valid interval"),
-            )
-        });
+        let intervals = self.step_iter(contained)?.into_intervals(contained.end());
         Ok(Some(intervals))
     }
 
     /// Returns an iterator over all time steps that intersect with the given `time_interval`
-    ///
-    /// # Panics
-    /// IF `time_interval` is not valid
     pub fn intersecting_intervals(
         &self,
         time_interval: TimeInterval,
     ) -> Result<impl Iterator<Item = TimeInterval> + use<>> {
         let intersected = self.intersected_interval(time_interval)?;
-        let iter = TimeStepIter::new_with_interval(intersected, self.step)?;
-        let step = self.step;
-        let intervals = iter.map(move |start| {
-            TimeInterval::new_unchecked(
-                start,
-                (start + step).expect("is included in valid interval"),
-            )
-        });
-        Ok(intervals)
+        Ok(self
+            .step_iter(intersected)?
+            .into_intervals(intersected.end()))
     }
 }
 
@@ -438,5 +457,66 @@ mod tests {
                 .unwrap(),
             ]
         );
+    }
+
+    fn day(year: i32, month: u8, day: u8) -> TimeInstance {
+        crate::primitives::DateTime::new_utc(year, month, day, 0, 0, 0).into()
+    }
+
+    #[test]
+    fn it_counts_months_from_the_origin_for_every_query() {
+        let dimension = RegularTimeDimension::new(day(2024, 1, 31), TimeStep::months(1).unwrap());
+        let interval = |start, end| TimeInterval::new(start, end).unwrap();
+        let february = interval(day(2024, 2, 29), day(2024, 3, 31));
+        let march = interval(day(2024, 3, 31), day(2024, 4, 30));
+        let april = interval(day(2024, 4, 30), day(2024, 5, 31));
+
+        // the first step is the shortened one
+        let query = interval(day(2024, 3, 10), day(2024, 5, 2));
+        assert_eq!(
+            dimension
+                .intersecting_intervals(query)
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [february, march, april]
+        );
+        assert_eq!(dimension.steps_intersecting(query).unwrap(), 3);
+        assert_eq!(
+            dimension
+                .contained_intervals(query)
+                .unwrap()
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [march]
+        );
+        assert_eq!(dimension.steps_contained_in(query).unwrap(), 1);
+
+        // a single day returns the same step as a longer query
+        assert_eq!(
+            dimension
+                .intersecting_intervals(interval(day(2024, 3, 30), day(2024, 3, 30)))
+                .unwrap()
+                .collect::<Vec<_>>(),
+            [february]
+        );
+        assert_eq!(
+            dimension.next_step(day(2024, 2, 29)).unwrap(),
+            day(2024, 3, 31)
+        );
+        assert_eq!(
+            dimension.snap_next(day(2024, 3, 1)).unwrap(),
+            day(2024, 3, 31)
+        );
+    }
+
+    #[test]
+    fn it_only_merges_months_with_the_same_steps() {
+        let monthly = |origin| RegularTimeDimension::new(origin, TimeStep::months(1).unwrap());
+        let last_day = monthly(day(2024, 1, 31));
+
+        assert!(last_day.compatible_with(monthly(day(2024, 3, 31))));
+        // 29 February is a step of both, but the next ones are 31 March and 29 March
+        assert!(!last_day.compatible_with(monthly(day(2024, 2, 29))));
+        assert!(!monthly(day(2024, 2, 29)).compatible_with(last_day));
     }
 }

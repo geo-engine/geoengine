@@ -15,7 +15,9 @@ use futures::{StreamExt, TryStreamExt};
 use geoengine_datatypes::collections::{
     FeatureCollection, FeatureCollectionInfos, FeatureCollectionModifications,
 };
-use geoengine_datatypes::primitives::{ColumnSelection, Geometry, SpatialResolution, TimeInterval};
+use geoengine_datatypes::primitives::{
+    ColumnSelection, Geometry, RegularTimeDimension, SpatialResolution, TimeInterval,
+};
 use geoengine_datatypes::primitives::{TimeInstance, TimeStep, VectorQueryRectangle};
 use geoengine_datatypes::util::arrow::ArrowTyped;
 use rayon::ThreadPool;
@@ -108,8 +110,15 @@ fn rewrite_result_descriptor(
     step_reference: TimeInstance,
 ) -> Result<()> {
     if let Some(time) = result_descriptor.time {
-        let start = step.snap_relative(step_reference, time.start())?;
-        let end = (step.snap_relative(step_reference, time.end())? + step)?;
+        let time_steps = RegularTimeDimension::new(step_reference, step);
+
+        let start = if time.start().is_min() {
+            // there is no earlier step for an open start
+            time.start()
+        } else {
+            time_steps.snap_prev(time.start())?
+        };
+        let end = time_steps.next_step(time.end())?;
 
         result_descriptor.time = Some(TimeInterval::new(start, end)?);
     }
@@ -290,10 +299,9 @@ fn expand_time_interval(
     // Since snap_relative snaps to the "left side", we have to add one step to the end
     // This only applies if `time_interval.end()` is not the snap point itself.
     if end < time_interval.end() {
-        end = match end + step {
-            Ok(end) => end,
-            Err(_) => TimeInstance::MAX, // `TimeInterval::MAX` can overflow
-        };
+        end = RegularTimeDimension::new(step_reference, step)
+            .next_step(time_interval.end())
+            .unwrap_or(TimeInstance::MAX); // `TimeInterval::MAX` can overflow
     }
 
     TimeInterval::new(start, end).context(error::CannotExpandQueryRectangle)
@@ -312,6 +320,30 @@ mod tests {
         spatial_reference::SpatialReference,
         util::test::TestDefault,
     };
+
+    #[test]
+    fn it_keeps_an_open_start_for_a_reference_within_a_day() {
+        let day = |day, hour| TimeInstance::from(DateTime::new_utc(2014, 1, day, hour, 0, 0));
+        let mut result_descriptor = VectorResultDescriptor {
+            data_type: VectorDataType::MultiPoint,
+            spatial_reference: SpatialReference::epsg_4326().into(),
+            columns: Default::default(),
+            time: Some(TimeInterval::new(TimeInstance::MIN, day(5, 0)).unwrap()),
+            bbox: None,
+        };
+
+        rewrite_result_descriptor(
+            &mut result_descriptor,
+            TimeStep::days(1).unwrap(),
+            day(1, 12),
+        )
+        .unwrap();
+
+        assert_eq!(
+            result_descriptor.time,
+            Some(TimeInterval::new(TimeInstance::MIN, day(5, 12)).unwrap())
+        );
+    }
 
     #[test]
     #[allow(clippy::too_many_lines)]

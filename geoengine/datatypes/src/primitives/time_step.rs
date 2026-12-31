@@ -26,7 +26,9 @@ pub enum TimeGranularity {
 }
 
 /// A step in time.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSql, FromSql)]
+///
+/// It is stored as an object, but it can also be read from an ISO 8601 duration like `P1M`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, ToSql, FromSql)]
 pub struct TimeStep {
     pub granularity: TimeGranularity,
     pub step: u32, // TODO: ensure on deserialization it is > 0
@@ -124,7 +126,7 @@ impl TimeStep {
             }
         };
 
-        Ok(max(0, num_steps as u32))
+        u32::try_from(max(0, num_steps)).map_err(|_| Error::TooManyTimeSteps { steps: num_steps })
     }
 
     /// Resolves how many `TimeStep`-sized intervals fit into a given `TimeInterval`.
@@ -138,19 +140,89 @@ impl TimeStep {
         // compute the number of steps that are still contained in the `time_interval`
         // this has to be at least 1 as the start of the interval is always contained
         let mut num_steps = self.num_steps_in_interval(time_interval)?.max(1);
-        if (time_interval.start() + (self * num_steps))? < time_interval.end() {
+        if self.add_steps_to(time_interval.start(), i64::from(num_steps))? < time_interval.end() {
             // the next step is partially contained so we need to add one more step
-            num_steps += 1;
+            num_steps = num_steps.checked_add(1).ok_or(Error::TooManyTimeSteps {
+                steps: i64::from(num_steps) + 1,
+            })?;
         }
         Ok(num_steps)
     }
 
-    /// Snaps a `TimeInstance` relative to a given reference `TimeInstance`.
+    /// The length of the step in its smallest unit
+    fn length(self) -> StepLength {
+        let step = i64::from(self.step);
+
+        match self.granularity {
+            TimeGranularity::Millis => StepLength::Millis(step),
+            TimeGranularity::Seconds => StepLength::Millis(step * 1000),
+            TimeGranularity::Minutes => StepLength::Millis(step * 60 * 1000),
+            TimeGranularity::Hours => StepLength::Millis(step * 60 * 60 * 1000),
+            TimeGranularity::Days => StepLength::Millis(step * 24 * 60 * 60 * 1000),
+            TimeGranularity::Months => StepLength::Months(step),
+            TimeGranularity::Years => StepLength::Months(step * 12),
+        }
+    }
+
+    /// Moves `time` by a number of steps, which can be negative.
+    ///
+    /// If a month does not have the day of `time`, the result is the last day of this month.
+    /// So 31 January plus one month is 28 or 29 February, and plus two months is 31 March.
+    /// For a series of times, always count from the same `time` and not from the previous result,
+    /// since a shorter month would otherwise change the day of all later times.
+    ///
+    /// # Errors
+    /// Fails if the result is outside of the valid times.
+    pub fn add_steps_to(self, time: TimeInstance, steps: i64) -> Result<TimeInstance> {
+        if time.is_min() || time.is_max() {
+            // begin and end of time are special values, we don't want to do arithmetics on them
+            return Ok(time);
+        }
+
+        match self.length() {
+            StepLength::Millis(millis) => {
+                TimeInstance::from_millis(time.inner().saturating_add(millis.saturating_mul(steps)))
+            }
+            StepLength::Months(months) => add_months(time, months.saturating_mul(steps)),
+        }
+    }
+
+    /// The number of steps from the `reference` to the latest step that is not after `time`.
+    /// It is negative for a `time` before the `reference`.
     ///
     /// # Errors
     /// This method uses chrono and therefore fails if a `TimeInstance` is outside chronos valid date range.
     ///
-    #[expect(clippy::too_many_lines, reason = "TODO: split function")]
+    pub fn steps_since(self, reference: TimeInstance, time: TimeInstance) -> Result<i64> {
+        // a step of zero has no other step than the reference
+        let steps_between =
+            |distance: i64, length: i64| distance.checked_div_euclid(length).unwrap_or(0);
+
+        match self.length() {
+            StepLength::Millis(millis) => {
+                Ok(steps_between(time.inner() - reference.inner(), millis))
+            }
+            StepLength::Months(months) => {
+                let distance = months_since_year_zero(date_time_of(time)?)
+                    - months_since_year_zero(date_time_of(reference)?);
+                let steps = steps_between(distance, months);
+
+                // the reference can be at a later day or time of the month
+                if self.add_steps_to(reference, steps)? > time {
+                    Ok(steps - 1)
+                } else {
+                    Ok(steps)
+                }
+            }
+        }
+    }
+
+    /// Snaps a `TimeInstance` relative to a given reference `TimeInstance`.
+    /// The result is the latest step that is not after `time_to_snap`.
+    ///
+    /// # Errors
+    /// This method uses chrono and therefore fails if a `TimeInstance` is outside chronos valid date range.
+    ///
     pub fn snap_relative<T>(self, reference: T, time_to_snap: T) -> Result<TimeInstance>
     where
         T: TryInto<TimeInstance>,
@@ -159,120 +231,7 @@ impl TimeStep {
         let reference: TimeInstance = reference.try_into()?;
         let time_to_snap: TimeInstance = time_to_snap.try_into()?;
 
-        let ref_date_time = reference.as_date_time().ok_or(Error::NoDateTimeValid {
-            time_instance: reference,
-        })?;
-
-        let snapped_date_time = match self.granularity {
-            TimeGranularity::Millis => {
-                let diff_duration = time_to_snap - reference;
-                let snapped_millis =
-                    (diff_duration.num_milliseconds() as f64 / f64::from(self.step)).floor() as i64
-                        * i64::from(self.step);
-                ref_date_time + Duration::milliseconds(snapped_millis)
-            }
-            TimeGranularity::Seconds => {
-                let diff_duration = time_to_snap - reference;
-                let snapped_seconds = (diff_duration.num_seconds() as f64 / f64::from(self.step))
-                    .floor() as i64
-                    * i64::from(self.step);
-                ref_date_time + Duration::seconds(snapped_seconds)
-            }
-            TimeGranularity::Minutes => {
-                let diff_duration = time_to_snap - reference;
-                let snapped_minutes = (diff_duration.num_minutes() as f64 / f64::from(self.step))
-                    .floor() as i64
-                    * i64::from(self.step);
-                ref_date_time + Duration::minutes(snapped_minutes)
-            }
-            TimeGranularity::Hours => {
-                let diff_duration = time_to_snap - reference;
-                let snapped_hours = (diff_duration.num_hours() as f64 / f64::from(self.step))
-                    .floor() as i64
-                    * i64::from(self.step);
-                ref_date_time + Duration::hours(snapped_hours)
-            }
-            TimeGranularity::Days => {
-                let diff_duration = time_to_snap - reference;
-                let snapped_days = (diff_duration.num_days() as f64 / f64::from(self.step)).floor()
-                    as i64
-                    * i64::from(self.step);
-                ref_date_time + Duration::days(snapped_days)
-            }
-            TimeGranularity::Months => {
-                let time_to_snap_date_time =
-                    time_to_snap.as_date_time().ok_or(Error::NoDateTimeValid {
-                        time_instance: time_to_snap,
-                    })?;
-
-                // first, calculate the total difference in months
-                let diff_months = (time_to_snap_date_time.year() - ref_date_time.year()) * 12
-                    + (i32::from(time_to_snap_date_time.month())
-                        - i32::from(ref_date_time.month()));
-
-                // get the difference in time steps
-                let snapped_months = (f64::from(diff_months) / f64::from(self.step)).floor() as i32
-                    * self.step as i32;
-
-                let snapped_year = if snapped_months.is_negative() {
-                    ref_date_time.year()
-                        + (i32::from(ref_date_time.month()) + snapped_months - 12) / 12
-                } else {
-                    ref_date_time.year()
-                        + (i32::from(ref_date_time.month()) + snapped_months - 1) / 12
-                };
-
-                let mut snapped_month =
-                    (i32::from(ref_date_time.month()) + snapped_months).rem_euclid(12);
-
-                if snapped_month == 0 {
-                    snapped_month = 12;
-                }
-
-                // TODO: _opt
-                DateTime::new_utc_checked_with_millis(
-                    snapped_year,
-                    snapped_month as u8,
-                    ref_date_time.day(),
-                    ref_date_time.hour(),
-                    ref_date_time.minute(),
-                    ref_date_time.second(),
-                    ref_date_time.millisecond(),
-                )
-                .ok_or(Error::DateTimeOutOfBounds {
-                    year: snapped_year,
-                    month: snapped_month as u32,
-                    day: u32::from(ref_date_time.day()),
-                })?
-            }
-            TimeGranularity::Years => {
-                let time_to_snap_date_time =
-                    time_to_snap.as_date_time().ok_or(Error::NoDateTimeValid {
-                        time_instance: time_to_snap,
-                    })?;
-
-                let diff: i32 = time_to_snap_date_time.year() - ref_date_time.year();
-                let snapped_year = ref_date_time.year()
-                    + ((f64::from(diff) / f64::from(self.step)).floor() as i32 * self.step as i32);
-
-                DateTime::new_utc_checked_with_millis(
-                    snapped_year,
-                    ref_date_time.month(),
-                    ref_date_time.day(),
-                    ref_date_time.hour(),
-                    ref_date_time.minute(),
-                    ref_date_time.second(),
-                    ref_date_time.millisecond(),
-                )
-                .ok_or(Error::DateTimeOutOfBounds {
-                    year: snapped_year,
-                    month: u32::from(ref_date_time.month()),
-                    day: u32::from(ref_date_time.day()),
-                })?
-            }
-        };
-
-        Ok(TimeInstance::from(snapped_date_time))
+        self.add_steps_to(reference, self.steps_since(reference, time_to_snap)?)
     }
 
     /// Snaps a `TimeInstance` relative to a given reference `TimeInstance`.
@@ -301,60 +260,69 @@ impl TimeStep {
     }
 }
 
+/// The length of a [`TimeStep`]
+enum StepLength {
+    /// The same length for every step
+    Millis(i64),
+    /// The length depends on the months
+    Months(i64),
+}
+
+fn date_time_of(time: TimeInstance) -> Result<DateTime> {
+    time.as_date_time().context(error::NoDateTimeValid {
+        time_instance: time,
+    })
+}
+
+fn months_since_year_zero(date_time: DateTime) -> i64 {
+    i64::from(date_time.year()) * 12 + i64::from(date_time.month0())
+}
+
+/// Moves `time` by a number of months to the same day and time of day, or to the last day of the
+/// month if it does not have this day.
+///
+/// # Errors
+/// Fails if the result is outside of the valid times.
+fn add_months(time: TimeInstance, months: i64) -> Result<TimeInstance> {
+    let date_time = date_time_of(time)?;
+
+    let months = months_since_year_zero(date_time).saturating_add(months);
+    let year = i32::try_from(months.div_euclid(12)).unwrap_or(if months < 0 {
+        i32::MIN
+    } else {
+        i32::MAX
+    });
+    let month = months.rem_euclid(12) as u8 + 1;
+    let day = date_time.day().min(days_in_month(year, month));
+
+    let date_time = DateTime::new_utc_checked_with_millis(
+        year,
+        month,
+        day,
+        date_time.hour(),
+        date_time.minute(),
+        date_time.second(),
+        date_time.millisecond(),
+    )
+    .context(error::DateTimeOutOfBounds { year, month, day })?;
+
+    Ok(TimeInstance::from(date_time))
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
 impl Add<TimeStep> for TimeInstance {
     type Output = Result<TimeInstance>;
 
     fn add(self, rhs: TimeStep) -> Self::Output {
-        if self.is_min() || self.is_max() {
-            // begin and end of time are special values, we don't want to do arithmetics on them
-            return Ok(self);
-        }
-
-        let date_time = self.as_date_time().ok_or(Error::NoDateTimeValid {
-            time_instance: self,
-        })?;
-
-        let res_date_time = match rhs.granularity {
-            TimeGranularity::Millis => date_time + Duration::milliseconds(i64::from(rhs.step)),
-            TimeGranularity::Seconds => date_time + Duration::seconds(i64::from(rhs.step)),
-            TimeGranularity::Minutes => date_time + Duration::minutes(i64::from(rhs.step)),
-            TimeGranularity::Hours => date_time + Duration::hours(i64::from(rhs.step)),
-            TimeGranularity::Days => date_time + Duration::days(i64::from(rhs.step)),
-            TimeGranularity::Months => {
-                let months = u32::from(date_time.month0()) + rhs.step;
-                let month = months % 12 + 1;
-                let years_from_months = (months / 12) as i32;
-                let year = date_time.year() + years_from_months;
-                let day = date_time.day();
-                DateTime::new_utc_checked_with_millis(
-                    year,
-                    month as u8,
-                    day,
-                    date_time.hour(),
-                    date_time.minute(),
-                    date_time.second(),
-                    date_time.millisecond(),
-                )
-                .context(error::DateTimeOutOfBounds { year, month, day })?
-            }
-            TimeGranularity::Years => {
-                let year = date_time.year() + rhs.step as i32;
-                let month = date_time.month();
-                let day = date_time.day();
-                DateTime::new_utc_checked_with_millis(
-                    year,
-                    month,
-                    day,
-                    date_time.hour(),
-                    date_time.minute(),
-                    date_time.second(),
-                    date_time.millisecond(),
-                )
-                .context(error::DateTimeOutOfBounds { year, month, day })?
-            }
-        };
-
-        Ok(TimeInstance::from(res_date_time))
+        rhs.add_steps_to(self, 1)
     }
 }
 
@@ -362,64 +330,7 @@ impl Sub<TimeStep> for TimeInstance {
     type Output = Result<TimeInstance>;
 
     fn sub(self, rhs: TimeStep) -> Self::Output {
-        if self.is_min() || self.is_max() {
-            // begin and end of time are special values, we don't want to do arithmetics on them
-            return Ok(self);
-        }
-
-        let date_time = self.as_date_time().ok_or(Error::NoDateTimeValid {
-            time_instance: self,
-        })?;
-
-        let res_date_time = match rhs.granularity {
-            TimeGranularity::Millis => date_time - Duration::milliseconds(i64::from(rhs.step)),
-            TimeGranularity::Seconds => date_time - Duration::seconds(i64::from(rhs.step)),
-            TimeGranularity::Minutes => date_time - Duration::minutes(i64::from(rhs.step)),
-            TimeGranularity::Hours => date_time - Duration::hours(i64::from(rhs.step)),
-            TimeGranularity::Days => date_time - Duration::days(i64::from(rhs.step)),
-            TimeGranularity::Months => {
-                let months = i64::from(date_time.month0()) - i64::from(rhs.step);
-
-                let (year, month) = if months < 0 {
-                    let month = (months % 12 + 12) as u32;
-                    let years_from_months = 1 + (months.abs() / 12) as i32;
-                    let year = date_time.year() - years_from_months;
-
-                    (year, month as u8 + 1)
-                } else {
-                    (date_time.year(), months as u8 + 1)
-                };
-
-                let day = date_time.day();
-                DateTime::new_utc_checked_with_millis(
-                    year,
-                    month,
-                    day,
-                    date_time.hour(),
-                    date_time.minute(),
-                    date_time.second(),
-                    date_time.millisecond(),
-                )
-                .context(error::DateTimeOutOfBounds { year, month, day })?
-            }
-            TimeGranularity::Years => {
-                let year = date_time.year() - rhs.step as i32;
-                let month = date_time.month();
-                let day = date_time.day();
-                DateTime::new_utc_checked_with_millis(
-                    year,
-                    month,
-                    day,
-                    date_time.hour(),
-                    date_time.minute(),
-                    date_time.second(),
-                    date_time.millisecond(),
-                )
-                .context(error::DateTimeOutOfBounds { year, month, day })?
-            }
-        };
-
-        Ok(TimeInstance::from(res_date_time))
+        rhs.add_steps_to(self, -1)
     }
 }
 
@@ -475,8 +386,10 @@ impl TryFrom<Duration> for TimeStep {
 pub struct TimeStepIter {
     reference_time: TimeInstance,
     time_step: TimeStep,
-    curr: u32,
-    steps: u32,
+    /// The number of steps from the `reference_time` to the next item
+    curr: i64,
+    /// The number of steps from the `reference_time` to the first step that is not an item
+    end: i64,
 }
 
 impl TimeStepIter {
@@ -489,11 +402,7 @@ impl TimeStepIter {
             error::TimeStepIterStartMustNotBeBeginOfTime,
         );
 
-        let _ = (reference_time
-            + TimeStep {
-                granularity: time_step.granularity,
-                step: time_step.step * steps,
-            })?;
+        time_step.add_steps_to(reference_time, i64::from(steps))?;
         Ok(Self::new_unchecked(reference_time, time_step, steps))
     }
 
@@ -504,8 +413,27 @@ impl TimeStepIter {
             reference_time,
             time_step,
             curr: 0,
-            steps,
+            end: i64::from(steps),
         }
+    }
+
+    /// Create a new `TimeStepIter` for the steps from `first` to before `end`, counted from the `reference_time`.
+    /// # Errors
+    /// This method fails if the start of the first step or the end of the last one is not valid in chrono.
+    pub(super) fn new_with_steps(
+        reference_time: TimeInstance,
+        time_step: TimeStep,
+        first: i64,
+        end: i64,
+    ) -> Result<Self> {
+        time_step.add_steps_to(reference_time, first)?;
+        time_step.add_steps_to(reference_time, end)?;
+        Ok(Self {
+            reference_time,
+            time_step,
+            curr: first,
+            end,
+        })
     }
 
     /// Create a new `TimeStepIter` which produces all `TimeInstance`s contained in the given `time_interval`.
@@ -523,18 +451,18 @@ impl TimeStepIter {
         Self::new(time_interval.start(), time_step, num_steps)
     }
 
-    /// Create a new `Iterator` which will return `TimeInterval` starting at each `TimeInstance`.
+    /// Create a new `Iterator` which will return the `TimeInterval` from each step to the next one.
     /// The `Iterator` uses a maximum value `max_t2` if the end of the `TimeInterval` is not valid.
-    pub fn into_intervals(
-        self,
-        step_to_t_2: TimeStep,
-        max_t2: TimeInstance,
-    ) -> impl Iterator<Item = TimeInterval> {
-        self.map(move |t_1| {
-            let t_2 = t_1 + step_to_t_2;
-            let t_2 = t_2.unwrap_or(max_t2);
-            TimeInterval::new_unchecked(t_1, t_2)
-        })
+    pub fn into_intervals(self, max_t2: TimeInstance) -> TimeStepIntervalIter {
+        TimeStepIntervalIter {
+            steps: self,
+            max_t2,
+        }
+    }
+
+    /// The time of the next step, even if it is not an item anymore
+    fn peek(&self) -> Result<TimeInstance> {
+        self.time_step.add_steps_to(self.reference_time, self.curr)
     }
 }
 
@@ -542,11 +470,11 @@ impl Iterator for TimeStepIter {
     type Item = TimeInstance;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.curr >= self.steps {
+        if self.curr >= self.end {
             return None;
         }
 
-        let next = (self.reference_time + self.time_step * self.curr).ok()?;
+        let next = self.peek().ok()?;
 
         self.curr += 1;
 
@@ -554,7 +482,29 @@ impl Iterator for TimeStepIter {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.steps as usize, Some(self.steps as usize))
+        let remaining = usize::try_from(self.end - self.curr).unwrap_or(0);
+        (remaining, Some(remaining))
+    }
+}
+
+/// An `Iterator` over the intervals between the steps of a [`TimeStepIter`]
+#[derive(Debug, Clone)]
+pub struct TimeStepIntervalIter {
+    steps: TimeStepIter,
+    max_t2: TimeInstance,
+}
+
+impl Iterator for TimeStepIntervalIter {
+    type Item = TimeInterval;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let t_1 = self.steps.next()?;
+        let t_2 = self.steps.peek().unwrap_or(self.max_t2);
+        Some(TimeInterval::new_unchecked(t_1, t_2))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.steps.size_hint()
     }
 }
 
@@ -1782,6 +1732,152 @@ mod tests {
             "2014-01-01T00:00:00.0",
             "2013-01-01T12:00:00.0",
             "2013-01-01T00:00:00.0",
+        );
+    }
+
+    #[test]
+    fn it_snaps_to_an_earlier_time_before_the_reference() {
+        for (granularity, expected) in [
+            (TimeGranularity::Seconds, "1969-07-20T12:30:30.0"),
+            (TimeGranularity::Minutes, "1969-07-20T12:30:00.0"),
+            (TimeGranularity::Hours, "1969-07-20T12:00:00.0"),
+            (TimeGranularity::Days, "1969-07-20T00:00:00.0"),
+        ] {
+            test_snap(
+                granularity,
+                1,
+                "1970-01-01T00:00:00.0",
+                "1969-07-20T12:30:30.5",
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn it_snaps_to_an_earlier_time_for_a_reference_within_a_month() {
+        let reference = "1970-06-15T12:00:00.0";
+        let time = "2014-02-10T00:00:00.0";
+
+        test_snap(
+            TimeGranularity::Months,
+            1,
+            reference,
+            time,
+            "2014-01-15T12:00:00.0",
+        );
+        test_snap(
+            TimeGranularity::Years,
+            1,
+            reference,
+            time,
+            "2013-06-15T12:00:00.0",
+        );
+    }
+
+    #[test]
+    fn it_does_not_panic_at_the_end_of_time() {
+        let just_before_end = TimeInstance::from_millis(TimeInstance::MAX.inner() - 1000).unwrap();
+
+        for granularity in [
+            TimeGranularity::Seconds,
+            TimeGranularity::Hours,
+            TimeGranularity::Days,
+            TimeGranularity::Months,
+            TimeGranularity::Years,
+        ] {
+            let step = TimeStep::new(granularity, 7).unwrap();
+            assert!((just_before_end + step).is_err());
+        }
+    }
+
+    #[test]
+    fn it_subtracts_whole_years_of_months() {
+        let january = TimeInstance::from(DateTime::new_utc(2014, 1, 1, 0, 0, 0));
+
+        assert_eq!(
+            (january - TimeStep::months(12).unwrap()).unwrap(),
+            TimeInstance::from(DateTime::new_utc(2013, 1, 1, 0, 0, 0))
+        );
+    }
+
+    #[test]
+    fn it_iterates_over_steps_that_exceed_u32_in_total() {
+        let start = TimeInstance::from(DateTime::new_utc(2014, 1, 1, 0, 0, 0));
+        let end = TimeInstance::from(DateTime::new_utc(2014, 3, 2, 0, 0, 0));
+        let interval = TimeInterval::new(start, end).unwrap();
+        let one_hour = TimeStep::millis(3_600_000).unwrap();
+
+        let times: Vec<_> = TimeStepIter::new_with_interval(interval, one_hour)
+            .unwrap()
+            .collect();
+
+        assert_eq!(times.len(), 60 * 24);
+        assert_eq!(times.last(), Some(&(end - 3_600_000)));
+        assert!(TimeStepIter::new_with_interval(interval, TimeStep::millis(1).unwrap()).is_err());
+    }
+
+    fn utc(year: i32, month: u8, day: u8) -> TimeInstance {
+        DateTime::new_utc(year, month, day, 12, 30, 0).into()
+    }
+
+    #[test]
+    fn it_uses_the_last_day_of_shorter_months() {
+        let month = TimeStep::months(1).unwrap();
+        let year = TimeStep::years(1).unwrap();
+
+        assert_eq!((utc(2024, 1, 31) + month).unwrap(), utc(2024, 2, 29));
+        assert_eq!((utc(2023, 1, 31) + month).unwrap(), utc(2023, 2, 28));
+        assert_eq!((utc(1900, 1, 31) + month).unwrap(), utc(1900, 2, 28));
+        assert_eq!((utc(2000, 1, 31) + month).unwrap(), utc(2000, 2, 29));
+        assert_eq!((utc(2024, 3, 31) - month).unwrap(), utc(2024, 2, 29));
+        assert_eq!((utc(2024, 2, 29) + year).unwrap(), utc(2025, 2, 28));
+
+        // the last day of a shorter month stays the same day
+        assert_eq!((utc(2024, 4, 30) + month).unwrap(), utc(2024, 5, 30));
+    }
+
+    #[test]
+    fn it_counts_months_from_the_reference() {
+        let steps = TimeStepIter::new(utc(2024, 1, 31), TimeStep::months(1).unwrap(), 5).unwrap();
+
+        assert_eq!(
+            steps.clone().collect::<Vec<_>>(),
+            [
+                utc(2024, 1, 31),
+                utc(2024, 2, 29),
+                utc(2024, 3, 31),
+                utc(2024, 4, 30),
+                utc(2024, 5, 31),
+            ]
+        );
+        assert_eq!(
+            steps.into_intervals(TimeInstance::MAX).last(),
+            Some(TimeInterval::new(utc(2024, 5, 31), utc(2024, 6, 30)).unwrap())
+        );
+    }
+
+    #[test]
+    fn it_snaps_to_the_last_day_of_shorter_months() {
+        let month = TimeStep::months(1).unwrap();
+        let reference = utc(2024, 1, 31);
+        let snap = |time| month.snap_relative(reference, time).unwrap();
+
+        assert_eq!(snap(utc(2024, 2, 28)), utc(2024, 1, 31));
+        assert_eq!(snap(utc(2024, 2, 29)), utc(2024, 2, 29));
+        assert_eq!(snap(utc(2024, 3, 30)), utc(2024, 2, 29));
+        assert_eq!(snap(utc(2024, 3, 31)), utc(2024, 3, 31));
+        // before the reference
+        assert_eq!(snap(utc(2023, 3, 1)), utc(2023, 2, 28));
+
+        let leap_day = utc(2020, 2, 29);
+        let year = TimeStep::years(1).unwrap();
+        assert_eq!(
+            year.snap_relative(leap_day, utc(2023, 6, 1)).unwrap(),
+            utc(2023, 2, 28)
+        );
+        assert_eq!(
+            year.snap_relative(leap_day, utc(2024, 6, 1)).unwrap(),
+            utc(2024, 2, 29)
         );
     }
 }

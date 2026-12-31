@@ -27,6 +27,7 @@ use geoengine_datatypes::util::arrow::ArrowTyped;
 use geoengine_error::ErrorSource;
 use geoengine_error::classified_error;
 use serde::{Deserialize, Serialize};
+use snafu::ensure;
 
 /// Project the query rectangle to a new time interval.
 pub type TimeShift = Operator<TimeShiftParams, SingleRasterOrVectorSource>;
@@ -64,6 +65,37 @@ pub trait TimeShiftOperation: Send + Sync + Copy {
     ) -> Result<TimeInterval, TimeShiftError>;
 }
 
+fn later_by_step(
+    time_interval: TimeInterval,
+    step: TimeStep,
+) -> Result<TimeInterval, TimeShiftError> {
+    let shifted = (time_interval + step).boxed_context(error::TimeOverflow)?;
+    ensure_reversible(time_interval, shifted, shifted - step)
+}
+
+fn earlier_by_step(
+    time_interval: TimeInterval,
+    step: TimeStep,
+) -> Result<TimeInterval, TimeShiftError> {
+    let shifted = (time_interval - step).boxed_context(error::TimeOverflow)?;
+    ensure_reversible(time_interval, shifted, shifted + step)
+}
+
+/// Adding a month to 31 January results in the last day of February, as do the days before it.
+/// The query and its result would then not belong together, and there would be gaps in the result.
+fn ensure_reversible(
+    time_interval: TimeInterval,
+    shifted: TimeInterval,
+    reversed: geoengine_datatypes::util::Result<TimeInterval>,
+) -> Result<TimeInterval, TimeShiftError> {
+    let reversed = reversed.boxed_context(error::TimeOverflow)?;
+    ensure!(
+        reversed == time_interval,
+        error::DayDoesNotExist { time_interval }
+    );
+    Ok(shifted)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct RelativeForwardShift {
     step: TimeStep,
@@ -76,9 +108,7 @@ impl TimeShiftOperation for RelativeForwardShift {
         &self,
         time_interval: TimeInterval,
     ) -> Result<(TimeInterval, Self::State), TimeShiftError> {
-        let time_interval = time_interval + self.step;
-        let time_interval = time_interval.boxed_context(error::TimeOverflow)?;
-        Ok((time_interval, ()))
+        Ok((later_by_step(time_interval, self.step)?, ()))
     }
 
     fn reverse_shift(
@@ -86,8 +116,7 @@ impl TimeShiftOperation for RelativeForwardShift {
         time_interval: TimeInterval,
         _state: Self::State,
     ) -> Result<TimeInterval, TimeShiftError> {
-        let reversed_time_interval = time_interval - self.step;
-        reversed_time_interval.boxed_context(error::TimeOverflow)
+        earlier_by_step(time_interval, self.step)
     }
 }
 
@@ -103,9 +132,7 @@ impl TimeShiftOperation for RelativeBackwardShift {
         &self,
         time_interval: TimeInterval,
     ) -> Result<(TimeInterval, Self::State), TimeShiftError> {
-        let time_interval = time_interval - self.step;
-        let time_interval = time_interval.boxed_context(error::TimeOverflow)?;
-        Ok((time_interval, ()))
+        Ok((earlier_by_step(time_interval, self.step)?, ()))
     }
 
     fn reverse_shift(
@@ -113,8 +140,7 @@ impl TimeShiftOperation for RelativeBackwardShift {
         time_interval: TimeInterval,
         _state: Self::State,
     ) -> Result<TimeInterval, TimeShiftError> {
-        let reversed_time_interval = time_interval + self.step;
-        reversed_time_interval.boxed_context(error::TimeOverflow)
+        later_by_step(time_interval, self.step)
     }
 }
 
@@ -161,6 +187,11 @@ pub enum TimeShiftError {
         "Shifting the time led to an overflowing time interval"
     )]
     TimeOverflow { source: Box<dyn ErrorSource> },
+    #[error(
+        invalid_input,
+        "Cannot shift the time {time_interval} by months or years, since the resulting month does not have the same day"
+    )]
+    DayDoesNotExist { time_interval: TimeInterval },
     #[error(
         invalid_input,
         caused_by,
@@ -1397,5 +1428,38 @@ mod footprint_tests {
 
         assert_eq!(footprints[0].time, TimeInterval::new_unchecked(0, 5));
         assert!(footprints[0].bounds.is_empty());
+    }
+
+    #[test]
+    fn it_rejects_shifts_to_days_that_do_not_exist() {
+        use geoengine_datatypes::primitives::DateTime;
+
+        let one_day = |month, day| {
+            TimeInterval::new(
+                DateTime::new_utc(2023, month, day, 0, 0, 0),
+                DateTime::new_utc(2023, month, day, 12, 0, 0),
+            )
+            .unwrap()
+        };
+        let forward = RelativeForwardShift {
+            step: TimeStep::months(1).unwrap(),
+        };
+        let backward = RelativeBackwardShift {
+            step: TimeStep::months(1).unwrap(),
+        };
+
+        assert_eq!(forward.shift(one_day(1, 28)).unwrap().0, one_day(2, 28));
+        assert!(matches!(
+            forward.shift(one_day(1, 31)),
+            Err(TimeShiftError::DayDoesNotExist { .. })
+        ));
+        assert!(matches!(
+            backward.shift(one_day(3, 31)),
+            Err(TimeShiftError::DayDoesNotExist { .. })
+        ));
+        assert!(matches!(
+            backward.reverse_shift(one_day(1, 30), ()),
+            Err(TimeShiftError::DayDoesNotExist { .. })
+        ));
     }
 }

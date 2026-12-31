@@ -10,8 +10,8 @@
 use crate::models;
 use serde::{Deserialize, Serialize};
 
-/// TimeGranularity : A time granularity.
-/// A time granularity.
+/// TimeGranularity : The unit of a time step.  `millis` to `days` have a fixed length, so all steps are equally long. `months` and `years` follow the calendar, so the length of the steps differs.
+/// The unit of a time step.  `millis` to `days` have a fixed length, so all steps are equally long. `months` and `years` follow the calendar, so the length of the steps differs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 pub enum TimeGranularity {
     #[serde(rename = "millis")]

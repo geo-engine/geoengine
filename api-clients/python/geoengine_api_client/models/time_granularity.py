@@ -20,7 +20,7 @@ from typing_extensions import Self
 
 class TimeGranularity(str, Enum):
     """
-    A time granularity.
+    The unit of a time step.  `millis` to `days` have a fixed length, so all steps are equally long. `months` and `years` follow the calendar, so the length of the steps differs.
     """
 
     """
