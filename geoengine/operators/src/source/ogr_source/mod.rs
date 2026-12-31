@@ -10,14 +10,13 @@ use crate::{
         VectorResultDescriptor,
     },
     error::{self, Error},
-    util::{Result, input::StringOrNumberRange, safe_lock_mutex},
+    util::{Result, input::StringOrNumberRange},
 };
 use async_trait::async_trait;
-use futures::FutureExt;
-use futures::future::{BoxFuture, Future};
+use futures::future::Future;
 use futures::stream::{BoxStream, FusedStream};
 use futures::task::Context;
-use futures::{Stream, StreamExt, ready};
+use futures::{Stream, StreamExt};
 use gdal::{
     errors::GdalError,
     vector::{
@@ -40,7 +39,6 @@ use geoengine_datatypes::{
         NoGeometry, TimeInstance, TimeInterval, TimeStep, TypedGeometry, VectorQueryRectangle,
     },
 };
-use pin_project::pin_project;
 use postgres_protocol::escape::{escape_identifier, escape_literal};
 use postgres_types::{FromSql, ToSql};
 use serde::{Deserialize, Serialize};
@@ -52,10 +50,10 @@ use std::{
     path::PathBuf,
     pin::Pin,
     str::FromStr,
-    sync::Arc,
     task::Poll,
+    time::{Duration, Instant},
 };
-use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 use tracing::debug;
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -604,26 +602,68 @@ where
     }
 }
 
-type TimeExtractorType = Box<dyn FnMut(&Feature) -> Result<TimeInterval> + Send + Sync + 'static>;
+type TimeExtractorType = Box<dyn FnMut(&Feature) -> Result<TimeInterval> + Send + 'static>;
+type TimeAttributeParserType = Box<dyn Fn(FieldValue) -> Result<TimeInstance> + Send + 'static>;
 
-#[pin_project(project = OgrSourceStreamProjection)]
+/// Streams the features of an OGR dataset in batches.
+///
+/// Batches are read one after another, since a dataset has a single cursor. If the consumer takes
+/// long to process a batch, the next one is read in the meantime, see [`is_worth_reading_ahead`].
+/// Consumers do not have to care about this.
 pub struct OgrSourceStream<G>
 where
     G: Geometry + ArrowTyped,
 {
-    dataset_information: Arc<OgrSourceDataset>,
-    dataset_iterator: Arc<Mutex<OgrDatasetIterator>>,
-    data_types: Arc<HashMap<String, FeatureDataType>>,
+    state: OgrSourceStreamState<G>,
+    /// When the last batch was emitted, until the consumer requests the next one
+    emitted_at: Option<Instant>,
+    /// How long the consumer took for the batch before the last request
+    processing_time: Duration,
+    has_emitted: bool,
+}
+
+/// The reader is either here or in the running task, so there is never more than one read at a time.
+enum OgrSourceStreamState<G>
+where
+    G: Geometry + ArrowTyped,
+{
+    Idle(Box<OgrBatchReader<G>>),
+    Reading(JoinHandle<Result<OgrBatch<G>>>),
+    Ended,
+}
+
+/// Everything that is necessary to read the next batch of features
+struct OgrBatchReader<G>
+where
+    G: Geometry + ArrowTyped,
+{
+    dataset_information: OgrSourceDataset,
+    dataset_iterator: OgrDatasetIterator,
+    data_types: HashMap<String, FeatureDataType>,
     feature_collection_builder: FeatureCollectionBuilder<G>,
-    time_extractor: Arc<std::sync::Mutex<TimeExtractorType>>,
-    time_attribute_parser:
-        Arc<Box<dyn Fn(FieldValue) -> Result<TimeInstance> + Send + Sync + 'static>>,
+    time_extractor: TimeExtractorType,
+    time_attribute_parser: TimeAttributeParserType,
     query_rectangle: VectorQueryRectangle,
     chunk_byte_size: usize,
-    #[pin]
-    future: Option<BoxFuture<'static, Result<FeatureCollection<G>>>>,
-    has_ended: bool,
-    prestine: bool,
+}
+
+/// A batch of features and the reader for the batch after it
+struct OgrBatch<G>
+where
+    G: Geometry + ArrowTyped,
+{
+    collection: FeatureCollection<G>,
+    read_time: Duration,
+    reader: Box<OgrBatchReader<G>>,
+}
+
+/// The least time per batch that reading ahead must save. It has a small cost for each batch, since
+/// two threads allocate memory at the same time, which slows down consumers that are almost instant.
+const MIN_TIME_SAVED_BY_READ_AHEAD: Duration = Duration::from_millis(1);
+
+/// Reading and processing at the same time saves the shorter one of both.
+fn is_worth_reading_ahead(read_time: Duration, processing_time: Duration) -> bool {
+    read_time.min(processing_time) >= MIN_TIME_SAVED_BY_READ_AHEAD
 }
 
 enum FeaturesProvider<'a> {
@@ -884,75 +924,88 @@ where
         chunk_byte_size: usize,
         attribute_filters: Vec<AttributeFilter>,
     ) -> Result<Self> {
-        crate::util::spawn_blocking(move || {
-            let dataset_iterator =
-                OgrDatasetIterator::new(&dataset_information, &query_rectangle, attribute_filters)?;
-
-            let (data_types, feature_collection_builder) =
-                Self::initialize_types_and_builder(&dataset_information)?;
-
-            let dataset_information = Arc::new(dataset_information);
-            let time_extractor = Self::initialize_time_extractors(dataset_information.time.clone());
-            let time_attribute_parser =
-                Self::initialize_time_attribute_parser(dataset_information.time.clone());
-
-            Ok(Self {
+        let reader = crate::util::spawn_blocking(move || {
+            OgrBatchReader::new(
                 dataset_information,
-                dataset_iterator: Arc::new(Mutex::new(dataset_iterator)),
-                data_types: Arc::new(data_types),
-                feature_collection_builder,
                 query_rectangle,
-                time_extractor: Arc::new(std::sync::Mutex::new(time_extractor)),
-                time_attribute_parser: Arc::new(time_attribute_parser),
                 chunk_byte_size,
-                future: None,
-                has_ended: false,
-                prestine: true,
-            })
+                attribute_filters,
+            )
         })
-        .await?
+        .await??;
+
+        Ok(Self {
+            state: OgrSourceStreamState::Idle(Box::new(reader)),
+            emitted_at: None,
+            processing_time: Duration::ZERO,
+            has_emitted: false,
+        })
+    }
+}
+
+impl<G> OgrBatchReader<G>
+where
+    G: Geometry + ArrowTyped + 'static + TryFromOgrGeometry + TryFrom<TypedGeometry>,
+    FeatureCollectionRowBuilder<G>: FeatureCollectionBuilderGeometryHandler<G>,
+{
+    fn new(
+        dataset_information: OgrSourceDataset,
+        query_rectangle: VectorQueryRectangle,
+        chunk_byte_size: usize,
+        attribute_filters: Vec<AttributeFilter>,
+    ) -> Result<Self> {
+        let dataset_iterator =
+            OgrDatasetIterator::new(&dataset_information, &query_rectangle, attribute_filters)?;
+
+        let (data_types, feature_collection_builder) =
+            Self::initialize_types_and_builder(&dataset_information)?;
+
+        let time_extractor = Self::initialize_time_extractors(dataset_information.time.clone());
+        let time_attribute_parser =
+            Self::initialize_time_attribute_parser(dataset_information.time.clone());
+
+        Ok(Self {
+            dataset_information,
+            dataset_iterator,
+            data_types,
+            feature_collection_builder,
+            time_extractor,
+            time_attribute_parser,
+            query_rectangle,
+            chunk_byte_size,
+        })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "TODO: refactor to reduce arguments"
-    )]
-    async fn compute_batch_future(
-        dataset_iterator: Arc<Mutex<OgrDatasetIterator>>,
-        dataset_information: Arc<OgrSourceDataset>,
-        feature_collection_builder: FeatureCollectionBuilder<G>,
-        data_types: Arc<HashMap<String, FeatureDataType>>,
-        query_rectangle: VectorQueryRectangle,
-        time_extractor: Arc<std::sync::Mutex<TimeExtractorType>>,
-        time_attribute_parser: Arc<Box<dyn Fn(FieldValue) -> Result<TimeInstance> + Send + Sync>>,
-        chunk_byte_size: usize,
-    ) -> Result<FeatureCollection<G>> {
+    /// Reads the next batch in a blocking task, which starts right away and not when it is polled.
+    fn spawn_read(mut self: Box<Self>) -> JoinHandle<Result<OgrBatch<G>>> {
         crate::util::spawn_blocking(move || {
-            let mut dataset_iterator = dataset_iterator.blocking_lock();
+            let start = Instant::now();
+            let collection = self.read_batch()?;
 
-            let batch_result = Self::compute_batch(
-                &mut dataset_iterator,
-                feature_collection_builder,
-                &dataset_information,
-                &data_types,
-                &query_rectangle,
-                safe_lock_mutex(&time_extractor).as_mut(),
-                time_attribute_parser.as_ref(),
-                chunk_byte_size,
-            );
-
-            if let Some(rename) = dataset_information
-                .columns
-                .as_ref()
-                .and_then(|c| c.rename.as_ref())
-            {
-                let names: Vec<_> = rename.iter().collect();
-                batch_result.and_then(|c| c.rename_columns(names.as_slice()).map_err(Into::into))
-            } else {
-                batch_result
-            }
+            Ok(OgrBatch {
+                collection,
+                read_time: start.elapsed(),
+                reader: self,
+            })
         })
-        .await?
+    }
+
+    fn read_batch(&mut self) -> Result<FeatureCollection<G>> {
+        let collection = self.compute_batch()?;
+
+        let rename = self
+            .dataset_information
+            .columns
+            .as_ref()
+            .and_then(|columns| columns.rename.as_ref());
+
+        match rename {
+            Some(rename) => {
+                let names: Vec<_> = rename.iter().collect();
+                collection.rename_columns(&names).map_err(Into::into)
+            }
+            None => Ok(collection),
+        }
     }
 
     fn create_time_parser(
@@ -1169,55 +1222,43 @@ where
         Ok((data_types, feature_collection_builder))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "TODO: refactor to reduce arguments"
-    )]
-    fn compute_batch(
-        feature_iterator: &mut OgrDatasetIterator,
-        feature_collection_builder: FeatureCollectionBuilder<G>,
-        dataset_information: &OgrSourceDataset,
-        data_types: &HashMap<String, FeatureDataType>,
-        query_rectangle: &VectorQueryRectangle,
-        time_extractor: &mut dyn FnMut(&Feature) -> Result<TimeInterval>,
-        time_attribute_parser: &dyn Fn(FieldValue) -> Result<TimeInstance>,
-        chunk_byte_size: usize,
-    ) -> Result<FeatureCollection<G>> {
-        let was_spatial_filtered_by_ogr = feature_iterator.was_spatial_filtered_by_ogr();
-        let was_time_filtered_by_ogr = feature_iterator.was_time_filtered_by_ogr();
+    fn compute_batch(&mut self) -> Result<FeatureCollection<G>> {
+        let was_spatial_filtered_by_ogr = self.dataset_iterator.was_spatial_filtered_by_ogr();
+        let was_time_filtered_by_ogr = self.dataset_iterator.was_time_filtered_by_ogr();
 
-        let mut builder = feature_collection_builder.finish_header();
+        let mut builder = self.feature_collection_builder.clone().finish_header();
 
-        let default_geometry: Option<G> = match &dataset_information.default_geometry {
+        let default_geometry: Option<G> = match &self.dataset_information.default_geometry {
             Some(tg) => Some(tg.clone().try_into()?),
             None => None,
         };
 
-        for feature in feature_iterator {
+        for feature in &mut self.dataset_iterator {
             if let Err(error) = Self::add_feature_to_batch(
-                dataset_information.on_error,
+                self.dataset_information.on_error,
                 &default_geometry,
-                data_types,
-                query_rectangle,
-                time_extractor,
-                time_attribute_parser,
+                &self.data_types,
+                &self.query_rectangle,
+                &mut self.time_extractor,
+                &self.time_attribute_parser,
                 &mut builder,
                 &feature,
                 was_time_filtered_by_ogr,
                 was_spatial_filtered_by_ogr,
             ) {
-                match dataset_information.on_error {
+                match self.dataset_information.on_error {
                     OgrSourceErrorSpec::Ignore => continue,
                     OgrSourceErrorSpec::Abort => return Err(error),
                 }
             }
 
-            if !builder.is_empty() && builder.estimate_memory_size() >= chunk_byte_size {
+            if !builder.is_empty() && builder.estimate_memory_size() >= self.chunk_byte_size {
                 break;
             }
         }
 
-        let cache_ttl = dataset_information
+        let cache_ttl = self
+            .dataset_information
             .cache_ttl
             .expect("cache TTL must be resolved before constructing an OGR stream");
         builder.cache_hint(cache_ttl.into());
@@ -1419,62 +1460,49 @@ where
 {
     type Item = Result<FeatureCollection<G>>;
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if self.is_terminated() {
-            return Poll::Ready(None);
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(emitted_at) = self.emitted_at.take() {
+            self.processing_time = emitted_at.elapsed();
         }
 
-        let mut this = self.project();
-
         loop {
-            if let Some(future) = this.future.as_mut().as_pin_mut() {
-                // try to fetch result from future
+            // every path that does not set a new state ends the stream
+            match std::mem::replace(&mut self.state, OgrSourceStreamState::Ended) {
+                OgrSourceStreamState::Ended => return Poll::Ready(None),
+                OgrSourceStreamState::Idle(reader) => {
+                    self.state = OgrSourceStreamState::Reading(reader.spawn_read());
+                }
+                OgrSourceStreamState::Reading(mut task) => {
+                    let Poll::Ready(result) = Pin::new(&mut task).poll(cx) else {
+                        self.state = OgrSourceStreamState::Reading(task);
+                        return Poll::Pending;
+                    };
 
-                let collection: Result<FeatureCollection<G>> = ready!(future.poll(cx));
-                this.future.set(None);
+                    let OgrBatch {
+                        collection,
+                        read_time,
+                        reader,
+                    } = match result.map_err(Into::into).flatten() {
+                        Ok(batch) => batch,
+                        Err(error) => return Poll::Ready(Some(Err(error))),
+                    };
 
-                match collection {
-                    Err(e) => {
-                        *this.has_ended = true;
-
-                        return Poll::Ready(Some(Err(e)));
+                    if collection.is_empty() {
+                        // only emit an empty collection if there was no previous result
+                        return Poll::Ready((!self.has_emitted).then_some(Ok(collection)));
                     }
-                    Ok(collection) if collection.is_empty() => {
-                        *this.has_ended = true;
 
-                        return if *this.prestine {
-                            // only emit empty collection if there was no previous result
-                            Poll::Ready(Some(Ok(collection)))
-                        } else {
-                            Poll::Ready(None)
-                        };
-                    }
-                    Ok(collection) => {
-                        if *this.prestine {
-                            *this.prestine = false;
-                        }
+                    self.has_emitted = true;
+                    self.state = if is_worth_reading_ahead(read_time, self.processing_time) {
+                        OgrSourceStreamState::Reading(reader.spawn_read())
+                    } else {
+                        OgrSourceStreamState::Idle(reader)
+                    };
+                    self.emitted_at = Some(Instant::now());
 
-                        return Poll::Ready(Some(Ok(collection)));
-                    }
+                    return Poll::Ready(Some(Ok(collection)));
                 }
             }
-
-            // spawn new task…
-
-            let future = Self::compute_batch_future(
-                this.dataset_iterator.clone(),
-                this.dataset_information.clone(),
-                this.feature_collection_builder.clone(),
-                this.data_types.clone(),
-                this.query_rectangle.clone(),
-                this.time_extractor.clone(),
-                this.time_attribute_parser.clone(),
-                *this.chunk_byte_size,
-            );
-
-            // …and store it
-
-            this.future.set(Some(future.boxed()));
         }
     }
 }
@@ -1485,7 +1513,7 @@ where
     FeatureCollectionRowBuilder<G>: FeatureCollectionBuilderGeometryHandler<G>,
 {
     fn is_terminated(&self) -> bool {
-        self.has_ended
+        matches!(self.state, OgrSourceStreamState::Ended)
     }
 }
 
@@ -5529,6 +5557,168 @@ mod tests {
         .unwrap();
 
         assert!(result.chunks_equal_ignoring_cache_hint(&pc));
+    }
+
+    /// Streams a CSV file with one point per given start date, where each point is a batch of its own
+    async fn stream_points_with_start(
+        directory: &tempfile::TempDir,
+        start_dates: &[&str],
+    ) -> OgrSourceStream<MultiPoint> {
+        let rows = start_dates
+            .iter()
+            .enumerate()
+            .map(|(i, start)| format!("{i},{i},{start}\n"))
+            .collect::<Vec<_>>()
+            .concat();
+        let file_name = directory.path().join("points.csv");
+        std::fs::write(&file_name, format!("x,y,start\n{rows}")).unwrap();
+
+        OgrSourceStream::new(
+            OgrSourceDataset {
+                file_name,
+                layer_name: "points".to_owned(),
+                data_type: Some(VectorDataType::MultiPoint),
+                time: OgrSourceDatasetTimeType::Start {
+                    start_field: "start".to_owned(),
+                    // a format that OGR leaves as text, where it would convert ISO dates itself
+                    start_format: OgrSourceTimeFormat::Custom {
+                        custom_format: DateTimeParseFormat::custom("%d.%m.%Y".to_owned()),
+                    },
+                    duration: OgrSourceDurationSpec::Zero,
+                },
+                default_geometry: None,
+                columns: Some(OgrSourceColumnSpec {
+                    format_specifics: Some(Csv {
+                        header: CsvHeader::Yes,
+                    }),
+                    x: "x".to_owned(),
+                    y: Some("y".to_owned()),
+                    int: vec![],
+                    float: vec![],
+                    text: vec![],
+                    bool: vec![],
+                    datetime: vec![],
+                    rename: None,
+                }),
+                force_ogr_time_filter: false,
+                force_ogr_spatial_filter: false,
+                on_error: OgrSourceErrorSpec::Abort,
+                sql_query: None,
+                attribute_query: None,
+                cache_ttl: Some(CacheTtlSeconds::new(0)),
+            },
+            VectorQueryRectangle::new(
+                BoundingBox2D::new((-180.0, -90.0).into(), (180.0, 90.0).into()).unwrap(),
+                TimeInterval::default(),
+                ColumnSelection::all(),
+            ),
+            1,
+            vec![],
+        )
+        .await
+        .unwrap()
+    }
+
+    #[test]
+    fn it_reads_ahead_if_reading_and_processing_take_long() {
+        let short = Duration::from_micros(100);
+        let long = Duration::from_millis(5);
+
+        assert!(is_worth_reading_ahead(long, long));
+        assert!(!is_worth_reading_ahead(long, short));
+        assert!(!is_worth_reading_ahead(short, long));
+        // there is no processing time before the first batch
+        assert!(!is_worth_reading_ahead(long, Duration::ZERO));
+    }
+
+    #[tokio::test]
+    async fn it_measures_how_long_the_consumer_processes_a_batch() {
+        let directory = tempfile::tempdir().unwrap();
+        let start_dates = ["01.01.2014", "02.01.2014"];
+        let mut stream = stream_points_with_start(&directory, &start_dates).await;
+
+        stream.next().await.unwrap().unwrap();
+        assert_eq!(stream.processing_time, Duration::ZERO);
+
+        let processing_time = Duration::from_millis(5);
+        tokio::time::sleep(processing_time).await;
+        stream.next().await.unwrap().unwrap();
+        assert!(stream.processing_time >= processing_time);
+    }
+
+    #[tokio::test]
+    async fn it_emits_the_same_batches_if_it_reads_ahead() {
+        let directory = tempfile::tempdir().unwrap();
+        let start_dates = ["01.01.2014", "02.01.2014", "no date"];
+        let mut stream = stream_points_with_start(&directory, &start_dates).await;
+
+        // read ahead by hand, since reading these batches is too fast for the stream to do so
+        let mut batches = vec![];
+        for _ in 0..2 {
+            batches.push(stream.next().await.unwrap().unwrap());
+            stream.state = match std::mem::replace(&mut stream.state, OgrSourceStreamState::Ended) {
+                OgrSourceStreamState::Idle(reader) => {
+                    OgrSourceStreamState::Reading(reader.spawn_read())
+                }
+                state => state,
+            };
+        }
+
+        assert_eq!(batches[0].coordinates(), [Coordinate2D::new(0., 0.)]);
+        assert_eq!(batches[1].coordinates(), [Coordinate2D::new(1., 1.)]);
+        assert!(stream.next().await.unwrap().is_err());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn it_streams_one_batch_after_another() {
+        let directory = tempfile::tempdir().unwrap();
+        let start_dates = ["01.01.2014", "02.01.2014", "03.01.2014"];
+        let mut stream = stream_points_with_start(&directory, &start_dates).await;
+
+        let batches: Vec<MultiPointCollection> = stream.by_ref().try_collect().await.unwrap();
+
+        let coordinates: Vec<_> = batches
+            .iter()
+            .map(GeometryCollection::coordinates)
+            .collect();
+        assert_eq!(
+            coordinates,
+            [
+                [Coordinate2D::new(0., 0.)],
+                [Coordinate2D::new(1., 1.)],
+                [Coordinate2D::new(2., 2.)],
+            ]
+        );
+        assert!(stream.is_terminated());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn it_emits_one_empty_batch_for_an_empty_dataset() {
+        let directory = tempfile::tempdir().unwrap();
+        let stream = stream_points_with_start(&directory, &[]).await;
+
+        let batches: Vec<MultiPointCollection> = stream.try_collect().await.unwrap();
+
+        assert_eq!(batches.len(), 1);
+        assert!(batches[0].is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_emits_the_batches_before_an_error_and_then_ends() {
+        let directory = tempfile::tempdir().unwrap();
+        let start_dates = ["01.01.2014", "no date", "03.01.2014"];
+        let mut stream = stream_points_with_start(&directory, &start_dates).await;
+
+        let batch = stream.next().await.unwrap().unwrap();
+        assert_eq!(batch.len(), 1);
+
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert!(matches!(error, Error::TimeParse { .. }), "{error:?}");
+
+        assert!(stream.is_terminated());
+        assert!(stream.next().await.is_none());
     }
 
     #[tokio::test]
