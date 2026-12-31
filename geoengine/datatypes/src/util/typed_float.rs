@@ -158,9 +158,44 @@ typed_f64_proxy!(
     tf64::StrictlyPositiveFinite
 );
 
+/// Converts the results of calculations with typed floats, which can be infinite or zero, back into a proxy.
+macro_rules! try_from_calculation_result {
+    ($Name:ident, $($Result:ty),+) => {
+        $(
+            impl TryFrom<$Result> for $Name {
+                type Error = typed_floats::InvalidNumber;
+
+                fn try_from(value: $Result) -> Result<Self, Self::Error> {
+                    Self::new(value.get())
+                }
+            }
+        )+
+    };
+}
+
+try_from_calculation_result!(FiniteF64, tf64::NonNaN);
+try_from_calculation_result!(
+    NonNegativeFiniteF64,
+    tf64::NonNaN,
+    tf64::Positive,
+    tf64::StrictlyPositive
+);
+try_from_calculation_result!(
+    PositiveFiniteF64,
+    tf64::NonNaN,
+    tf64::Positive,
+    tf64::StrictlyPositive
+);
+
+impl NonNegativeFiniteF64 {
+    pub const ZERO: Self = Self::new_unchecked(0.);
+    pub const ONE: Self = Self::new_unchecked(1.);
+}
+
 impl PositiveFiniteF64 {
     pub const ONE: Self = Self::new_unchecked(1.);
     pub const TWO: Self = Self::new_unchecked(2.);
+    pub const MAX: Self = Self::new_unchecked(f64::MAX);
 }
 
 impl std::ops::Neg for NonZeroFiniteF64 {
@@ -168,6 +203,12 @@ impl std::ops::Neg for NonZeroFiniteF64 {
 
     fn neg(self) -> Self::Output {
         Self(-self.0)
+    }
+}
+
+impl From<PositiveFiniteF64> for NonNegativeFiniteF64 {
+    fn from(value: PositiveFiniteF64) -> Self {
+        Self(value.0.into())
     }
 }
 
@@ -208,6 +249,19 @@ mod tests {
         for invalid in [0.0, -0.0, -1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
             assert!(PositiveFiniteF64::new(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn it_converts_calculation_results() {
+        let max = PositiveFiniteF64::MAX;
+        let one = PositiveFiniteF64::ONE;
+
+        assert_eq!(
+            PositiveFiniteF64::try_from(*one + *one),
+            Ok(PositiveFiniteF64::TWO)
+        );
+        assert!(PositiveFiniteF64::try_from(*max + *max).is_err());
+        assert!(NonNegativeFiniteF64::try_from(*max * *max).is_err());
     }
 
     #[test]

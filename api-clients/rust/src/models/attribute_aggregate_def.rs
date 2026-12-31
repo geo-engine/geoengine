@@ -12,13 +12,13 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AttributeAggregateDef {
-    /// Name of the source column to aggregate.
+    /// Name of the output column that stores the aggregated values.
     #[serde(rename = "columnName")]
     pub column_name: String,
     /// Aggregation function applied to the source column.
     #[serde(rename = "aggregateType")]
     pub aggregate_type: models::AttributeAggregateType,
-    /// Optional measurement metadata for the aggregated result.
+    /// Optional measurement metadata for the aggregated result. If unset, it is taken from the source column.
     #[serde(rename = "measurement", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub measurement: Option<Option<Box<models::Measurement>>>,
 }

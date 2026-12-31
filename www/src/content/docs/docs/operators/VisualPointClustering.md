@@ -12,6 +12,16 @@ An exemplary use case for this operator is the visualization of point data in an
 There, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.
 These circles then pose a decluttered view of the data, e.g., via a WFS endpoint.
 
+## Aggregate Types
+
+The following describes how the values of all points in a circle are aggregated.
+Missing values are ignored.
+
+- `meanNumber`: The mean of all numbers.
+- `stringSample`: Up to three different texts or dates, separated by commas.
+  They are a random sample in which frequent values are more likely.
+  The same points in a circle always lead to the same sample, regardless of their order.
+
 ## Errors
 
 If the source value `vector` is not a point collection, an error is thrown.
@@ -27,7 +37,7 @@ If multiple columns in `columnAggregates` have the same names, an error is throw
 | resolution       | number | Spatial resolution used during clustering.                                             | `0.5`<br>`1`                                                                                                                                                                         |
 | radiusColumn     | string | Column name used to store the cluster radius.                                          | `"__radius"`                                                                                                                                                                         |
 | countColumn      | string | Column name used to store the number of clustered points.                              | `"__count"`                                                                                                                                                                          |
-| columnAggregates | object | Map of source columns to aggregation definitions used for clustered output attributes. | `{"mean_population":{"columnName":"population","aggregateType":"MeanNumber","measurement":{"type":"unitless"}},"sample_names":{"columnName":"name","aggregateType":"StringSample"}}` |
+| columnAggregates | object | Map of source columns to aggregation definitions used for clustered output attributes. | `{"population":{"columnName":"mean_population","aggregateType":"meanNumber","measurement":{"type":"unitless"}},"name":{"columnName":"sample_names","aggregateType":"stringSample"}}` |
 
 ## Sources
 
@@ -43,19 +53,20 @@ If multiple columns in `columnAggregates` have the same names, an error is throw
     "params": {
         "minRadiusPx": 8,
         "deltaPx": 1,
+        "resolution": 0.5,
         "radiusColumn": "__radius",
         "countColumn": "__count",
         "columnAggregates": {
-            "mean_population": {
-                "columnName": "population",
-                "aggregateType": "MeanNumber",
+            "population": {
+                "columnName": "mean_population",
+                "aggregateType": "meanNumber",
                 "measurement": {
                     "type": "unitless"
                 }
             },
-            "sample_names": {
-                "columnName": "name",
-                "aggregateType": "StringSample"
+            "name": {
+                "columnName": "sample_names",
+                "aggregateType": "stringSample"
             }
         }
     },

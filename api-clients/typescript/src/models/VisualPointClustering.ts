@@ -38,6 +38,16 @@ import {
  * There, you can use this operator as the final step of the processing graph to cluster the points and display them as circles.
  * These circles then pose a decluttered view of the data, e.g., via a WFS endpoint.
  * 
+ * ## Aggregate Types
+ * 
+ * The following describes how the values of all points in a circle are aggregated.
+ * Missing values are ignored.
+ * 
+ * - `meanNumber`: The mean of all numbers.
+ * - `stringSample`: Up to three different texts or dates, separated by commas.
+ *   They are a random sample in which frequent values are more likely.
+ *   The same points in a circle always lead to the same sample, regardless of their order.
+ * 
  * ## Errors
  * 
  * If the source value `vector` is not a point collection, an error is thrown.
