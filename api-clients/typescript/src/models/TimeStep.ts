@@ -21,7 +21,12 @@ import {
 } from './TimeGranularity';
 
 /**
+ * The length of a step in time, for example one month.
  * 
+ * A series of steps is always counted from its reference time.
+ * If a month does not have the day of the reference, the step starts on the last day of this month.
+ * So monthly steps from 31 January 2024 start on 31 January, 29 February, 31 March and 30 April.
+ * For calendar months, use a reference on the first day of a month.
  * @export
  * @interface TimeStep
  */

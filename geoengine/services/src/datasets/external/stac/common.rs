@@ -699,7 +699,7 @@ pub fn snap_time_interval(
     match time_dimension {
         TimeDimension::Regular(regular) => {
             let start = regular.snap_prev(time).ok()?;
-            let end = (start + regular.step).ok()?;
+            let end = regular.next_step(start).ok()?;
             TimeInterval::new(start, end).ok()
         }
         TimeDimension::Irregular => None,

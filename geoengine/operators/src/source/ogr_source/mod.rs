@@ -2078,6 +2078,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn it_ends_monthly_features_on_the_last_day_of_a_shorter_month() {
+        let start = DateTime::new_utc(2024, 1, 31, 0, 0, 0);
+        let month = OgrSourceDurationSpec::Value(TimeStep::months(1).unwrap());
+
+        assert_eq!(
+            (TimeInstance::from(start) + month).unwrap(),
+            DateTime::new_utc(2024, 2, 29, 0, 0, 0).into()
+        );
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines)]
     fn specification_serde() {
         let spec = OgrSourceDataset {

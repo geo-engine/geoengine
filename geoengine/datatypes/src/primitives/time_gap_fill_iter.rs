@@ -1,4 +1,4 @@
-use crate::primitives::{RegularTimeDimension, TimeStep};
+use crate::primitives::RegularTimeDimension;
 use crate::primitives::{TimeInstance, TimeInterval};
 use std::iter::Peekable;
 
@@ -337,16 +337,27 @@ impl TimeGapFill for TimeEmptySingleFill {
     }
 }
 
+/// The end of a step that starts at `start`.
+/// The step has its full length even if `start` is not aligned to the `dimension`.
+fn end_of_step(dimension: RegularTimeDimension, start: TimeInstance) -> TimeInstance {
+    if dimension.valid_step(start) {
+        dimension.next_step(start)
+    } else {
+        start + dimension.step
+    }
+    .expect("TimeStep addition overflowed") // TODO: check range overflow?
+}
+
 pub struct TimeGapRegularFill {
-    step: TimeStep,
+    dimension: RegularTimeDimension,
     last_time: Option<TimeInstance>,
     finished: bool,
 }
 
 impl TimeGapRegularFill {
-    pub fn new(step: TimeStep) -> Self {
+    pub fn new(dimension: RegularTimeDimension) -> Self {
         Self {
-            step,
+            dimension,
             last_time: None,
             finished: false,
         }
@@ -370,7 +381,7 @@ impl TimeGapFill for TimeGapRegularFill {
             // the source produces an element that starts later then the previous element ended
             (Some(last), Some(peek)) if last < peek.start() => {
                 let next_start = last;
-                let next_end = (last + self.step).expect("TimeStep addition overflowed"); // TODO: check range overflow?
+                let next_end = end_of_step(self.dimension, last);
                 self.last_time = Some(next_end);
                 TimeGapFillNextAction::CreateFillElement(TimeInterval::new_unchecked(
                     next_start, next_end,
@@ -388,14 +399,17 @@ impl TimeGapFill for TimeGapRegularFill {
 }
 
 pub struct TimeGapRegularPrepend {
-    step: TimeStep,
+    dimension: RegularTimeDimension,
     next_time: Option<TimeInstance>,
 }
 
 impl TimeGapRegularPrepend {
-    pub fn new(step: TimeStep, first_element_start_required: TimeInstance) -> Self {
+    pub fn new(
+        dimension: RegularTimeDimension,
+        first_element_start_required: TimeInstance,
+    ) -> Self {
         Self {
-            step,
+            dimension,
             next_time: Some(first_element_start_required),
         }
     }
@@ -410,10 +424,8 @@ impl TimeGapFill for TimeGapRegularPrepend {
             (Some(_start), None) => TimeGapFillNextAction::End,
             // the first element starts after the required start so a single fill element is inserted here
             (Some(next_time), Some(peek)) if next_time < peek.start() => {
-                let next_element = TimeInterval::new_unchecked(
-                    next_time,
-                    (next_time + self.step).expect("TimeStep addition overflowed"), // TODO: check range overflow?
-                );
+                let next_element =
+                    TimeInterval::new_unchecked(next_time, end_of_step(self.dimension, next_time));
                 self.next_time = Some(next_element.end()); // we only need to check the first element, so we
                 TimeGapFillNextAction::CreateFillElement(next_element)
             }
@@ -427,16 +439,16 @@ impl TimeGapFill for TimeGapRegularPrepend {
 }
 
 pub struct TimeGapRegularAppend {
-    step: TimeStep,
+    dimension: RegularTimeDimension,
     last_time: TimeInstance,
     last_seen: Option<TimeInstance>,
     finished: bool,
 }
 
 impl TimeGapRegularAppend {
-    pub fn new(step: TimeStep, last_element_end_required: TimeInstance) -> Self {
+    pub fn new(dimension: RegularTimeDimension, last_element_end_required: TimeInstance) -> Self {
         Self {
-            step,
+            dimension,
             last_time: last_element_end_required,
             last_seen: None,
             finished: false,
@@ -460,7 +472,7 @@ impl TimeGapFill for TimeGapRegularAppend {
             // the next element in the source is None. Check if we need to append a fill element
             (Some(last_seen), None) if last_seen < self.last_time => {
                 let next_start = last_seen;
-                let next_end = (last_seen + self.step).expect("TimeStep addition overflowed"); // TODO: check range overflow?
+                let next_end = end_of_step(self.dimension, last_seen);
 
                 self.last_seen = Some(next_end);
                 TimeGapFillNextAction::CreateFillElement(TimeInterval::new_unchecked(
@@ -477,7 +489,7 @@ impl TimeGapFill for TimeGapRegularAppend {
 
 pub struct TimeEmptyRegularFill {
     range: TimeInterval,
-    step: TimeStep,
+    dimension: RegularTimeDimension,
     last_time: Option<TimeInterval>,
     fuse: bool,
 }
@@ -486,7 +498,7 @@ impl TimeEmptyRegularFill {
     pub fn new(regular_dimension: RegularTimeDimension, range: TimeInterval) -> Self {
         Self {
             range,
-            step: regular_dimension.step,
+            dimension: regular_dimension,
             last_time: None, // TODO: check range overflow?
             fuse: false,
         }
@@ -503,14 +515,14 @@ impl TimeGapFill for TimeEmptyRegularFill {
             (None, None) if !self.fuse => {
                 let next = TimeInterval::new_unchecked(
                     self.range.start(),
-                    (self.range.start() + self.step).expect("TimeStep addition overflowed"), // TODO: check range overflow?
+                    end_of_step(self.dimension, self.range.start()),
                 );
                 self.last_time = Some(next);
                 TimeGapFillNextAction::CreateFillElement(next)
             }
             (Some(last), None) if last.end() < self.range.end() => {
                 let next_start = last.end();
-                let next_end = (next_start + self.step).expect("TimeStep addition overflowed"); // TODO: check range overflow?
+                let next_end = end_of_step(self.dimension, next_start);
                 let next = TimeInterval::new_unchecked(next_start, next_end);
                 self.last_time = Some(next);
                 TimeGapFillNextAction::CreateFillElement(next)
@@ -549,32 +561,32 @@ where
     /// This creates an Iterator where time gaps between items are filled with a single tile inteval
     fn try_time_regular_fill(
         self,
-        step: TimeStep,
+        dimension: RegularTimeDimension,
     ) -> TryTimeGapFillIter<T, E, Self, TimeGapRegularFill> {
-        TryTimeGapFillIter::new(self, TimeGapRegularFill::new(step))
+        TryTimeGapFillIter::new(self, TimeGapRegularFill::new(dimension))
     }
 
     /// This creates an Iterator where a single fill item is prepended if the first item from the source starts after the specified start
     fn try_time_regular_prepend(
         self,
-        step: TimeStep,
+        dimension: RegularTimeDimension,
         first_element_start_required: TimeInstance,
     ) -> TryTimeGapFillIter<T, E, Self, TimeGapRegularPrepend> {
         TryTimeGapFillIter::new(
             self,
-            TimeGapRegularPrepend::new(step, first_element_start_required),
+            TimeGapRegularPrepend::new(dimension, first_element_start_required),
         )
     }
 
     /// This creates an Iterator where a single fill item is appended if the last item from the source ends after the specified end
     fn try_time_regular_append(
         self,
-        step: TimeStep,
+        dimension: RegularTimeDimension,
         last_element_end_required: TimeInstance,
     ) -> TryTimeGapFillIter<T, E, Self, TimeGapRegularAppend> {
         TryTimeGapFillIter::new(
             self,
-            TimeGapRegularAppend::new(step, last_element_end_required),
+            TimeGapRegularAppend::new(dimension, last_element_end_required),
         )
     }
 
@@ -596,9 +608,9 @@ where
         regular_dimension: RegularTimeDimension,
         range_to_cover: TimeInterval,
     ) -> TryTimeRegularRangeFillType<T, E, Self> {
-        self.try_time_regular_prepend(regular_dimension.step, range_to_cover.start())
-            .try_time_regular_fill(regular_dimension.step)
-            .try_time_regular_append(regular_dimension.step, range_to_cover.end())
+        self.try_time_regular_prepend(regular_dimension, range_to_cover.start())
+            .try_time_regular_fill(regular_dimension)
+            .try_time_regular_append(regular_dimension, range_to_cover.end())
             .try_time_regular_empty_fill(regular_dimension, range_to_cover)
     }
 }
@@ -608,6 +620,7 @@ impl<T: TimeFilledItem, E, I: Iterator<Item = Result<T, E>>> TryRegularTimeFillI
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::primitives::{DateTime, TimeStep};
 
     #[test]
     fn test_no_source_intervals() {
@@ -906,7 +919,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_fill(step);
+            .try_time_regular_fill(RegularTimeDimension::new_with_epoch_origin(step));
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -944,7 +957,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_fill(step);
+            .try_time_regular_fill(RegularTimeDimension::new_with_epoch_origin(step));
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -981,7 +994,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_prepend(step, start);
+            .try_time_regular_prepend(RegularTimeDimension::new_with_epoch_origin(step), start);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1020,7 +1033,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_prepend(step, start);
+            .try_time_regular_prepend(RegularTimeDimension::new_with_epoch_origin(step), start);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1049,7 +1062,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_prepend(step, start);
+            .try_time_regular_prepend(RegularTimeDimension::new_with_epoch_origin(step), start);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1078,7 +1091,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_prepend(step, start);
+            .try_time_regular_prepend(RegularTimeDimension::new_with_epoch_origin(step), start);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1107,7 +1120,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_append(step, end);
+            .try_time_regular_append(RegularTimeDimension::new_with_epoch_origin(step), end);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1146,7 +1159,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_append(step, end);
+            .try_time_regular_append(RegularTimeDimension::new_with_epoch_origin(step), end);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1175,7 +1188,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_append(step, end);
+            .try_time_regular_append(RegularTimeDimension::new_with_epoch_origin(step), end);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1204,7 +1217,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_append(step, end);
+            .try_time_regular_append(RegularTimeDimension::new_with_epoch_origin(step), end);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1234,8 +1247,8 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_prepend(step, start)
-            .try_time_regular_append(step, end);
+            .try_time_regular_prepend(RegularTimeDimension::new_with_epoch_origin(step), start)
+            .try_time_regular_append(RegularTimeDimension::new_with_epoch_origin(step), end);
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
 
         assert_eq!(
@@ -1264,7 +1277,7 @@ mod tests {
         let iter = intervals
             .into_iter()
             .map(|t| -> Result<TimeInterval, &str> { Ok(t) })
-            .try_time_regular_fill(step);
+            .try_time_regular_fill(RegularTimeDimension::new_with_epoch_origin(step));
         let result: Result<Vec<TimeInterval>, _> = iter.collect::<Result<Vec<_>, _>>();
         assert_eq!(result.unwrap(), vec![]);
     }
@@ -1516,5 +1529,30 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn it_fills_months_that_are_counted_from_the_last_day_of_a_month() {
+        let day = |month, day| TimeInstance::from(DateTime::new_utc(2024, month, day, 0, 0, 0));
+        let interval = |start, end| TimeInterval::new(start, end).unwrap();
+        let dimension = RegularTimeDimension::new(day(1, 31), TimeStep::months(1).unwrap());
+        let range = interval(day(2, 29), day(7, 31));
+        let expected = vec![
+            interval(day(2, 29), day(3, 31)),
+            interval(day(3, 31), day(4, 30)),
+            interval(day(4, 30), day(5, 31)),
+            interval(day(5, 31), day(6, 30)),
+            interval(day(6, 30), day(7, 31)),
+        ];
+
+        // no element, gaps before and after an element, and a gap between elements
+        for source in [vec![], vec![expected[2]], vec![expected[0], expected[4]]] {
+            let filled = source
+                .into_iter()
+                .map(Ok::<_, ()>)
+                .try_time_regular_range_fill(dimension, range)
+                .collect::<Result<Vec<_>, _>>();
+            assert_eq!(filled, Ok(expected.clone()));
+        }
     }
 }

@@ -18,7 +18,7 @@ use geoengine_datatypes::operations::reproject::ReprojectClipped;
 use geoengine_datatypes::primitives::{
     AxisAlignedRectangle, BandSelection, BoundingBox2D, CacheTtlSeconds, QueryRectangle,
     RasterQueryRectangle, RegularTimeDimension, SpatialPartition2D, SpatialResolution,
-    TimeDimension, TimeInstance, TimeInterval, TimeStep, TimeStepIter, VectorQueryRectangle,
+    TimeDimension, TimeInstance, TimeInterval, TimeStep, VectorQueryRectangle,
 };
 use geoengine_datatypes::raster::{GeoTransform, GridBoundingBox2D, GridIdx2D};
 use geoengine_datatypes::spatial_reference::{
@@ -1878,13 +1878,13 @@ fn regular_time_steps(
         );
     }
 
-    let iter = TimeStepIter::new_with_interval(interval, regular.step).map_err(|error| {
+    let iter = regular.step_iter(interval).map_err(|error| {
         geoengine_operators::error::Error::InvalidDataProviderConfig {
             reason: format!("could not iterate STAC regular time steps: {error}"),
         }
     })?;
     Ok(iter.map(move |start| {
-        let end = (start + regular.step).map_err(|error| {
+        let end = regular.next_step(start).map_err(|error| {
             geoengine_operators::error::Error::InvalidDataProviderConfig {
                 reason: format!("STAC regular time step overflow: {error}"),
             }
@@ -1933,7 +1933,7 @@ fn stac_query_time_interval(
             })?;
 
             let end = if end <= start {
-                (start + regular.step).map_err(|e| {
+                regular.next_step(start).map_err(|e| {
                     geoengine_operators::error::Error::InvalidDataProviderConfig {
                         reason: format!(
                             "could not extend empty snapped query interval by one regular step: {e}"

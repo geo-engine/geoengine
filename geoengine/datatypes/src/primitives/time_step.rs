@@ -164,9 +164,14 @@ impl TimeStep {
 
     /// Moves `time` by a number of steps, which can be negative.
     ///
+    /// If a month does not have the day of `time`, the result is the last day of this month.
+    /// So 31 January plus one month is 28 or 29 February, and plus two months is 31 March.
+    /// For a series of times, always count from the same `time` and not from the previous result,
+    /// since a shorter month would otherwise change the day of all later times.
+    ///
     /// # Errors
-    /// Fails if the result is outside of the valid times or if it is a day that the month does not have.
-    fn add_steps_to(self, time: TimeInstance, steps: i64) -> Result<TimeInstance> {
+    /// Fails if the result is outside of the valid times.
+    pub fn add_steps_to(self, time: TimeInstance, steps: i64) -> Result<TimeInstance> {
         if time.is_min() || time.is_max() {
             // begin and end of time are special values, we don't want to do arithmetics on them
             return Ok(time);
@@ -177,6 +182,36 @@ impl TimeStep {
                 TimeInstance::from_millis(time.inner().saturating_add(millis.saturating_mul(steps)))
             }
             StepLength::Months(months) => add_months(time, months.saturating_mul(steps)),
+        }
+    }
+
+    /// The number of steps from the `reference` to the latest step that is not after `time`.
+    /// It is negative for a `time` before the `reference`.
+    ///
+    /// # Errors
+    /// This method uses chrono and therefore fails if a `TimeInstance` is outside chronos valid date range.
+    ///
+    pub fn steps_since(self, reference: TimeInstance, time: TimeInstance) -> Result<i64> {
+        // a step of zero has no other step than the reference
+        let steps_between =
+            |distance: i64, length: i64| distance.checked_div_euclid(length).unwrap_or(0);
+
+        match self.length() {
+            StepLength::Millis(millis) => {
+                Ok(steps_between(time.inner() - reference.inner(), millis))
+            }
+            StepLength::Months(months) => {
+                let distance = months_since_year_zero(date_time_of(time)?)
+                    - months_since_year_zero(date_time_of(reference)?);
+                let steps = steps_between(distance, months);
+
+                // the reference can be at a later day or time of the month
+                if self.add_steps_to(reference, steps)? > time {
+                    Ok(steps - 1)
+                } else {
+                    Ok(steps)
+                }
+            }
         }
     }
 
@@ -194,28 +229,7 @@ impl TimeStep {
         let reference: TimeInstance = reference.try_into()?;
         let time_to_snap: TimeInstance = time_to_snap.try_into()?;
 
-        // a step of zero has no other step than the reference
-        let steps_between =
-            |distance: i64, length: i64| distance.checked_div_euclid(length).unwrap_or(0);
-
-        match self.length() {
-            StepLength::Millis(millis) => {
-                let steps = steps_between(time_to_snap.inner() - reference.inner(), millis);
-                TimeInstance::from_millis(reference.inner() + steps * millis)
-            }
-            StepLength::Months(months) => {
-                let distance = months_since_year_zero(date_time_of(time_to_snap)?)
-                    - months_since_year_zero(date_time_of(reference)?);
-                let snapped = add_months(reference, steps_between(distance, months) * months)?;
-
-                // the reference can be at a later day or time of the month
-                if snapped > time_to_snap {
-                    add_months(snapped, -months)
-                } else {
-                    Ok(snapped)
-                }
-            }
-        }
+        self.add_steps_to(reference, self.steps_since(reference, time_to_snap)?)
     }
 
     /// Snaps a `TimeInstance` relative to a given reference `TimeInstance`.
@@ -262,10 +276,11 @@ fn months_since_year_zero(date_time: DateTime) -> i64 {
     i64::from(date_time.year()) * 12 + i64::from(date_time.month0())
 }
 
-/// Moves `time` by a number of months to the same day and time of day.
+/// Moves `time` by a number of months to the same day and time of day, or to the last day of the
+/// month if it does not have this day.
 ///
 /// # Errors
-/// Fails if the month does not have this day or if the result is outside of the valid times.
+/// Fails if the result is outside of the valid times.
 fn add_months(time: TimeInstance, months: i64) -> Result<TimeInstance> {
     let date_time = date_time_of(time)?;
 
@@ -276,7 +291,7 @@ fn add_months(time: TimeInstance, months: i64) -> Result<TimeInstance> {
         i32::MAX
     });
     let month = months.rem_euclid(12) as u8 + 1;
-    let day = date_time.day();
+    let day = date_time.day().min(days_in_month(year, month));
 
     let date_time = DateTime::new_utc_checked_with_millis(
         year,
@@ -290,6 +305,15 @@ fn add_months(time: TimeInstance, months: i64) -> Result<TimeInstance> {
     .context(error::DateTimeOutOfBounds { year, month, day })?;
 
     Ok(TimeInstance::from(date_time))
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
 }
 
 impl Add<TimeStep> for TimeInstance {
@@ -360,8 +384,10 @@ impl TryFrom<Duration> for TimeStep {
 pub struct TimeStepIter {
     reference_time: TimeInstance,
     time_step: TimeStep,
-    curr: u32,
-    steps: u32,
+    /// The number of steps from the `reference_time` to the next item
+    curr: i64,
+    /// The number of steps from the `reference_time` to the first step that is not an item
+    end: i64,
 }
 
 impl TimeStepIter {
@@ -385,8 +411,27 @@ impl TimeStepIter {
             reference_time,
             time_step,
             curr: 0,
-            steps,
+            end: i64::from(steps),
         }
+    }
+
+    /// Create a new `TimeStepIter` for the steps from `first` to before `end`, counted from the `reference_time`.
+    /// # Errors
+    /// This method fails if the start of the first step or the end of the last one is not valid in chrono.
+    pub(super) fn new_with_steps(
+        reference_time: TimeInstance,
+        time_step: TimeStep,
+        first: i64,
+        end: i64,
+    ) -> Result<Self> {
+        time_step.add_steps_to(reference_time, first)?;
+        time_step.add_steps_to(reference_time, end)?;
+        Ok(Self {
+            reference_time,
+            time_step,
+            curr: first,
+            end,
+        })
     }
 
     /// Create a new `TimeStepIter` which produces all `TimeInstance`s contained in the given `time_interval`.
@@ -404,18 +449,18 @@ impl TimeStepIter {
         Self::new(time_interval.start(), time_step, num_steps)
     }
 
-    /// Create a new `Iterator` which will return `TimeInterval` starting at each `TimeInstance`.
+    /// Create a new `Iterator` which will return the `TimeInterval` from each step to the next one.
     /// The `Iterator` uses a maximum value `max_t2` if the end of the `TimeInterval` is not valid.
-    pub fn into_intervals(
-        self,
-        step_to_t_2: TimeStep,
-        max_t2: TimeInstance,
-    ) -> impl Iterator<Item = TimeInterval> {
-        self.map(move |t_1| {
-            let t_2 = t_1 + step_to_t_2;
-            let t_2 = t_2.unwrap_or(max_t2);
-            TimeInterval::new_unchecked(t_1, t_2)
-        })
+    pub fn into_intervals(self, max_t2: TimeInstance) -> TimeStepIntervalIter {
+        TimeStepIntervalIter {
+            steps: self,
+            max_t2,
+        }
+    }
+
+    /// The time of the next step, even if it is not an item anymore
+    fn peek(&self) -> Result<TimeInstance> {
+        self.time_step.add_steps_to(self.reference_time, self.curr)
     }
 }
 
@@ -423,14 +468,11 @@ impl Iterator for TimeStepIter {
     type Item = TimeInstance;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.curr >= self.steps {
+        if self.curr >= self.end {
             return None;
         }
 
-        let next = self
-            .time_step
-            .add_steps_to(self.reference_time, i64::from(self.curr))
-            .ok()?;
+        let next = self.peek().ok()?;
 
         self.curr += 1;
 
@@ -438,7 +480,29 @@ impl Iterator for TimeStepIter {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.steps as usize, Some(self.steps as usize))
+        let remaining = usize::try_from(self.end - self.curr).unwrap_or(0);
+        (remaining, Some(remaining))
+    }
+}
+
+/// An `Iterator` over the intervals between the steps of a [`TimeStepIter`]
+#[derive(Debug, Clone)]
+pub struct TimeStepIntervalIter {
+    steps: TimeStepIter,
+    max_t2: TimeInstance,
+}
+
+impl Iterator for TimeStepIntervalIter {
+    type Item = TimeInterval;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let t_1 = self.steps.next()?;
+        let t_2 = self.steps.peek().unwrap_or(self.max_t2);
+        Some(TimeInterval::new_unchecked(t_1, t_2))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.steps.size_hint()
     }
 }
 
@@ -1748,5 +1812,70 @@ mod tests {
         assert_eq!(times.len(), 60 * 24);
         assert_eq!(times.last(), Some(&(end - 3_600_000)));
         assert!(TimeStepIter::new_with_interval(interval, TimeStep::millis(1).unwrap()).is_err());
+    }
+
+    fn utc(year: i32, month: u8, day: u8) -> TimeInstance {
+        DateTime::new_utc(year, month, day, 12, 30, 0).into()
+    }
+
+    #[test]
+    fn it_uses_the_last_day_of_shorter_months() {
+        let month = TimeStep::months(1).unwrap();
+        let year = TimeStep::years(1).unwrap();
+
+        assert_eq!((utc(2024, 1, 31) + month).unwrap(), utc(2024, 2, 29));
+        assert_eq!((utc(2023, 1, 31) + month).unwrap(), utc(2023, 2, 28));
+        assert_eq!((utc(1900, 1, 31) + month).unwrap(), utc(1900, 2, 28));
+        assert_eq!((utc(2000, 1, 31) + month).unwrap(), utc(2000, 2, 29));
+        assert_eq!((utc(2024, 3, 31) - month).unwrap(), utc(2024, 2, 29));
+        assert_eq!((utc(2024, 2, 29) + year).unwrap(), utc(2025, 2, 28));
+
+        // the last day of a shorter month stays the same day
+        assert_eq!((utc(2024, 4, 30) + month).unwrap(), utc(2024, 5, 30));
+    }
+
+    #[test]
+    fn it_counts_months_from_the_reference() {
+        let steps = TimeStepIter::new(utc(2024, 1, 31), TimeStep::months(1).unwrap(), 5).unwrap();
+
+        assert_eq!(
+            steps.clone().collect::<Vec<_>>(),
+            [
+                utc(2024, 1, 31),
+                utc(2024, 2, 29),
+                utc(2024, 3, 31),
+                utc(2024, 4, 30),
+                utc(2024, 5, 31),
+            ]
+        );
+        assert_eq!(
+            steps.into_intervals(TimeInstance::MAX).last(),
+            Some(TimeInterval::new(utc(2024, 5, 31), utc(2024, 6, 30)).unwrap())
+        );
+    }
+
+    #[test]
+    fn it_snaps_to_the_last_day_of_shorter_months() {
+        let month = TimeStep::months(1).unwrap();
+        let reference = utc(2024, 1, 31);
+        let snap = |time| month.snap_relative(reference, time).unwrap();
+
+        assert_eq!(snap(utc(2024, 2, 28)), utc(2024, 1, 31));
+        assert_eq!(snap(utc(2024, 2, 29)), utc(2024, 2, 29));
+        assert_eq!(snap(utc(2024, 3, 30)), utc(2024, 2, 29));
+        assert_eq!(snap(utc(2024, 3, 31)), utc(2024, 3, 31));
+        // before the reference
+        assert_eq!(snap(utc(2023, 3, 1)), utc(2023, 2, 28));
+
+        let leap_day = utc(2020, 2, 29);
+        let year = TimeStep::years(1).unwrap();
+        assert_eq!(
+            year.snap_relative(leap_day, utc(2023, 6, 1)).unwrap(),
+            utc(2023, 2, 28)
+        );
+        assert_eq!(
+            year.snap_relative(leap_day, utc(2024, 6, 1)).unwrap(),
+            utc(2024, 2, 29)
+        );
     }
 }
