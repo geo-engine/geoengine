@@ -662,7 +662,9 @@ where
                 processing_graph,
                 computation,
             )),
-            Some(Box::new(QuotaCheckerImpl { user_db: self.db() }) as QuotaChecker),
+            Some(Box::new(QuotaCheckerImpl {
+                user_db: Arc::new(self.db()),
+            }) as QuotaChecker),
             self.context.gdal_read_ahead,
             self.context.processing_runtime.clone(),
             self.context
@@ -4058,6 +4060,42 @@ mod tests {
         }
 
         assert!(success);
+    }
+
+    #[ge_context::test]
+    async fn quota_checks_give_back_their_connections_without_being_polled(
+        app_ctx: PostgresContext<NoTls>,
+    ) {
+        use geoengine_operators::meta::quota::QuotaCheck;
+
+        let session = app_ctx.create_anonymous_session().await.unwrap();
+        let db = app_ctx.session_context(session).db();
+        let pool_size = 10; // the default of `bb8`
+
+        // opens all connections, so that each check gets one at once
+        let connections = futures::future::try_join_all((0..pool_size).map(|_| db.conn_pool.get()))
+            .await
+            .unwrap();
+        drop(connections);
+
+        let checker = QuotaCheckerImpl {
+            user_db: Arc::new(db.clone()),
+        };
+        let mut checks: Vec<_> = (0..pool_size)
+            .map(|_| checker.ensure_quota_available())
+            .collect();
+        for check in &mut checks {
+            assert!(futures::poll!(check.as_mut()).is_pending());
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(10), db.quota_available())
+            .await
+            .expect("checks that are not polled should not keep all connections")
+            .unwrap();
+
+        for check in checks {
+            check.await.unwrap();
+        }
     }
 
     #[ge_context::test]

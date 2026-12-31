@@ -52,6 +52,7 @@ use geoengine_operators::{
             GdalProcessPool, GdalProcessPoolAccess, ReadStatusListener, noop_read_status_listener,
         },
     },
+    util::spawn,
 };
 use rayon::ThreadPool;
 use std::{str::FromStr, sync::Arc};
@@ -738,11 +739,11 @@ where
 }
 
 pub struct QuotaCheckerImpl<U: UserDb> {
-    pub(crate) user_db: U,
+    pub(crate) user_db: Arc<U>,
 }
 
 #[async_trait]
-impl<U: UserDb> QuotaCheck for QuotaCheckerImpl<U> {
+impl<U: UserDb + 'static> QuotaCheck for QuotaCheckerImpl<U> {
     async fn ensure_quota_available(&self) -> geoengine_operators::util::Result<()> {
         // TODO: cache the result, s.th. other operators in the same processing graph can re-use it
         let quota_check_enabled = crate::config::get_config_element::<crate::config::Quota>()
@@ -758,11 +759,17 @@ impl<U: UserDb> QuotaCheck for QuotaCheckerImpl<U> {
             return Ok(());
         }
 
-        let quota_available = self.user_db.quota_available().await.map_err(|e| {
-            geoengine_operators::error::Error::CreatingProcessorFailed {
-                source: Box::new(e),
-            }
-        })?;
+        // In its own task, so that the database connection is given back even if this future is not
+        // polled again for a while, e.g. in a `buffered` stream. Otherwise, a few such futures keep
+        // all connections of the pool.
+        let user_db = self.user_db.clone();
+        let quota_available = spawn(async move { user_db.quota_available().await })
+            .await?
+            .map_err(
+                |e| geoengine_operators::error::Error::CreatingProcessorFailed {
+                    source: Box::new(e),
+                },
+            )?;
 
         if quota_available <= 0 {
             return Err(geoengine_operators::error::Error::CreatingProcessorFailed {
