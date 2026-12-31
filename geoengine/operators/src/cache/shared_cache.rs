@@ -5,7 +5,7 @@ use super::{
     util::CacheSize,
 };
 use crate::engine::CanonicOperatorName;
-use crate::util::Result;
+use crate::util::{Result, safe_write_rwlock};
 use async_trait::async_trait;
 use futures::Stream;
 use geoengine_datatypes::{
@@ -15,8 +15,11 @@ use geoengine_datatypes::{
     util::{ByteSize, Identifier, arrow::ArrowTyped, test::TestDefault},
 };
 use lru::LruCache;
-use std::{collections::HashMap, hash::Hash, sync::Arc};
-use tokio::sync::RwLock;
+use std::{
+    collections::HashMap,
+    hash::Hash,
+    sync::{Arc, RwLock},
+};
 use tracing::{debug, event_enabled};
 
 /// The tile cache caches all tiles of a query and is able to answer queries that are fully contained in the cache.
@@ -675,13 +678,16 @@ pub trait CacheBackendElementExt: CacheBackendElement {
 
 #[derive(Debug)]
 pub struct SharedCache {
+    /// A synchronous lock that is never held across an `.await`. An async lock would queue waiting
+    /// futures and hand itself to the next one, even if that future is not polled again, e.g. in a
+    /// `buffered` stream whose consumer waits for something else. This would block all others.
     backend: RwLock<CacheBackend>,
 }
 
 impl SharedCache {
     /// Remove all results and pending queries while preserving configured capacities.
-    pub async fn clear(&self) {
-        let mut backend = self.backend.write().await;
+    pub fn clear(&self) {
+        let mut backend = safe_write_rwlock(&self.backend);
         backend.raster_caches.clear();
         backend.vector_caches.clear();
         backend.lru.clear();
@@ -977,7 +983,7 @@ where
         key: &CanonicOperatorName,
         query: &C::Query,
     ) -> Result<Option<C::ResultStream>, CacheError> {
-        let mut backend = self.backend.write().await;
+        let mut backend = safe_write_rwlock(&self.backend);
         let res_data = backend.query_and_promote(key, query)?;
         Ok(res_data.map(|res_data| C::result_stream(res_data, query.clone())))
     }
@@ -989,7 +995,7 @@ where
         key: &CanonicOperatorName,
         query: &C::Query,
     ) -> Result<QueryId, CacheError> {
-        let mut backend = self.backend.write().await;
+        let mut backend = safe_write_rwlock(&self.backend);
         backend.insert_query_into_landing_zone(key, query)
     }
 
@@ -1026,13 +1032,13 @@ where
             );
         }
 
-        let mut backend = self.backend.write().await;
+        let mut backend = safe_write_rwlock(&self.backend);
         backend.insert_query_element_into_landing_zone(key, query_id, storeable_element)
     }
 
     /// Abort the query and remove already inserted elements from the caches landing zone
     async fn abort_query(&self, key: &CanonicOperatorName, query_id: &QueryId) {
-        let mut backend = self.backend.write().await;
+        let mut backend = safe_write_rwlock(&self.backend);
         backend.discard_query_from_landing_zone(key, query_id);
     }
 
@@ -1042,13 +1048,14 @@ where
         key: &CanonicOperatorName,
         query_id: &QueryId,
     ) -> Result<CacheEntryId, CacheError> {
-        let mut backend = self.backend.write().await;
+        let mut backend = safe_write_rwlock(&self.backend);
         backend.move_query_from_landing_zone_to_cache(key, query_id)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use futures::FutureExt;
     use geoengine_datatypes::{
         primitives::{BandSelection, CacheHint, DateTime, TimeInterval},
         raster::{Grid, GridBoundingBox2D, RasterProperties, RasterTile2D},
@@ -1057,6 +1064,7 @@ mod tests {
     use std::sync::Arc;
 
     use crate::cache::cache_tiles::{CompressedGridOrEmpty, CompressedMaskedGrid};
+    use crate::util::safe_read_rwlock;
 
     use super::*;
     use geoengine_datatypes::raster::TileIdx;
@@ -1128,7 +1136,7 @@ mod tests {
             .await
             .unwrap();
         let capacities = {
-            let backend = cache.backend.read().await;
+            let backend = safe_read_rwlock(&cache.backend);
             assert!(backend.cache_size.byte_size_used() > 0);
             assert!(backend.landing_zone_size.byte_size_used() > 0);
             (
@@ -1136,9 +1144,9 @@ mod tests {
                 backend.landing_zone_size.total_byte_size(),
             )
         };
-        cache.clear().await;
+        cache.clear();
         {
-            let backend = cache.backend.read().await;
+            let backend = safe_read_rwlock(&cache.backend);
             assert!(backend.raster_caches.is_empty());
             assert!(backend.vector_caches.is_empty());
             assert!(backend.lru.is_empty());
@@ -1365,7 +1373,7 @@ mod tests {
 
         // manually expire entry
         {
-            let mut backend = tile_cache.backend.write().await;
+            let mut backend = safe_write_rwlock(&tile_cache.backend);
             let cache = backend.raster_caches.iter_mut().next().unwrap();
 
             let tiles = &mut cache.1.entries.iter_mut().next().unwrap().1.elements;
@@ -1395,11 +1403,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn it_does_not_queue_futures_for_the_lock() {
+        let cache = SharedCache::new(1, 0.1).unwrap();
+        let (locked_sender, locked) = std::sync::mpsc::channel();
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _backend = safe_write_rwlock(&cache.backend);
+                locked_sender.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            });
+            locked.recv().unwrap();
+
+            let result = <SharedCache as AsyncCache<RasterTile2D<u8>>>::query_cache(
+                &cache,
+                &op(1),
+                &query_rect(),
+            )
+            .now_or_never();
+
+            assert!(
+                result.is_some(),
+                "a single poll must be enough, even if the cache is in use"
+            );
+        });
+    }
+
     #[tokio::test]
     async fn tile_cache_init_size() {
         let tile_cache = SharedCache::new(100, 0.1).unwrap();
 
-        let backend = tile_cache.backend.read().await;
+        let backend = safe_read_rwlock(&tile_cache.backend);
 
         let cache_size = 90 * 1024 * 1024;
         let landing_zone_size = 10 * 1024 * 1024;

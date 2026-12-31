@@ -2,7 +2,7 @@ use super::{
     CreateSpan, InitializedPlotOperator, InitializedRasterOperator, InitializedVectorOperator,
     MockQueryContext,
 };
-use crate::cache::shared_cache::SharedCache;
+use crate::cache::{cache_operator::InitializedCacheOperator, shared_cache::SharedCache};
 use crate::engine::{
     ChunkByteSize, RasterResultDescriptor, ResultDescriptor, VectorResultDescriptor,
 };
@@ -587,6 +587,9 @@ pub struct StatisticsWrappingMockExecutionContext {
     /// Also wraps raster operators with the raster cache, as the server does with
     /// `[cache] enable_new_raster_cache`. Queries then need a query context with a raster cache.
     pub cache_raster_operators: bool,
+    /// Also wraps vector operators with the cache, as the server does with `[cache] enabled`.
+    /// Queries then need a query context with a cache.
+    pub cache_vector_operators: bool,
 }
 
 impl TestDefault for StatisticsWrappingMockExecutionContext {
@@ -594,6 +597,7 @@ impl TestDefault for StatisticsWrappingMockExecutionContext {
         Self {
             inner: MockExecutionContext::test_default(),
             cache_raster_operators: false,
+            cache_vector_operators: false,
         }
     }
 }
@@ -648,7 +652,11 @@ impl ExecutionContext for StatisticsWrappingMockExecutionContext {
         op: Box<dyn InitializedVectorOperator>,
         span: CreateSpan,
     ) -> Box<dyn InitializedVectorOperator> {
-        InitializedOperatorWrapper::new(op, span).boxed()
+        let wrapped = InitializedOperatorWrapper::new(op, span).boxed();
+        if self.cache_vector_operators {
+            return Box::new(InitializedCacheOperator::new(wrapped));
+        }
+        wrapped
     }
 
     fn wrap_initialized_plot_operator(
