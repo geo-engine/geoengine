@@ -85,9 +85,15 @@ __all__ = [
     "BoxPlot",
     "BoxPlotParameters",
     "Breakpoint",
+    "CircleTime",
     "ClassHistogram",
     "ClassHistogramParameters",
     "ClassificationMeasurement",
+    "ClusteringTime",
+    "ClusteringTimeAllFeatures",
+    "ClusteringTimeFeatureTimes",
+    "ClusteringTimeQueryInterval",
+    "ClusteringTimeRegular",
     "Collection",
     "CollectionItem",
     "CollectionType",
@@ -579,9 +585,15 @@ from geoengine_api_client.models.bounding_box2_d import BoundingBox2D as Boundin
 from geoengine_api_client.models.box_plot import BoxPlot as BoxPlot
 from geoengine_api_client.models.box_plot_parameters import BoxPlotParameters as BoxPlotParameters
 from geoengine_api_client.models.breakpoint import Breakpoint as Breakpoint
+from geoengine_api_client.models.circle_time import CircleTime as CircleTime
 from geoengine_api_client.models.class_histogram import ClassHistogram as ClassHistogram
 from geoengine_api_client.models.class_histogram_parameters import ClassHistogramParameters as ClassHistogramParameters
 from geoengine_api_client.models.classification_measurement import ClassificationMeasurement as ClassificationMeasurement
+from geoengine_api_client.models.clustering_time import ClusteringTime as ClusteringTime
+from geoengine_api_client.models.clustering_time_all_features import ClusteringTimeAllFeatures as ClusteringTimeAllFeatures
+from geoengine_api_client.models.clustering_time_feature_times import ClusteringTimeFeatureTimes as ClusteringTimeFeatureTimes
+from geoengine_api_client.models.clustering_time_query_interval import ClusteringTimeQueryInterval as ClusteringTimeQueryInterval
+from geoengine_api_client.models.clustering_time_regular import ClusteringTimeRegular as ClusteringTimeRegular
 from geoengine_api_client.models.collection import Collection as Collection
 from geoengine_api_client.models.collection_item import CollectionItem as CollectionItem
 from geoengine_api_client.models.collection_type import CollectionType as CollectionType

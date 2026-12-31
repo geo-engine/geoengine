@@ -19,6 +19,20 @@ import {
     AttributeAggregateDefToJSON,
     AttributeAggregateDefToJSONTyped,
 } from './AttributeAggregateDef';
+import type { CircleTime } from './CircleTime';
+import {
+    CircleTimeFromJSON,
+    CircleTimeFromJSONTyped,
+    CircleTimeToJSON,
+    CircleTimeToJSONTyped,
+} from './CircleTime';
+import type { ClusteringTime } from './ClusteringTime';
+import {
+    ClusteringTimeFromJSON,
+    ClusteringTimeFromJSONTyped,
+    ClusteringTimeToJSON,
+    ClusteringTimeToJSONTyped,
+} from './ClusteringTime';
 
 /**
  * 
@@ -50,7 +64,21 @@ export interface VisualPointClusteringParameters {
      * Map of source columns to aggregation definitions used for clustered output attributes.
      */
     columnAggregates: { [key: string]: AttributeAggregateDef; };
+    /**
+     * Which points are clustered together, depending on their times.
+     * 
+     * If omitted, all points that intersect the query time are clustered (`queryInterval`).
+     */
+    time?: ClusteringTime;
+    /**
+     * The time of the circles.
+     * 
+     * If omitted, it is the time of their points (`points`).
+     */
+    circleTime?: CircleTime;
 }
+
+
 
 /**
  * Check if a given object implements the VisualPointClusteringParameters interface.
@@ -81,6 +109,8 @@ export function VisualPointClusteringParametersFromJSONTyped(json: any, ignoreDi
         'radiusColumn': json['radiusColumn'],
         'countColumn': json['countColumn'],
         'columnAggregates': (mapValues(json['columnAggregates'], AttributeAggregateDefFromJSON)),
+        'time': json['time'] == null ? undefined : ClusteringTimeFromJSON(json['time']),
+        'circleTime': json['circleTime'] == null ? undefined : CircleTimeFromJSON(json['circleTime']),
     };
 }
 
@@ -101,6 +131,8 @@ export function VisualPointClusteringParametersToJSONTyped(value?: VisualPointCl
         'radiusColumn': value['radiusColumn'],
         'countColumn': value['countColumn'],
         'columnAggregates': (mapValues(value['columnAggregates'], AttributeAggregateDefToJSON)),
+        'time': ClusteringTimeToJSON(value['time']),
+        'circleTime': CircleTimeToJSON(value['circleTime']),
     };
 }
 

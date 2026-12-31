@@ -48,11 +48,33 @@ import {
  *   They are a random sample in which frequent values are more likely.
  *   The same points in a circle always lead to the same sample, regardless of their order.
  * 
+ * ## Time
+ * 
+ * `time` selects which points are clustered together.
+ * Except for `queryInterval`, the points form time slices that do not depend on the query.
+ * A query then returns circles of whole slices, even if it covers only a part of a slice.
+ * If a query covers several slices, the circles of different slices can overlap.
+ * 
+ * - `regular`: Slices of a fixed length, e.g., one month. A point counts in each slice its time intersects.
+ * - `allFeatures`: One slice with all points.
+ * - `featureTimes`: A new slice begins whenever a point starts or ends.
+ *   This suits points that are valid for a long time, e.g., stations.
+ *   It can be slow, because each query first reads the times of all points.
+ * - `queryInterval` (default): No slices. All points in the query time are clustered, so the circles depend on it.
+ *   This mode exists for older processing graphs.
+ * 
+ * `circleTime` selects the time of the circles.
+ * 
+ * - `points` (default): From the start of the first point of the circle to the end of the last one, limited to the slice.
+ * - `slice`: The whole slice.
+ * 
  * ## Errors
  * 
  * If the source value `vector` is not a point collection, an error is thrown.
  * 
  * If multiple columns in `columnAggregates` have the same names, an error is thrown.
+ * 
+ * If `circleTime` is `slice` and `time` is `queryInterval`, an error is thrown.
  * 
  * @export
  * @interface VisualPointClustering

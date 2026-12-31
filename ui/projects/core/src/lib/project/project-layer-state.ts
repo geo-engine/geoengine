@@ -36,6 +36,7 @@ import {
 } from '@geoengine/common';
 import type {ViewportSize} from '../map/map.service';
 import {abortableDelay} from '../util/abortable-delay';
+import {clusteringTimeOfMap} from './clustering-time';
 import {
     addTimeToProperties,
     createClusteredPointLayerQueryWorkflow,
@@ -104,7 +105,7 @@ export class ProjectLayerState implements LayerState {
 
     readonly status: Signal<LoadingState>;
 
-    /** The processing graphs for clustered or simplified features, by projection and resolution */
+    /** The processing graphs for clustered or simplified features, by projection, resolution and time slices */
     private readonly queryProcessingGraphIds = new Map<string, UUID>();
     private originalProcessingGraph?: Promise<ProcessingGraph>;
 
@@ -286,7 +287,9 @@ export class ProjectLayerState implements LayerState {
 
     /** The processing graph that clusters or simplifies the features for the projection and the resolution of the query */
     private async queryProcessingGraphId(layer: Layer, query: VectorDataQuery): Promise<UUID> {
-        const key = `${query.spatialReference.srsString}@${query.viewport.resolution}`;
+        // only clustering depends on the time
+        const clusteringTime = layer.symbology.getSymbologyType() === SymbologyType.POINT ? clusteringTimeOfMap(query.time) : undefined;
+        const key = JSON.stringify([query.spatialReference.srsString, query.viewport.resolution, clusteringTime]);
         const cached = this.queryProcessingGraphIds.get(key);
         if (cached) {
             return cached;
@@ -304,6 +307,7 @@ export class ProjectLayerState implements LayerState {
                     query.metadata,
                     query.spatialReference,
                     query.viewport.resolution,
+                    clusteringTimeOfMap(query.time),
                 );
                 break;
             case SymbologyType.LINE:

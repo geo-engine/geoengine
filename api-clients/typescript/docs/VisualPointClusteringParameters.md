@@ -12,6 +12,8 @@ Name | Type
 `radiusColumn` | string
 `countColumn` | string
 `columnAggregates` | [{ [key: string]: AttributeAggregateDef; }](AttributeAggregateDef.md)
+`time` | [ClusteringTime](ClusteringTime.md)
+`circleTime` | [CircleTime](CircleTime.md)
 
 ## Example
 
@@ -26,6 +28,8 @@ const example = {
   "radiusColumn": null,
   "countColumn": null,
   "columnAggregates": null,
+  "time": null,
+  "circleTime": null,
 } satisfies VisualPointClusteringParameters
 
 console.log(example)

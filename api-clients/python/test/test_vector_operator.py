@@ -47,7 +47,9 @@ class TestVectorOperator(unittest.TestCase):
                             column_name = '', 
                             aggregate_type = null, 
                             measurement = null, )
-                        }, ),
+                        }, 
+                    time = null, 
+                    circle_time = null, ),
                 sources = geoengine_api_client.models.single_vector_source.SingleVectorSource(
                     vector = null, )
             )
@@ -65,7 +67,9 @@ class TestVectorOperator(unittest.TestCase):
                             column_name = '', 
                             aggregate_type = null, 
                             measurement = null, )
-                        }, ),
+                        }, 
+                    time = null, 
+                    circle_time = null, ),
                 sources = geoengine_api_client.models.single_vector_source.SingleVectorSource(
                     vector = null, ),
         )

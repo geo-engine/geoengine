@@ -343,6 +343,8 @@ impl TryFrom<&OperatorsVisualPointClustering> for VisualPointClustering {
                         )
                     })
                     .collect(),
+                time: value.params.time.into(),
+                circle_time: value.params.circle_time.into(),
             },
             sources: crate::api::model::processing_graphs::source_parameters::SingleVectorSource {
                 vector: vector_operator_from_runtime(&value.sources.vector)?,
@@ -364,12 +366,14 @@ mod tests {
         },
         mock::{MockPointSource, MockPointSourceParams, SpatialBoundsDerive},
         processing::{
-            AttributeAggregateType, ColumnRangeFilter as OperatorsColumnRangeFilter,
-            ColumnRangeFilterParams, LineSimplification as OperatorsLineSimplification,
-            LineSimplificationAlgorithm, LineSimplificationParams,
-            PointInPolygonFilter as OperatorsPointInPolygonFilter, PointInPolygonFilterParams,
-            PointInPolygonFilterSource, RasterVectorJoin as OperatorsRasterVectorJoin,
-            RasterVectorJoinParams, Reprojection as OperatorsReprojection, ReprojectionParams,
+            AttributeAggregateType, CircleTime as OperatorsCircleTime,
+            ClusteringTime as OperatorsClusteringTime,
+            ColumnRangeFilter as OperatorsColumnRangeFilter, ColumnRangeFilterParams,
+            LineSimplification as OperatorsLineSimplification, LineSimplificationAlgorithm,
+            LineSimplificationParams, PointInPolygonFilter as OperatorsPointInPolygonFilter,
+            PointInPolygonFilterParams, PointInPolygonFilterSource,
+            RasterVectorJoin as OperatorsRasterVectorJoin, RasterVectorJoinParams,
+            Reprojection as OperatorsReprojection, ReprojectionParams,
             TimeProjection as OperatorsTimeProjection, TimeProjectionParams,
             VectorExpression as OperatorsVectorExpression, VectorExpressionParams,
             VectorJoin as OperatorsVectorJoin, VectorJoinParams, VectorJoinSources, VectorJoinType,
@@ -545,7 +549,9 @@ mod tests {
                         resolution: PositiveFiniteF64::new_unchecked(0.5),
                         radius_column: "__radius".to_string(),
                         count_column: "__count".to_string(),
-                        column_aggregates: std::collections::HashMap::from([(
+                        time: OperatorsClusteringTime::default(),
+                        circle_time: OperatorsCircleTime::default(),
+                        column_aggregates: std::collections::BTreeMap::from([(
                             "mean_value".to_string(),
                             geoengine_operators::processing::AttributeAggregateDef {
                                 column_name: "value".to_string(),
@@ -568,6 +574,59 @@ mod tests {
                 "runtime vector conversion failed for {}",
                 operator.type_name()
             );
+        }
+    }
+
+    #[test]
+    fn it_round_trips_the_time_of_a_clustering() {
+        for (time, circle_time) in [
+            (
+                OperatorsClusteringTime::QueryInterval,
+                OperatorsCircleTime::Points,
+            ),
+            (
+                OperatorsClusteringTime::Regular {
+                    step: geoengine_datatypes::primitives::TimeStep {
+                        granularity: geoengine_datatypes::primitives::TimeGranularity::Months,
+                        step: 3,
+                    },
+                    reference: Some(
+                        geoengine_datatypes::primitives::TimeInstance::from_millis_unchecked(1000),
+                    ),
+                },
+                OperatorsCircleTime::Slice,
+            ),
+            (
+                OperatorsClusteringTime::AllFeatures,
+                OperatorsCircleTime::Slice,
+            ),
+            (
+                OperatorsClusteringTime::FeatureTimes,
+                OperatorsCircleTime::Points,
+            ),
+        ] {
+            let operator = OperatorsVisualPointClustering {
+                params: VisualPointClusteringParams {
+                    min_radius_px: PositiveFiniteF64::ONE,
+                    delta_px: NonNegativeFiniteF64::ONE,
+                    resolution: PositiveFiniteF64::ONE,
+                    radius_column: "radius".to_string(),
+                    count_column: "count".to_string(),
+                    column_aggregates: std::collections::BTreeMap::new(),
+                    time,
+                    circle_time,
+                },
+                sources: SingleVectorSource {
+                    vector: vector_source(),
+                },
+            };
+
+            let api = VisualPointClustering::try_from(&operator).expect("conversion failed");
+            let round_tripped =
+                OperatorsVisualPointClustering::try_from(api).expect("conversion failed");
+
+            assert_eq!(round_tripped.params.time, time);
+            assert_eq!(round_tripped.params.circle_time, circle_time);
         }
     }
 }
