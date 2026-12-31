@@ -132,3 +132,6 @@ The PR description says how to test the change, the expected behavior, and any c
 
 After the first review, merge `main` instead of rebasing or force-pushing, so commit links in replies stay valid (PRs are squashed anyway).
 Make one commit per comment that needs a code change (closely related ones may share one), and reply with the commit and a short note.
+
+In PR comments and descriptions, link commits of the PR as `[<short sha>](https://github.com/geo-engine/geoengine/pull/<PR>/commits/<full sha>)`, never as a bare hash.
+GitHub links a bare hash to `/commit/<sha>`, and comments made there do not show up in the PR.
