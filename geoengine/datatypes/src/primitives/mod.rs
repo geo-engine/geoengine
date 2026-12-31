@@ -21,6 +21,7 @@ mod time_gap_fill_iter;
 mod time_instance;
 mod time_interval;
 mod time_step;
+mod time_step_duration;
 mod ttl;
 
 pub use bounding_box::{BoundingBox2D, bboxes_extent};

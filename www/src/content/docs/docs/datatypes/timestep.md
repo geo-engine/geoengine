@@ -52,3 +52,31 @@ For calendar months, use a reference on the first day of a month.
     "step": 1
 }
 ```
+
+# ISO 8601 durations
+
+In requests, you can also write a time step as an ISO 8601 duration.
+The example above is then:
+
+```json
+"P1M"
+```
+
+Responses always contain the object.
+
+| Duration  | Time step        |
+| --------- | ---------------- |
+| `P1Y`     | 1 year           |
+| `P1M`     | 1 month          |
+| `P1W`     | 7 days           |
+| `PT1H`    | 1 hour           |
+| `PT1M`    | 1 minute         |
+| `PT0.5S`  | 500 milliseconds |
+| `P1Y6M`   | 18 months        |
+| `P1DT12H` | 36 hours         |
+
+Mind the `T` before hours, minutes and seconds: `P1M` is a month, but `PT1M` is a minute.
+
+You cannot combine years or months with other units, for example `P1M2D`.
+A time step has only one unit, and a month has no fixed number of days.
+Only seconds can have decimal places.

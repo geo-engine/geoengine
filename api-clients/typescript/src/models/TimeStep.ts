@@ -27,6 +27,9 @@ import {
  * If a month does not have the day of the reference, the step starts on the last day of this month.
  * So monthly steps from 31 January 2024 start on 31 January, 29 February, 31 March and 30 April.
  * For calendar months, use a reference on the first day of a month.
+ * 
+ * Requests can also use an ISO 8601 duration instead of the object, for example `"P1M"` for one month.
+ * Responses always contain the object.
  * @export
  * @interface TimeStep
  */

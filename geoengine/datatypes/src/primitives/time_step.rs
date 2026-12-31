@@ -26,7 +26,9 @@ pub enum TimeGranularity {
 }
 
 /// A step in time.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, ToSql, FromSql)]
+///
+/// It is stored as an object, but it can also be read from an ISO 8601 duration like `P1M`.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, ToSql, FromSql)]
 pub struct TimeStep {
     pub granularity: TimeGranularity,
     pub step: u32, // TODO: ensure on deserialization it is > 0
