@@ -54,6 +54,11 @@ pub enum CreateDatasetError {
     MdVariablesInvalid {
         source: geoengine_operators::source::MdVariablesError,
     },
+    #[error(
+        invalid_input,
+        "The grid of the MD dataset exceeds the range of finite coordinates"
+    )]
+    MdGridNotFinite,
 }
 
 problem_response_error!(CreateDatasetError);

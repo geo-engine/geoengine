@@ -43,7 +43,9 @@ use gdal::{
 use geoengine_datatypes::{
     collections::VectorDataType,
     error::BoxedResultExt,
-    primitives::{FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle},
+    primitives::{
+        AxisAlignedRectangle, FeatureDataType, Measurement, TimeInterval, VectorQueryRectangle,
+    },
     raster::GridSize,
     spatial_reference::{SpatialReference, SpatialReferenceOption},
 };
@@ -2043,7 +2045,7 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
 }
 
 /// The per-dataset rules every MD tile relies on: one variable per band, each with valid axis
-/// roles, that can be queried together.
+/// roles, that can be queried together, and a grid with finite coordinates.
 fn validate_md_meta_data(
     md: &crate::api::model::operators::GdalMdMetaData,
 ) -> Result<(), CreateDatasetError> {
@@ -2064,7 +2066,27 @@ fn validate_md_meta_data(
             },
         )?;
     }
-    geoengine_operators::source::validate_md_variables(&variables).context(MdVariablesInvalid)
+    geoengine_operators::source::validate_md_variables(&variables).context(MdVariablesInvalid)?;
+
+    // JSON has no NaN or infinity, but finite numbers can overflow when the grid is presented. The
+    // grid of every tile has to match this one, so it is finite, too.
+    let raw_grid = md
+        .result_descriptor
+        .spatial_grid
+        .spatial_grid
+        .clone()
+        .into();
+    let presented = MdPresentation::from(md.presentation)
+        .presented_grid(&raw_grid)
+        .spatial_partition();
+    let (upper_left, lower_right) = (presented.upper_left(), presented.lower_right());
+    ensure!(
+        [upper_left.x, upper_left.y, lower_right.x, lower_right.y]
+            .into_iter()
+            .all(f64::is_finite),
+        MdGridNotFinite
+    );
+    Ok(())
 }
 
 /// Creates a new dataset referencing files.
@@ -6384,7 +6406,6 @@ mod tests {
             BandSelection::first(),
         );
         let sorted = |mut steps: Vec<geoengine_operators::source::StepFootprint>| {
-            use geoengine_datatypes::primitives::AxisAlignedRectangle;
             for step in &mut steps {
                 step.areas.sort_by(|a, b| {
                     let key = |area: &SpatialPartition2D| {
@@ -7220,6 +7241,41 @@ mod tests {
         .await;
 
         Ok(())
+    }
+
+    /// The presentation computes with plain floats, so what it starts from must be finite.
+    #[test]
+    fn it_rejects_an_md_grid_with_non_finite_coordinates() {
+        // JSON cannot carry a non-finite origin ..
+        for x in ["NaN", "Infinity", "1e999", "null"] {
+            let origin = format!(r#"{{"x": {x}, "y": 0.0}}"#);
+            assert!(serde_json::from_str::<Coordinate2D>(&origin).is_err());
+        }
+
+        // .. but finite numbers can overflow: the north edge of a south-up grid is origin + height
+        // pixels, the west edge of a wrapped one divides by the pixel size
+        let validate = |x_pixel_size, y_pixel_size, presentation| {
+            let (mut md, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
+            md.result_descriptor.spatial_grid =
+                geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
+                    geoengine_datatypes::raster::GeoTransform::new_unchecked(
+                        (0.0, 0.0).into(),
+                        x_pixel_size,
+                        y_pixel_size,
+                    ),
+                    geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                );
+            md.presentation = presentation;
+            validate_md_meta_data(&md.into())
+        };
+        assert!(validate(1.0, 1.0, MdPresentation::Raw).is_ok());
+        assert!(validate(1.0, 1.0, MdPresentation::Wrap180).is_ok());
+        for result in [
+            validate(1.0, 1e308, MdPresentation::Raw),
+            validate(1e-308, 1.0, MdPresentation::Wrap180),
+        ] {
+            assert!(matches!(result, Err(CreateDatasetError::MdGridNotFinite)));
+        }
     }
 
     /// Two variables of one name, or only one of two with a time axis, fail every query, so they
