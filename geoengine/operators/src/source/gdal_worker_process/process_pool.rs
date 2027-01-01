@@ -1,7 +1,7 @@
 use crate::util::retry::RetryProgress;
 use crate::util::safe_lock_mutex;
 use dashmap::{DashMap, mapref::entry::Entry};
-use geoengine_error::classified_error;
+use geoengine_error::{ErrorReport, classified_error};
 use lru::LruCache;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -40,9 +40,12 @@ const CLEAR_CACHES_TIMEOUT: Duration = Duration::from_secs(60);
 /// Prevents an incoming flood of requests from starving the dispatch execution logic.
 const BATCH_RECEIVE_LIMIT: usize = 256;
 
-/// Staggers process forks in milliseconds so the kernel handles initial
-/// page-table allocations cleanly without thrashing.
-const INITIAL_SPAWN_DELAY_MS: u64 = 15;
+/// How long to wait before retrying a failed start of a worker; doubles after each failure.
+const WORKER_START_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+const WORKER_START_MAX_BACKOFF: Duration = Duration::from_secs(60);
+
+/// How often to try the first start of a worker, so that a broken worker binary fails the pool.
+const MAX_FIRST_START_ATTEMPTS: u32 = 3;
 
 /// Latency budget warning threshold in milliseconds. If an update cycle inside the broker loop
 /// blocks the execution context past this point, a performance warning trace is issued.
@@ -558,7 +561,7 @@ impl GdalProcessPool {
 
     /// Initializes the GDAL process pool and spawns the broker loop in a dedicated Tokio task.
     /// The broker is responsible for all scheduling decisions and routing of requests to worker processes.
-    /// The worker processes themselves are spawned in a blocking thread to avoid stalling the async runtime during fork and initialization.
+    /// The worker processes themselves are spawned one after another in blocking threads to avoid stalling the async runtime during fork and initialization.
     /// The number of worker processes is determined by `max_total`, while `max_active_global` and `max_parallel_per_dataset` control the scheduling constraints for concurrent active requests.
     /// Returns an `Arc` to the initialized `GdalProcessPool`, which can be cloned and shared across the application for submitting read requests.
     /// # Parameters
@@ -566,7 +569,8 @@ impl GdalProcessPool {
     /// - `max_active_global`: The maximum number of active (in-flight) requests allowed across all datasets at any given time.
     /// - `max_parallel_per_dataset`: The maximum number of active requests allowed concurrently for the same dataset, enforcing per-dataset concurrency limits.
     /// # Panics
-    /// This function will panic if any of the worker processes fail to spawn successfully.
+    /// The function itself does not panic if a worker process fails to start. The start is tried `MAX_FIRST_START_ATTEMPTS` times, waiting longer after each failure.
+    /// If all attempts fail, the spawned task panics with the last error, the already started workers are killed and every request to the pool fails.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "the value is cloned into the spawned task, a reference would need a lifetime workaround"
@@ -584,30 +588,29 @@ impl GdalProcessPool {
         let worker_config_clone = worker_config.clone();
 
         handle.spawn(async move {
-            let b_tx_clone_2 = b_tx_clone.clone();
-            let wc = worker_config_clone;
-            let wc2 = wc.clone();
-            let workers = tokio::task::spawn_blocking(move || {
-                let mut w = Vec::with_capacity(number_of_processes);
-                for id in (0..number_of_processes).map(WorkerId) {
-                    let (child_guard, _join_handle, job_tx) =
-                        Self::create_worker_with_id(id, b_tx_clone_2.clone(), &wc)
-                            .expect("Failed to create worker");
+            let mut workers = Vec::with_capacity(number_of_processes);
+            for id in (0..number_of_processes).map(WorkerId) {
+                let b_tx = b_tx_clone.clone();
+                let wc = worker_config_clone.clone();
+                let (child_guard, _join_handle, job_tx) = Self::create_with_retry(
+                    id,
+                    "start",
+                    Some(MAX_FIRST_START_ATTEMPTS),
+                    &b_tx_clone,
+                    move || Self::create_worker_with_id(id, b_tx.clone(), &wc),
+                )
+                .await
+                .expect("Failed to create worker");
 
-                    w.push(WorkerProcess {
-                        _id: id,
-                        job_tx,
-                        child_guard,
-                        affinity: None,
-                        pending_clears: 0,
-                        throttled: None,
-                    });
-                    std::thread::sleep(Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
-                }
-                w
-            })
-            .await
-            .expect("Failed to initialize static GDAL worker processes");
+                workers.push(WorkerProcess {
+                    _id: id,
+                    job_tx,
+                    child_guard,
+                    affinity: None,
+                    pending_clears: 0,
+                    throttled: None,
+                });
+            }
 
             Self::broker_loop(
                 broker_rx,
@@ -615,7 +618,7 @@ impl GdalProcessPool {
                 max_active_processes,
                 max_dataset_processes,
                 b_tx_clone,
-                wc2,
+                worker_config_clone,
             )
             .await;
         });
@@ -630,7 +633,7 @@ impl GdalProcessPool {
 
     /// Initializes the GDAL process pool and spawns the broker loop in a dedicated Tokio task.
     /// The broker is responsible for all scheduling decisions and routing of requests to worker processes.
-    /// The worker processes themselves are spawned in a blocking thread to avoid stalling the async runtime during fork and initialization.
+    /// The worker processes themselves are spawned one after another in blocking threads to avoid stalling the async runtime during fork and initialization.
     /// The number of worker processes is determined by `max_total`, while `max_active_global` and `max_parallel_per_dataset` control the scheduling constraints for concurrent active requests.
     /// Returns an `Arc` to the initialized `GdalProcessPool`, which can be cloned and shared across the application for submitting read requests.
     ///
@@ -641,7 +644,8 @@ impl GdalProcessPool {
     /// - `header_cache_entries`: The number of file headers kept for reads through cached blocks.
     ///
     /// # Panics
-    /// This function will panic if any of the worker processes fail to spawn successfully.
+    /// The function itself does not panic if a worker process fails to start. The start is tried `MAX_FIRST_START_ATTEMPTS` times, waiting longer after each failure.
+    /// If all attempts fail, the spawned task panics with the last error, the already started workers are killed and every request to the pool fails.
     /// It is designed to be called during application initialization, and assumes that the system has sufficient resources to spawn the specified number of worker processes.
     ///
     pub fn new(
@@ -860,34 +864,68 @@ impl GdalProcessPool {
         );
         state.remove_worker(worker_id);
 
+        let broker_tx = broker_tx.clone();
         let b_tx = broker_tx.clone();
         let wc = worker_config.clone();
-        tokio::task::spawn_blocking(move || {
-            std::thread::sleep(std::time::Duration::from_millis(INITIAL_SPAWN_DELAY_MS));
-
-            match Self::create_worker_with_id(worker_id, b_tx.clone(), &wc) {
-                Ok((child_guard, _join_handle, job_tx)) => {
-                    tracing::info!("Successfully respawned GDAL Worker {}", worker_id);
-                    if let Err(e) = b_tx.blocking_send(BrokerCommand::WorkerReplaced {
-                        worker_id,
-                        child_guard,
-                        job_tx,
-                    }) {
-                        tracing::error!(
-                            "Failed to send WorkerReplaced for GDAL Worker {worker_id}: {e:?}",
-                        );
-                    }
-                }
-                Err(e) => {
-                    // Prevent silent failures if the respawn itself crashes
-                    tracing::error!(
-                        "FATAL: Failed to respawn GDAL Worker {}: {:?}",
-                        worker_id,
-                        e
-                    );
-                }
+        tokio::spawn(async move {
+            let created =
+                Self::create_with_retry(worker_id, "respawn", None, &broker_tx, move || {
+                    Self::create_worker_with_id(worker_id, b_tx.clone(), &wc)
+                })
+                .await;
+            // without an attempt limit, it only fails if the broker is gone
+            let Ok((child_guard, _join_handle, job_tx)) = created else {
+                return;
+            };
+            tracing::info!("Successfully respawned GDAL Worker {}", worker_id);
+            let replaced = BrokerCommand::WorkerReplaced {
+                worker_id,
+                child_guard,
+                job_tx,
+            };
+            if let Err(e) = broker_tx.send(replaced).await {
+                tracing::error!("Failed to send WorkerReplaced for GDAL Worker {worker_id}: {e:?}");
             }
         });
+    }
+
+    /// Runs `create` until it succeeds, waiting longer after each failure. Fails with the last
+    /// error after `max_attempts`, or when the broker is gone. `action` names the start in the log.
+    async fn create_with_retry<T: Send + 'static>(
+        worker_id: WorkerId,
+        action: &str,
+        max_attempts: Option<u32>,
+        broker_tx: &mpsc::Sender<BrokerCommand>,
+        create: impl Fn() -> Result<T, GdalProcessPoolError> + Clone + Send + 'static,
+    ) -> Result<T, GdalProcessPoolError> {
+        let mut backoff = WORKER_START_INITIAL_BACKOFF;
+        let mut attempt = 1;
+        loop {
+            let error = match crate::util::spawn_blocking(create.clone())
+                .await
+                .unwrap_or(Err(GdalProcessPoolError::WorkerPanic))
+            {
+                Ok(created) => return Ok(created),
+                Err(error) => error,
+            };
+            let retry_in = (Some(attempt) != max_attempts).then_some(backoff);
+            tracing::error!(
+                %worker_id,
+                attempt,
+                ?retry_in,
+                error = %ErrorReport::new(&error).single_line(),
+                "Failed to {action} GDAL worker"
+            );
+            let Some(retry_in) = retry_in else {
+                return Err(error);
+            };
+            let broker_gone = tokio::time::timeout(retry_in, broker_tx.closed()).await;
+            if broker_gone.is_ok() {
+                return Err(error);
+            }
+            backoff = (backoff * 2).min(WORKER_START_MAX_BACKOFF);
+            attempt += 1;
+        }
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per command")]
@@ -2706,6 +2744,91 @@ mod tests {
             Err(GdalProcessPoolError::WorkerPanic)
         ));
         broker.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_retries_a_failed_respawn_until_it_succeeds() {
+        let (broker_tx, _broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let start = tokio::time::Instant::now();
+
+        let created = GdalProcessPool::create_with_retry(
+            WorkerId(0),
+            "respawn",
+            None,
+            &broker_tx,
+            move || match counted.fetch_add(1, Ordering::Relaxed) {
+                0..3 => Err(GdalProcessPoolError::WorkerPanic),
+                failed_attempts => Ok(failed_attempts),
+            },
+        )
+        .await;
+
+        assert_eq!(created.unwrap(), 3);
+        assert_eq!(attempts.load(Ordering::Relaxed), 4);
+        assert!(start.elapsed() >= Duration::from_secs(1 + 2 + 4));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_stops_retrying_a_respawn_when_the_broker_is_gone() {
+        let (broker_tx, broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let respawn = tokio::spawn(async move {
+            GdalProcessPool::create_with_retry::<()>(
+                WorkerId(0),
+                "respawn",
+                None,
+                &broker_tx,
+                move || {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                    Err(GdalProcessPoolError::WorkerPanic)
+                },
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        drop(broker_rx);
+
+        tokio::time::timeout(WORKER_START_MAX_BACKOFF, respawn)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn it_fails_a_start_with_the_last_error_after_the_attempt_limit() {
+        let (broker_tx, _broker_rx) = mpsc::channel(1);
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let start = tokio::time::Instant::now();
+
+        let error = GdalProcessPool::create_with_retry::<()>(
+            WorkerId(0),
+            "start",
+            Some(3),
+            &broker_tx,
+            move || {
+                let attempt = counted.fetch_add(1, Ordering::Relaxed) + 1;
+                Err(GdalProcessPoolError::IpcError {
+                    error_str: attempt.to_string(),
+                })
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            error,
+            GdalProcessPoolError::IpcError { error_str } if error_str == "3"
+        ));
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+        // no wait after the last attempt
+        assert!(start.elapsed() < Duration::from_secs(1 + 2 + 4));
     }
 
     #[tokio::test(start_paused = true)]

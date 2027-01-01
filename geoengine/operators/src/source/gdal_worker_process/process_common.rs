@@ -632,6 +632,16 @@ pub enum IpcProcessError {
     #[error(internal, "Unhandled worker exception: {msg}")]
     IpcOther { msg: String },
 
+    #[error(internal, "The GDAL worker exited before connecting: {status}")]
+    WorkerExitedBeforeConnecting { status: String },
+
+    #[error(
+        internal,
+        transient,
+        "The GDAL worker did not connect within {timeout:?}"
+    )]
+    WorkerConnectTimeout { timeout: std::time::Duration },
+
     #[error(
         internal,
         "File {file} has no overview level {factor}, but its dataset declares it"
