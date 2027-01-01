@@ -19,21 +19,21 @@ pub struct GdalMdMetaData {
     /// The variables of the dataset; the index of a variable is its output band.
     #[serde(rename = "variables")]
     pub variables: Vec<models::MdVariable>,
-    /// whether the stored 0..360 degree coverage is re-presented as -180..180
-    #[serde(rename = "wrap")]
-    pub wrap: bool,
+    /// How the stored longitudes are presented to queries.
+    #[serde(rename = "presentation")]
+    pub presentation: models::MdPresentation,
     /// Dataset-level TTL fallback used when no tile-level TTL is provided.
     #[serde(rename = "cacheTtl", default, with = "::serde_with::rust::double_option", skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<Option<i32>>,
 }
 
 impl GdalMdMetaData {
-    pub fn new(r#type: Type, result_descriptor: models::RasterResultDescriptor, variables: Vec<models::MdVariable>, wrap: bool) -> GdalMdMetaData {
+    pub fn new(r#type: Type, result_descriptor: models::RasterResultDescriptor, variables: Vec<models::MdVariable>, presentation: models::MdPresentation) -> GdalMdMetaData {
         GdalMdMetaData {
             r#type,
             result_descriptor: Box::new(result_descriptor),
             variables,
-            wrap,
+            presentation,
             cache_ttl: None,
         }
     }

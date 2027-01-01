@@ -1,4 +1,5 @@
 use super::loading_info::{GdalMdMetaData, MdVariable};
+use super::presentation::MdPresentation;
 use crate::engine::RasterResultDescriptor;
 use crate::error::Error;
 use crate::source::gdal_worker_process::MdAxisMapping;
@@ -33,7 +34,7 @@ pub struct MdVariableDbType {
 pub struct GdalMdMetaDataDbType {
     pub result_descriptor: RasterResultDescriptor,
     pub variables: Vec<MdVariableDbType>,
-    pub wrap: bool,
+    pub presentation: MdPresentation,
     pub cache_ttl: Option<CacheTtlSeconds>,
 }
 
@@ -105,7 +106,7 @@ impl From<&GdalMdMetaData> for GdalMdMetaDataDbType {
         Self {
             result_descriptor: other.result_descriptor.clone(),
             variables: other.variables.iter().map(Into::into).collect(),
-            wrap: other.wrap,
+            presentation: other.presentation,
             cache_ttl: other.cache_ttl,
         }
     }
@@ -122,7 +123,7 @@ impl TryFrom<GdalMdMetaDataDbType> for GdalMdMetaData {
                 .into_iter()
                 .map(MdVariable::try_from)
                 .collect::<Result<_, _>>()?,
-            wrap: other.wrap,
+            presentation: other.presentation,
             cache_ttl: other.cache_ttl,
         })
     }

@@ -516,7 +516,7 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
         geoengine_operators::source::GdalMdMetaData {
             result_descriptor: dataset_descriptor,
             variables,
-            wrap,
+            presentation,
             ..
         },
     ) = db
@@ -548,7 +548,7 @@ pub async fn add_md_dataset_tiles_handler<C: ApplicationContext>(
     for tile in &tiles {
         let absolute_path = validate_md_tile(
             tile,
-            wrap,
+            presentation,
             &variables,
             &data_path,
             &data_path_file_path,
@@ -737,12 +737,12 @@ fn check_md_tile_against_array(
 
 /// Validates the declared parts of one MD tile at the trust boundary, without opening it: the
 /// path must be valid, the band and its variable must exist, the time steps must be
-/// consecutive, and the raw grid must match the dataset's, be presentable with `wrap` and fill
-/// the row's spatial partition.
+/// consecutive, and the raw grid must match the dataset's, fit its `presentation` and fill the
+/// row's spatial partition.
 /// Returns the resolved path. The array itself is checked by [`check_md_tile_against_array`].
 fn validate_md_tile(
     tile: &AddDatasetMdTile,
-    wrap: bool,
+    presentation: MdPresentation,
     variables: &[geoengine_operators::source::MdVariable],
     data_path: &DataPath,
     data_path_file_path: &std::path::Path,
@@ -796,7 +796,8 @@ fn validate_md_tile(
         .abs()
         < expected.x_pixel_size().get().abs() / 2.0;
     ensure!(
-        expected.is_compatible_grid(file_transform) && (!wrap || same_origin_x),
+        expected.is_compatible_grid(file_transform)
+            && (presentation == MdPresentation::Raw || same_origin_x),
         MdTileGeoTransformMismatch {
             expected,
             found: file_transform,
@@ -804,7 +805,7 @@ fn validate_md_tile(
         }
     );
     let params: geoengine_operators::source::GdalDatasetParameters = tile.params.clone().into();
-    MdPresentation::from_wrap(wrap)
+    presentation
         .validate(&params)
         .context(MdTileUnpresentable {
             file_path: file_path.clone(),
@@ -6748,7 +6749,7 @@ mod tests {
             geoengine_operators::source::GdalMdMetaData {
                 result_descriptor,
                 variables,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 cache_ttl: None,
             },
             tiles,
@@ -7628,12 +7629,12 @@ mod tests {
     /// Validates `tile` as an external row of `md`.
     fn validate_external_md_tile(
         tile: &AddDatasetMdTile,
-        wrap: bool,
+        presentation: MdPresentation,
         md: &geoengine_operators::source::GdalMdMetaData,
     ) -> Result<PathBuf, AddDatasetMdTilesError> {
         validate_md_tile(
             tile,
-            wrap,
+            presentation,
             &md.variables,
             &DataPath::External,
             std::path::Path::new(""),
@@ -7651,7 +7652,7 @@ mod tests {
         tile.time_steps.clear();
 
         assert!(matches!(
-            validate_external_md_tile(&tile, false, &md),
+            validate_external_md_tile(&tile, MdPresentation::Raw, &md),
             Err(AddDatasetMdTilesError::MdTileMissingTimeSteps { .. })
         ));
     }
@@ -7678,7 +7679,7 @@ mod tests {
         assert!(matches!(
             validate_md_tile(
                 &tile,
-                false,
+                MdPresentation::Raw,
                 &md.variables,
                 &volume,
                 &base,
@@ -7826,7 +7827,7 @@ mod tests {
         let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.reverse();
         assert!(matches!(
-            validate_external_md_tile(&tile, md.wrap, &md),
+            validate_external_md_tile(&tile, md.presentation, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
 
@@ -7838,7 +7839,7 @@ mod tests {
         tile.time_steps[0].end = end;
         tile.time_steps[2].start = start;
         assert!(matches!(
-            validate_external_md_tile(&tile, md.wrap, &md),
+            validate_external_md_tile(&tile, md.presentation, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
 
@@ -7848,18 +7849,18 @@ mod tests {
         tile.time_steps[0].end = tile.time_steps[0].start;
         tile.time_steps[1] = tile.time_steps[0];
         assert!(matches!(
-            validate_external_md_tile(&tile, md.wrap, &md),
+            validate_external_md_tile(&tile, md.presentation, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
         tile.time_steps.truncate(1);
-        assert!(validate_external_md_tile(&tile, md.wrap, &md).is_ok());
+        assert!(validate_external_md_tile(&tile, md.presentation, &md).is_ok());
 
         // ordered, but with a hole: the reader maps a global z index onto a slice by offset,
         // so the slice after the hole would be read as the hole's step
         let mut tile = external_md_tile(&tiles[0]);
         tile.time_steps.remove(3);
         assert!(matches!(
-            validate_external_md_tile(&tile, md.wrap, &md),
+            validate_external_md_tile(&tile, md.presentation, &md),
             Err(AddDatasetMdTilesError::MdTileTimeAxisHoles { .. }),
         ));
     }
@@ -7876,10 +7877,10 @@ mod tests {
         let tile = external_md_tile(&tiles[0]);
 
         assert!(matches!(
-            validate_external_md_tile(&tile, true, &md),
+            validate_external_md_tile(&tile, MdPresentation::Wrap180, &md),
             Err(AddDatasetMdTilesError::MdTileUnpresentable { .. })
         ));
-        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
+        assert!(validate_external_md_tile(&tile, MdPresentation::Raw, &md).is_ok());
     }
 
     /// A south-up declaration (origin at the bottom, positive y pixel size) is the same grid
@@ -7906,10 +7907,10 @@ mod tests {
             y_pixel_size: geoengine_datatypes::util::NonZeroFiniteF64::new_unchecked(1.0),
         };
 
-        assert!(validate_external_md_tile(&tile, false, &md).is_ok());
+        assert!(validate_external_md_tile(&tile, MdPresentation::Raw, &md).is_ok());
     }
 
-    /// A `wrap: true` dataset over `md/wrap_0_360_multitile.nc` and its one row, both in the
+    /// A wrapped dataset over `md/wrap_0_360_multitile.nc` and its one row, both in the
     /// file's own 0..360 grid.
     fn wrapped_md_dataset() -> (
         geoengine_operators::source::GdalMdMetaData,
@@ -7985,7 +7986,7 @@ mod tests {
                     .map(Into::into)
                     .collect(),
             }],
-            wrap: true,
+            presentation: MdPresentation::Wrap180,
             cache_ttl: None,
         };
 
@@ -7997,11 +7998,11 @@ mod tests {
     fn it_rejects_a_wrapped_md_row_with_a_shifted_origin() {
         let (md, mut tile) = wrapped_md_dataset();
         tile = external_md_tile(&tile);
-        assert!(validate_external_md_tile(&tile, true, &md).is_ok());
+        assert!(validate_external_md_tile(&tile, MdPresentation::Wrap180, &md).is_ok());
 
         tile.params.geo_transform.origin_coordinate.x += 0.25;
         assert!(matches!(
-            validate_external_md_tile(&tile, true, &md),
+            validate_external_md_tile(&tile, MdPresentation::Wrap180, &md),
             Err(AddDatasetMdTilesError::MdTileGeoTransformMismatch { .. })
         ));
     }
@@ -8011,12 +8012,12 @@ mod tests {
     fn it_rejects_a_wrapped_md_row_with_the_presented_box() {
         let (md, tile) = wrapped_md_dataset();
         let mut tile = external_md_tile(&tile);
-        assert!(validate_external_md_tile(&tile, true, &md).is_ok());
+        assert!(validate_external_md_tile(&tile, MdPresentation::Wrap180, &md).is_ok());
 
         tile.spatial_partition =
             SpatialPartition2D::new_unchecked((-180., 1.).into(), (180., 0.).into()).into();
         assert!(matches!(
-            validate_external_md_tile(&tile, true, &md),
+            validate_external_md_tile(&tile, MdPresentation::Wrap180, &md),
             Err(AddDatasetMdTilesError::MdTileSpatialPartitionMismatch { .. })
         ));
     }

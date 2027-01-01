@@ -586,10 +586,15 @@ CREATE TYPE "MdVariable" AS (
     axis_mapping "MdAxisMapping" []
 );
 
+CREATE TYPE "MdPresentation" AS ENUM (
+    'Raw',
+    'Wrap180'
+);
+
 CREATE TYPE "GdalMdMetaData" AS (
     result_descriptor "RasterResultDescriptor",
     variables "MdVariable" [],
-    wrap boolean,
+    presentation "MdPresentation",
     cache_ttl int
 );
 

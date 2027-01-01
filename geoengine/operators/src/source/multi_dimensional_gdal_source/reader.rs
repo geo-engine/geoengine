@@ -26,7 +26,7 @@ use crate::source::gdal_worker_process::{
 };
 use crate::source::multi_dimensional_gdal_source::error::ReadTile;
 use crate::source::multi_dimensional_gdal_source::{
-    MdDatasetFile, MdLoadingInfo, MdPresentation, MultiDimensionalGdalSourceError,
+    MdDatasetFile, MdLoadingInfo, MultiDimensionalGdalSourceError,
 };
 
 /// One z-slice request: which file, and which file-local z index within it.
@@ -143,7 +143,7 @@ fn md_file_reads<'a, T: Pixel + GdalType + FromPrimitive + SupportedRasterDataTy
         file.array_name,
     );
 
-    let advises = MdPresentation::from_wrap(loading_info.wrap()).read_advises(
+    let advises = loading_info.presentation().read_advises(
         dataset_params,
         &tile_spatial_grid,
         source.reader_mode,

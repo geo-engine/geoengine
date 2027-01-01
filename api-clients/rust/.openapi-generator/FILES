@@ -174,6 +174,7 @@ docs/MdAxisMappingFixed.md
 docs/MdAxisMappingTime.md
 docs/MdAxisMappingX.md
 docs/MdAxisMappingY.md
+docs/MdPresentation.md
 docs/MdVariable.md
 docs/MeanRasterPixelValuesOverTime.md
 docs/MeanRasterPixelValuesOverTimeParameters.md
@@ -679,6 +680,7 @@ src/models/md_axis_mapping_fixed.rs
 src/models/md_axis_mapping_time.rs
 src/models/md_axis_mapping_x.rs
 src/models/md_axis_mapping_y.rs
+src/models/md_presentation.rs
 src/models/md_variable.rs
 src/models/mean_raster_pixel_values_over_time.rs
 src/models/mean_raster_pixel_values_over_time_parameters.rs

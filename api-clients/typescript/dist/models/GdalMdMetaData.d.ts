@@ -10,6 +10,7 @@
  */
 import type { MdVariable } from './MdVariable';
 import type { RasterResultDescriptor } from './RasterResultDescriptor';
+import type { MdPresentation } from './MdPresentation';
 /**
  *
  * @export
@@ -29,9 +30,9 @@ export interface GdalMdMetaData {
      */
     variables: Array<MdVariable>;
     /**
-     * whether the stored 0..360 degree coverage is re-presented as -180..180
+     * How the stored longitudes are presented to queries.
      */
-    wrap: boolean;
+    presentation: MdPresentation;
     /**
      * Dataset-level TTL fallback used when no tile-level TTL is provided.
      */

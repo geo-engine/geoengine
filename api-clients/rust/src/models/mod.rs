@@ -334,6 +334,8 @@ pub mod md_axis_mapping_x;
 pub use self::md_axis_mapping_x::MdAxisMappingX;
 pub mod md_axis_mapping_y;
 pub use self::md_axis_mapping_y::MdAxisMappingY;
+pub mod md_presentation;
+pub use self::md_presentation::MdPresentation;
 pub mod md_variable;
 pub use self::md_variable::MdVariable;
 pub mod mean_raster_pixel_values_over_time;

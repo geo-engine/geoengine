@@ -12,6 +12,7 @@
  */
 import { MdVariableFromJSON, MdVariableToJSON, } from './MdVariable';
 import { RasterResultDescriptorFromJSON, RasterResultDescriptorToJSON, } from './RasterResultDescriptor';
+import { MdPresentationFromJSON, MdPresentationToJSON, } from './MdPresentation';
 /**
  * @export
  */
@@ -30,7 +31,7 @@ export function instanceOfGdalMdMetaData(value) {
         return false;
     if (!('variables' in value) || value['variables'] === undefined)
         return false;
-    if (!('wrap' in value) || value['wrap'] === undefined)
+    if (!('presentation' in value) || value['presentation'] === undefined)
         return false;
     return true;
 }
@@ -45,7 +46,7 @@ export function GdalMdMetaDataFromJSONTyped(json, ignoreDiscriminator) {
         'type': json['type'],
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'variables': (json['variables'].map(MdVariableFromJSON)),
-        'wrap': json['wrap'],
+        'presentation': MdPresentationFromJSON(json['presentation']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
     };
 }
@@ -60,7 +61,7 @@ export function GdalMdMetaDataToJSONTyped(value, ignoreDiscriminator = false) {
         'type': value['type'],
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'variables': (value['variables'].map(MdVariableToJSON)),
-        'wrap': value['wrap'],
+        'presentation': MdPresentationToJSON(value['presentation']),
         'cacheTtl': value['cacheTtl'],
     };
 }

@@ -215,7 +215,7 @@ where
                 d.source_operator,
                 d.result_descriptor,
                 d.symbology,
-                ((d.meta_data).gdal_md_meta_data).wrap
+                ((d.meta_data).gdal_md_meta_data).presentation
             FROM 
                 user_permitted_datasets p JOIN datasets d 
                     ON (p.dataset_id = d.id)
@@ -320,7 +320,7 @@ where
                 d.provenance,
                 d.tags,
                 d.data_path,
-                ((d.meta_data).gdal_md_meta_data).wrap
+                ((d.meta_data).gdal_md_meta_data).presentation
             FROM 
                 user_permitted_datasets p JOIN datasets d 
                     ON (p.dataset_id = d.id)
@@ -772,7 +772,7 @@ where
         let GdalMdMetaData {
             result_descriptor,
             variables,
-            wrap,
+            presentation,
             cache_ttl,
         } = m;
 
@@ -780,7 +780,7 @@ where
             dataset_id: id,
             result_descriptor,
             variables,
-            wrap,
+            presentation,
             dataset_cache_ttl: cache_ttl,
             data_path,
             db: self.clone(),
@@ -799,7 +799,7 @@ where
     dataset_id: DatasetId,
     result_descriptor: RasterResultDescriptor,
     variables: Vec<MdVariable>,
-    wrap: bool,
+    presentation: MdPresentation,
     dataset_cache_ttl: Option<geoengine_datatypes::primitives::CacheTtlSeconds>,
     data_path: DataPath,
     db: PostgresDb<Tls>,
@@ -1418,9 +1418,8 @@ where
         // coordinates of the presented grid. The query box goes through the transform of the
         // presented dataset grid (a south-up grid flips around the dataset's rows, not the
         // query's), then is split into the raw windows that hold it (one, or two across the seam).
-        let presentation = MdPresentation::from_wrap(self.wrap);
         let presented_geo_transform =
-            presented_raster_descriptor(self.result_descriptor.clone(), self.wrap)
+            presented_raster_descriptor(self.result_descriptor.clone(), self.presentation)
                 .spatial_grid_descriptor()
                 .geo_transform();
         let query_partition =
@@ -1432,7 +1431,7 @@ where
                 .geo_transform(),
             query.spatial_bounds(),
         );
-        let windows = presentation.raw_partitions(&raw_grid, query_partition);
+        let windows = self.presentation.raw_partitions(&raw_grid, query_partition);
         let first = windows.first().copied().unwrap_or(query_partition);
         let second = windows.last().copied().unwrap_or(query_partition);
 
@@ -1501,7 +1500,7 @@ where
             files,
             self.variables.clone(),
             self.dataset_cache_ttl, // fall back to the dataset TTL, then the context default
-            self.wrap,
+            self.presentation,
         )
         .map_err(|e| geoengine_operators::error::Error::MetaData {
             source: geoengine_error::ClassifiedBox::boxed(e),
@@ -1514,7 +1513,7 @@ where
         // the stored descriptor holds the raw grid, so a wrapped dataset is presented here
         Ok(presented_raster_descriptor(
             self.result_descriptor.clone(),
-            self.wrap,
+            self.presentation,
         ))
     }
 
@@ -2182,23 +2181,25 @@ async fn batch_insert_md_tiles(
 }
 
 /// The grid an MD dataset is shown with: its stored grid is raw, so it is presented here.
-fn presented_raster_descriptor(raw: RasterResultDescriptor, wrap: bool) -> RasterResultDescriptor {
-    let presentation = MdPresentation::from_wrap(wrap);
+fn presented_raster_descriptor(
+    raw: RasterResultDescriptor,
+    presentation: MdPresentation,
+) -> RasterResultDescriptor {
     RasterResultDescriptor {
         spatial_grid: raw.spatial_grid.map(|g| presentation.presented_grid(g)),
         ..raw
     }
 }
 
-/// [`presented_raster_descriptor`] for the typed descriptor a dataset row carries. `md_wrap` is
-/// the row's MD `wrap`, `None` for any other dataset, which is shown as stored.
+/// [`presented_raster_descriptor`] for the typed descriptor a dataset row carries. `md_presentation`
+/// is the row's MD `presentation`, `None` for any other dataset, which is shown as stored.
 fn presented_descriptor(
     raw: TypedResultDescriptor,
-    md_wrap: Option<bool>,
+    md_presentation: Option<MdPresentation>,
 ) -> TypedResultDescriptor {
-    match (raw, md_wrap) {
-        (TypedResultDescriptor::Raster(raster), Some(wrap)) => {
-            TypedResultDescriptor::Raster(presented_raster_descriptor(raster, wrap))
+    match (raw, md_presentation) {
+        (TypedResultDescriptor::Raster(raster), Some(presentation)) => {
+            TypedResultDescriptor::Raster(presented_raster_descriptor(raster, presentation))
         }
         (other, _) => other,
     }

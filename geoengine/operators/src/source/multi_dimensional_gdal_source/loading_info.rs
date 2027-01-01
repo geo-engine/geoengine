@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use snafu::ResultExt;
 
 use super::error::{InvalidVariables, MdVariablesError, MultiDimensionalGdalSourceError};
+use super::presentation::MdPresentation;
 use super::reader::MdTileRequest;
 use crate::engine::RasterResultDescriptor;
 use crate::source::gdal_worker_process::{GdalDatasetParameters, MdAxisMapping};
@@ -18,9 +19,8 @@ pub struct GdalMdMetaData {
     pub result_descriptor: RasterResultDescriptor,
     /// The variables of the dataset; the index of a variable is its Geo Engine output band.
     pub variables: Vec<MdVariable>,
-    /// Whether the stored 0..360° longitudes are presented as −180..180°, see
-    /// [`MdPresentation::Wrap180`](super::MdPresentation::Wrap180).
-    pub wrap: bool,
+    /// How the stored longitudes are presented to queries.
+    pub presentation: MdPresentation,
     /// Dataset-level TTL fallback used when no tile-level TTL is provided, mirroring
     /// `GdalMultiBand::cache_ttl`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,10 +111,8 @@ pub struct MdLoadingInfo {
     /// Fallback TTL used when the dataset does not provide its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cache_ttl: Option<CacheTtlSeconds>,
-    /// show the stored 0..360° coverage as −180..180° (see [`MdPresentation`])
-    ///
-    /// [`MdPresentation`]: crate::source::MdPresentation
-    wrap: bool,
+    /// how the stored longitudes are presented to queries
+    presentation: MdPresentation,
 }
 
 impl MdLoadingInfo {
@@ -123,7 +121,7 @@ impl MdLoadingInfo {
         files: Vec<MdDatasetFile>,
         variables: Vec<MdVariable>,
         cache_ttl: Option<CacheTtlSeconds>,
-        wrap: bool,
+        presentation: MdPresentation,
     ) -> Result<Self, MultiDimensionalGdalSourceError> {
         validate_md_variables(&variables).context(InvalidVariables)?;
         if let Some(file) = files
@@ -163,7 +161,7 @@ impl MdLoadingInfo {
             files,
             variables,
             cache_ttl,
-            wrap,
+            presentation,
         })
     }
 
@@ -184,8 +182,8 @@ impl MdLoadingInfo {
     }
 
     #[must_use]
-    pub fn wrap(&self) -> bool {
-        self.wrap
+    pub fn presentation(&self) -> MdPresentation {
+        self.presentation
     }
 
     /// The cache TTL for a tile of this dataset, falling back to the context default.
@@ -319,7 +317,7 @@ mod tests {
             files,
             variables,
             None,
-            false,
+            MdPresentation::Raw,
         )
         .unwrap()
     }
@@ -459,7 +457,7 @@ mod tests {
             vec![file(0, 0, 1)],
             vec![time_variable("temperature"), time_variable("temperature")],
             None,
-            false,
+            MdPresentation::Raw,
         );
 
         assert!(matches!(
@@ -477,7 +475,7 @@ mod tests {
             vec![file(1, 0, 1)],
             vec![time_variable("temperature")],
             None,
-            false,
+            MdPresentation::Raw,
         );
 
         assert!(matches!(
@@ -493,7 +491,7 @@ mod tests {
             vec![file(0, 0, 1), file(1, 0, 1)],
             vec![time_variable("temperature"), fixed_variable("reflectance")],
             None,
-            false,
+            MdPresentation::Raw,
         );
 
         assert!(matches!(

@@ -265,7 +265,7 @@ pub enum AddDatasetMdTilesError {
     },
     #[error(
         wrapping,
-        "MD tile '{file_path}' cannot be presented with the dataset's wrap setting"
+        "MD tile '{file_path}' does not fit the `presentation` of the dataset"
     )]
     MdTileUnpresentable {
         source: geoengine_operators::source::MultiDimensionalGdalSourceError,

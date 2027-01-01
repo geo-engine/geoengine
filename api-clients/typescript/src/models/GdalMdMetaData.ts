@@ -26,6 +26,13 @@ import {
     RasterResultDescriptorToJSON,
     RasterResultDescriptorToJSONTyped,
 } from './RasterResultDescriptor';
+import type { MdPresentation } from './MdPresentation';
+import {
+    MdPresentationFromJSON,
+    MdPresentationFromJSONTyped,
+    MdPresentationToJSON,
+    MdPresentationToJSONTyped,
+} from './MdPresentation';
 
 /**
  * 
@@ -46,9 +53,9 @@ export interface GdalMdMetaData {
      */
     variables: Array<MdVariable>;
     /**
-     * whether the stored 0..360 degree coverage is re-presented as -180..180
+     * How the stored longitudes are presented to queries.
      */
-    wrap: boolean;
+    presentation: MdPresentation;
     /**
      * Dataset-level TTL fallback used when no tile-level TTL is provided.
      */
@@ -74,7 +81,7 @@ export function instanceOfGdalMdMetaData(value: object): value is GdalMdMetaData
     
     if (!('resultDescriptor' in value) || value['resultDescriptor'] === undefined) return false;
     if (!('variables' in value) || value['variables'] === undefined) return false;
-    if (!('wrap' in value) || value['wrap'] === undefined) return false;
+    if (!('presentation' in value) || value['presentation'] === undefined) return false;
     return true;
 }
 
@@ -91,7 +98,7 @@ export function GdalMdMetaDataFromJSONTyped(json: any, ignoreDiscriminator: bool
         'type': json['type'],
         'resultDescriptor': RasterResultDescriptorFromJSON(json['resultDescriptor']),
         'variables': ((json['variables'] as Array<any>).map(MdVariableFromJSON)),
-        'wrap': json['wrap'],
+        'presentation': MdPresentationFromJSON(json['presentation']),
         'cacheTtl': json['cacheTtl'] === undefined ? undefined : json['cacheTtl'] === null ? null : json['cacheTtl'],
     };
 }
@@ -110,7 +117,7 @@ export function GdalMdMetaDataToJSONTyped(value?: GdalMdMetaData | null, ignoreD
         'type': value['type'],
         'resultDescriptor': RasterResultDescriptorToJSON(value['resultDescriptor']),
         'variables': ((value['variables'] as Array<any>).map(MdVariableToJSON)),
-        'wrap': value['wrap'],
+        'presentation': MdPresentationToJSON(value['presentation']),
         'cacheTtl': value['cacheTtl'],
     };
 }

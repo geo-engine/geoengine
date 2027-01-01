@@ -109,7 +109,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                             null
                             ], )
                     ],
-                wrap = True
+                presentation = 'raw'
             )
         else:
             return MetaDataDefinition(
@@ -183,7 +183,7 @@ class TestMetaDataDefinition(unittest.TestCase):
                             null
                             ], )
                     ],
-                wrap = True,
+                presentation = 'raw',
         )
         """
 

@@ -176,6 +176,7 @@ docs/MdAxisMappingFixed.md
 docs/MdAxisMappingTime.md
 docs/MdAxisMappingX.md
 docs/MdAxisMappingY.md
+docs/MdPresentation.md
 docs/MdVariable.md
 docs/MeanRasterPixelValuesOverTime.md
 docs/MeanRasterPixelValuesOverTimeParameters.md
@@ -683,6 +684,7 @@ geoengine_api_client/models/md_axis_mapping_fixed.py
 geoengine_api_client/models/md_axis_mapping_time.py
 geoengine_api_client/models/md_axis_mapping_x.py
 geoengine_api_client/models/md_axis_mapping_y.py
+geoengine_api_client/models/md_presentation.py
 geoengine_api_client/models/md_variable.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time.py
 geoengine_api_client/models/mean_raster_pixel_values_over_time_parameters.py
@@ -1165,6 +1167,7 @@ test/test_md_axis_mapping_fixed.py
 test/test_md_axis_mapping_time.py
 test/test_md_axis_mapping_x.py
 test/test_md_axis_mapping_y.py
+test/test_md_presentation.py
 test/test_md_variable.py
 test/test_mean_raster_pixel_values_over_time.py
 test/test_mean_raster_pixel_values_over_time_parameters.py

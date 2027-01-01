@@ -527,7 +527,7 @@ mod tests {
         grid: (f64, f64, f64, f64),
         width: usize,
         height: usize,
-        wrap: bool,
+        presentation: MdPresentation,
         /// the global time axis as `origin + i * step`, or `None` for an array without a time
         /// axis, whose slices get synthetic `[k, k+1)` unit steps
         time: Option<(i64, i64)>,
@@ -544,7 +544,7 @@ mod tests {
                 grid: (0.0, 0.0, 30.0, -1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: Some((EPOCH_2000, DAY)),
                 bands: vec!["temperature"],
             }
@@ -563,7 +563,7 @@ mod tests {
                 grid,
                 width,
                 height,
-                wrap: true,
+                presentation: MdPresentation::Wrap180,
                 time: Some((EPOCH_2000, DAY)),
                 bands: vec!["temperature"],
             }
@@ -582,7 +582,7 @@ mod tests {
                 grid: (0.0, -8.0, 30.0, 1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: Some((-2_208_988_800_000, 60_000)),
                 bands: vec!["temperature"],
             }
@@ -613,7 +613,7 @@ mod tests {
                 grid: (0.0, 0.0, 30.0, -1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: None,
                 bands: vec!["band 0", "band 1", "band 2", "band 3"],
             }
@@ -642,7 +642,7 @@ mod tests {
                 grid: (0.0, 0.0, 30.0, -1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: Some((EPOCH_2000, DAY)),
                 bands: vec!["temperature", "precipitation", "cloud_area_fraction"],
             }
@@ -665,7 +665,7 @@ mod tests {
                 grid: (0.0, 0.0, 1.0, -1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: Some((EPOCH_2000, DAY)),
                 bands: vec!["radiance"],
             }
@@ -679,7 +679,7 @@ mod tests {
             grid,
             width,
             height,
-            wrap,
+            presentation,
             time,
             bands,
         } = spec;
@@ -745,8 +745,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
 
-        let presented =
-            MdPresentation::from_wrap(wrap).presented_geo_transform(geo_transform, height as isize);
+        let presented = presentation.presented_geo_transform(geo_transform, height as isize);
         let result_descriptor = RasterResultDescriptor::new(
             geoengine_datatypes::raster::RasterDataType::F32,
             geoengine_datatypes::spatial_reference::SpatialReference::epsg_4326().into(),
@@ -773,8 +772,14 @@ mod tests {
             id,
             named.clone(),
             Box::new(StaticMetaData {
-                loading_info: MdLoadingInfo::new(time_steps, md_files, variables, None, wrap)
-                    .unwrap(),
+                loading_info: MdLoadingInfo::new(
+                    time_steps,
+                    md_files,
+                    variables,
+                    None,
+                    presentation,
+                )
+                .unwrap(),
                 result_descriptor,
                 phantom: PhantomData::<MdLoadingInfoQueryRectangle>,
             }),
@@ -1407,7 +1412,7 @@ mod tests {
                 grid: (0.0, -8.0, 30.0, 1.0),
                 width: 8,
                 height: 8,
-                wrap: false,
+                presentation: MdPresentation::Raw,
                 time: None,
                 bands: vec!["ndvi"],
             },
@@ -1540,7 +1545,7 @@ mod tests {
             grid: (0.0, 48.0, 22.5, -12.0),
             width: 16,
             height: 8,
-            wrap: true,
+            presentation: MdPresentation::Wrap180,
             time: Some((EPOCH_2000, DAY)),
             bands: vec![
                 "temperature_3d 1000",

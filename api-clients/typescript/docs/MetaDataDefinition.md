@@ -19,7 +19,7 @@ Name | Type
 `end` | number
 `bandOffset` | number
 `variables` | [Array&lt;MdVariable&gt;](MdVariable.md)
-`wrap` | boolean
+`presentation` | [MdPresentation](MdPresentation.md)
 
 ## Example
 
@@ -41,7 +41,7 @@ const example = {
   "end": null,
   "bandOffset": null,
   "variables": null,
-  "wrap": null,
+  "presentation": null,
 } satisfies MetaDataDefinition
 
 console.log(example)
