@@ -2044,8 +2044,12 @@ pub async fn list_volume_file_layers_handler<C: ApplicationContext>(
     Ok(axum::Json(VolumeFileLayersResponse { layers }))
 }
 
+/// The largest magnitude of a grid index of an MD dataset: up to here `f64` holds every integer
+/// exactly and adding two indices cannot overflow an `isize`.
+const MAX_MD_GRID_INDEX: usize = 1 << f64::MANTISSA_DIGITS;
+
 /// The per-dataset rules every MD tile relies on: one variable per band, each with valid axis
-/// roles, that can be queried together, and a grid with finite coordinates.
+/// roles, that can be queried together, and a grid whose indices and coordinates are in range.
 fn validate_md_meta_data(
     md: &crate::api::model::operators::GdalMdMetaData,
 ) -> Result<(), CreateDatasetError> {
@@ -2068,23 +2072,34 @@ fn validate_md_meta_data(
     }
     geoengine_operators::source::validate_md_variables(&variables).context(MdVariablesInvalid)?;
 
-    // JSON has no NaN or infinity, but finite numbers can overflow when the grid is presented. The
-    // grid of every tile has to match this one, so it is finite, too.
-    let raw_grid = md
-        .result_descriptor
-        .spatial_grid
-        .spatial_grid
-        .clone()
-        .into();
+    // JSON has no NaN or infinity, but its numbers can overflow when the grid is presented: first
+    // the indices, then the coordinates. The grid of every tile has to match this one, so its
+    // coordinates are finite, too.
+    let raw_grid = &md.result_descriptor.spatial_grid.spatial_grid;
+    let (top_left, bottom_right) = (
+        &raw_grid.grid_bounds.top_left_idx,
+        &raw_grid.grid_bounds.bottom_right_idx,
+    );
+    ensure!(
+        [
+            top_left.x_idx,
+            top_left.y_idx,
+            bottom_right.x_idx,
+            bottom_right.y_idx
+        ]
+        .into_iter()
+        .all(|idx| idx.unsigned_abs() <= MAX_MD_GRID_INDEX),
+        MdGridOutOfRange
+    );
     let presented = MdPresentation::from(md.presentation)
-        .presented_grid(&raw_grid)
+        .presented_grid(&raw_grid.clone().into())
         .spatial_partition();
     let (upper_left, lower_right) = (presented.upper_left(), presented.lower_right());
     ensure!(
         [upper_left.x, upper_left.y, lower_right.x, lower_right.y]
             .into_iter()
             .all(f64::is_finite),
-        MdGridNotFinite
+        MdGridOutOfRange
     );
     Ok(())
 }
@@ -7245,7 +7260,7 @@ mod tests {
 
     /// The presentation computes with plain floats, so what it starts from must be finite.
     #[test]
-    fn it_rejects_an_md_grid_with_non_finite_coordinates() {
+    fn it_rejects_an_md_grid_that_is_out_of_range() {
         // JSON cannot carry a non-finite origin ..
         for x in ["NaN", "Infinity", "1e999", "null"] {
             let origin = format!(r#"{{"x": {x}, "y": 0.0}}"#);
@@ -7254,7 +7269,7 @@ mod tests {
 
         // .. but finite numbers can overflow: the north edge of a south-up grid is origin + height
         // pixels, the west edge of a wrapped one divides by the pixel size
-        let validate = |x_pixel_size, y_pixel_size, presentation| {
+        let validate_grid = |x_pixel_size, y_pixel_size, max_idx, presentation| {
             let (mut md, _) = md_dataset_meta(&gap_rows(), vec![api_band("temperature")]);
             md.result_descriptor.spatial_grid =
                 geoengine_operators::engine::SpatialGridDescriptor::source_from_parts(
@@ -7263,10 +7278,13 @@ mod tests {
                         x_pixel_size,
                         y_pixel_size,
                     ),
-                    geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], [7, 7]),
+                    geoengine_datatypes::raster::GridBoundingBox2D::new_unchecked([0, 0], max_idx),
                 );
             md.presentation = presentation;
             validate_md_meta_data(&md.into())
+        };
+        let validate = |x_pixel_size, y_pixel_size, presentation| {
+            validate_grid(x_pixel_size, y_pixel_size, [7, 7], presentation)
         };
         assert!(validate(1.0, 1.0, MdPresentation::Raw).is_ok());
         assert!(validate(1.0, 1.0, MdPresentation::Wrap180).is_ok());
@@ -7274,7 +7292,15 @@ mod tests {
             validate(1.0, 1e308, MdPresentation::Raw),
             validate(1e-308, 1.0, MdPresentation::Wrap180),
         ] {
-            assert!(matches!(result, Err(CreateDatasetError::MdGridNotFinite)));
+            assert!(matches!(result, Err(CreateDatasetError::MdGridOutOfRange)));
+        }
+
+        // .. and so can the integers of the grid bounds, in either axis
+        let limit = MAX_MD_GRID_INDEX as isize;
+        assert!(validate_grid(1.0, 1.0, [limit, limit], MdPresentation::Raw).is_ok());
+        for max_idx in [[isize::MAX, 7], [7, isize::MAX], [limit + 1, 7]] {
+            let result = validate_grid(1.0, 1.0, max_idx, MdPresentation::Raw);
+            assert!(matches!(result, Err(CreateDatasetError::MdGridOutOfRange)));
         }
     }
 
