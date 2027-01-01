@@ -64,6 +64,7 @@ geoengine-operators = { path = "../operators" }
 geojson = { workspace = true }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true }
+indoc = { workspace = true }
 itertools = { workspace = true }
 mime = { workspace = true }
 moka = { workspace = true }
@@ -117,7 +118,6 @@ csv = { workspace = true }
 flate2 = { workspace = true }
 geoengine-inference-worker = { path = "../inference-worker", features = ["test-util"] }
 httptest = { workspace = true }
-indoc = { workspace = true }
 pretty_assertions = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }

@@ -43,6 +43,7 @@ use geoengine_operators::source::{
     MultiBandGdalMetaData, MultiBandGdalMetaDataProvider, OgrSourceDataset, StepFootprint,
     TileFile,
 };
+use indoc::{formatdoc, indoc};
 use postgres_types::{FromSql, ToSql};
 use std::collections::HashSet;
 use tokio_postgres::{GenericClient, Transaction};
@@ -204,30 +205,28 @@ where
         };
 
         let stmt = conn
-            .prepare(&format!(
-                "
-            SELECT 
-                d.id,
-                d.name,
-                d.display_name,
-                d.description,
-                d.tags,
-                d.source_operator,
-                d.result_descriptor,
-                d.symbology,
-                ((d.meta_data).gdal_md_meta_data).presentation
-            FROM 
-                user_permitted_datasets p JOIN datasets d 
-                    ON (p.dataset_id = d.id)
-            WHERE 
-                p.user_id = $1
-                {filter_sql}
-                {filter_tags_sql}
-            ORDER BY {order_sql}
-            LIMIT $2
-            OFFSET $3;  
-            ",
-            ))
+            .prepare(&formatdoc! {"
+                SELECT
+                    d.id,
+                    d.name,
+                    d.display_name,
+                    d.description,
+                    d.tags,
+                    d.source_operator,
+                    d.result_descriptor,
+                    d.symbology,
+                    ((d.meta_data).gdal_md_meta_data).presentation
+                FROM
+                    user_permitted_datasets p JOIN datasets d
+                        ON (p.dataset_id = d.id)
+                WHERE
+                    p.user_id = $1
+                    {filter_sql}
+                    {filter_tags_sql}
+                ORDER BY {order_sql}
+                LIMIT $2
+                OFFSET $3;
+            "})
             .await?;
 
         let rows = match (options.filter, options.tags) {
@@ -307,28 +306,27 @@ where
     async fn load_dataset(&self, dataset: &DatasetId) -> Result<Dataset> {
         let conn = self.conn_pool.get().await?;
         let stmt = conn
-            .prepare(
-                "
-            SELECT
-                d.id,
-                d.name,
-                d.display_name,
-                d.description,
-                d.result_descriptor,
-                d.source_operator,
-                d.symbology,
-                d.provenance,
-                d.tags,
-                d.data_path,
-                ((d.meta_data).gdal_md_meta_data).presentation
-            FROM 
-                user_permitted_datasets p JOIN datasets d 
-                    ON (p.dataset_id = d.id)
-            WHERE 
-                p.user_id = $1 AND d.id = $2
-            LIMIT 
-                1",
-            )
+            .prepare(indoc! {"
+                    SELECT
+                        d.id,
+                        d.name,
+                        d.display_name,
+                        d.description,
+                        d.result_descriptor,
+                        d.source_operator,
+                        d.symbology,
+                        d.provenance,
+                        d.tags,
+                        d.data_path,
+                        ((d.meta_data).gdal_md_meta_data).presentation
+                    FROM
+                        user_permitted_datasets p JOIN datasets d
+                            ON (p.dataset_id = d.id)
+                    WHERE
+                        p.user_id = $1 AND d.id = $2
+                    LIMIT
+                        1
+                "})
             .await?;
 
         let row = conn
@@ -713,18 +711,17 @@ where
         }
 
         let stmt = tx
-            .prepare(
-                "
-            SELECT
-                d.meta_data, d.data_path
-            FROM
-                user_permitted_datasets p JOIN datasets d
-                    ON (p.dataset_id = d.id)
-            WHERE
-                d.id = $1 AND p.user_id = $2
-            LIMIT
-                1",
-            )
+            .prepare(indoc! {"
+                    SELECT
+                        d.meta_data, d.data_path
+                    FROM
+                        user_permitted_datasets p JOIN datasets d
+                            ON (p.dataset_id = d.id)
+                    WHERE
+                        d.id = $1 AND p.user_id = $2
+                    LIMIT
+                        1
+                "})
             .await
             .map_err(|e| geoengine_operators::error::Error::MetaData {
                 source: Box::new(e),
@@ -1360,13 +1357,14 @@ where
         // edge.
         let rows = conn
             .query(
-                "
-            SELECT DISTINCT
-                time_steps
-            FROM
-                dataset_md_tiles
-            WHERE
-                dataset_id = $1 AND time_interval_intersects(time, $2)",
+                indoc! {"
+                    SELECT DISTINCT
+                        time_steps
+                    FROM
+                        dataset_md_tiles
+                    WHERE
+                        dataset_id = $1 AND time_interval_intersects(time, $2)
+                "},
                 &[&self.dataset_id, &query],
             )
             .await
@@ -1437,18 +1435,19 @@ where
 
         let rows = conn
             .query(
-                "
-            SELECT
-                z_index, band, array_name, array_group, time_steps, gdal_params
-            FROM
-                dataset_md_tiles
-            WHERE
-                dataset_id = $1 AND
-                (spatial_partition2d_intersects(bbox, $2) OR spatial_partition2d_intersects(bbox, $5)) AND
-                time_interval_intersects(time, $3) AND
-                band = ANY($4)
-            ORDER BY
-                band, (time).start, z_index, id",
+                indoc! {"
+                    SELECT
+                        z_index, band, array_name, array_group, time_steps, gdal_params
+                    FROM
+                        dataset_md_tiles
+                    WHERE
+                        dataset_id = $1 AND
+                        (spatial_partition2d_intersects(bbox, $2) OR spatial_partition2d_intersects(bbox, $5)) AND
+                        time_interval_intersects(time, $3) AND
+                        band = ANY($4)
+                    ORDER BY
+                        band, (time).start, z_index, id
+                "},
                 &[
                     &self.dataset_id,
                     &first,
@@ -2027,7 +2026,7 @@ async fn validate_md_tiles(
 
     let duplicates = tx
         .query(
-            r#"
+            indoc! {r#"
                 SELECT DISTINCT
                     (gdal_params).file_path
                 FROM
@@ -2039,7 +2038,7 @@ async fn validate_md_tiles(
                     COALESCE(dt.array_group, '') = COALESCE(tk.array_group, '') AND
                     dt.array_name = tk.array_name
                 ;
-                "#,
+            "#},
             &[&dataset, &tile_keys],
         )
         .await?;
@@ -2070,7 +2069,7 @@ async fn validate_md_time_steps(
 
     let rows = tx
         .query(
-            r#"
+            indoc! {r#"
                 SELECT DISTINCT
                     dt.time_steps
                 FROM
@@ -2079,7 +2078,7 @@ async fn validate_md_time_steps(
                     ON (time_interval_intersects(dt.time, nt))
                 WHERE
                     dataset_id = $1;
-                "#,
+            "#},
             &[&dataset, &file_times],
         )
         .await?;
@@ -2116,7 +2115,7 @@ async fn validate_md_z_index(
         .collect::<Vec<_>>();
     let conflicts = tx
         .query(
-            "
+            indoc! {"
                 SELECT DISTINCT
                     (b.gdal_params).file_path
                 FROM
@@ -2130,7 +2129,7 @@ async fn validate_md_z_index(
                 WHERE
                     b.dataset_id = $1 AND
                     (b.gdal_params).file_path = ANY($2);
-                ",
+            "},
             &[&dataset, &batch],
         )
         .await?;
@@ -2166,13 +2165,13 @@ async fn batch_insert_md_tiles(
         .collect::<Vec<_>>();
 
     tx.execute(
-        r#"
+        indoc! {r#"
             INSERT INTO dataset_md_tiles (
                 id, dataset_id, time, bbox, band, z_index,
                 array_name, array_group, time_steps, gdal_params
             )
                 SELECT * FROM unnest($1::"MdTileEntry"[]);
-            "#,
+        "#},
         &[&tile_entries],
     )
     .await?;
@@ -2394,17 +2393,15 @@ async fn update_dataset_extents(
         time_bounds = Some(extend_time_bounds(time_bounds, file_time));
     }
 
-    let sql = format!(
-        r#"
-            UPDATE datasets
-            SET
-                result_descriptor.raster.spatial_grid.spatial_grid = $2,
-                result_descriptor.raster."time".bounds = $3,
-                meta_data.{meta_path}.result_descriptor.spatial_grid.spatial_grid = $2,
-                meta_data.{meta_path}.result_descriptor."time".bounds = $3
-            WHERE id = $1;
-            "#
-    );
+    let sql = formatdoc! {r#"
+        UPDATE datasets
+        SET
+            result_descriptor.raster.spatial_grid.spatial_grid = $2,
+            result_descriptor.raster."time".bounds = $3,
+            meta_data.{meta_path}.result_descriptor.spatial_grid.spatial_grid = $2,
+            meta_data.{meta_path}.result_descriptor."time".bounds = $3
+        WHERE id = $1;
+    "#};
     tx.execute(&sql, &[&dataset, &dataset_grid, &time_bounds])
         .await?;
 

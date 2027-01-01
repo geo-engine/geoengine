@@ -8061,15 +8061,16 @@ mod tests {
         let conn = db.conn_pool.get().await?;
         let row = conn
             .query_one(
-                "
-            SELECT
-                (bbox).upper_left_coordinate.x,
-                (bbox).lower_right_coordinate.x,
-                ((gdal_params).geo_transform).origin_coordinate.x
-            FROM
-                dataset_md_tiles
-            WHERE
-                dataset_id = $1",
+                indoc::indoc! {"
+                    SELECT
+                        (bbox).upper_left_coordinate.x,
+                        (bbox).lower_right_coordinate.x,
+                        ((gdal_params).geo_transform).origin_coordinate.x
+                    FROM
+                        dataset_md_tiles
+                    WHERE
+                        dataset_id = $1
+                "},
                 &[&id_and_name.id],
             )
             .await?;
