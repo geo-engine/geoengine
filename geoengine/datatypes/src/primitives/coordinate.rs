@@ -1,5 +1,5 @@
 use crate::util::arrow::{ArrowTyped, padded_buffer_size};
-use arrow::array::{ArrayBuilder, BooleanArray, Float64Array, Float64Builder};
+use arrow::array::{ArrayBuilder, Float64Array, Float64Builder};
 use arrow::datatypes::{DataType, Field};
 use arrow::error::ArrowError;
 use float_cmp::ApproxEq;
@@ -145,6 +145,7 @@ impl From<Coordinate2D> for [f64; 2] {
 
 impl<'c> From<&'c Coordinate2D> for &'c [f64] {
     fn from(coordinate: &'c Coordinate2D) -> &'c [f64] {
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has the layout of `[f64; 2]`
         unsafe {
             slice::from_raw_parts(
                 std::ptr::from_ref::<Coordinate2D>(coordinate).cast::<f64>(),
@@ -235,21 +236,6 @@ impl ArrowTyped for Coordinate2D {
         )
     }
 
-    fn concat(a: &Self::ArrowArray, b: &Self::ArrowArray) -> Result<Self::ArrowArray, ArrowError> {
-        Ok(arrow::array::FixedSizeListArray::from(
-            arrow::compute::concat(&[a, b])?.to_data(),
-        ))
-    }
-
-    fn filter(
-        data_array: &Self::ArrowArray,
-        filter_array: &BooleanArray,
-    ) -> Result<Self::ArrowArray, ArrowError> {
-        Ok(arrow::array::FixedSizeListArray::from(
-            arrow::compute::filter(data_array, filter_array)?.to_data(),
-        ))
-    }
-
     fn from_vec(data: Vec<Self>) -> Result<Self::ArrowArray, ArrowError>
     where
         Self: Sized,
@@ -270,6 +256,7 @@ impl ArrowTyped for Coordinate2D {
 impl AsRef<[f64]> for Coordinate2D {
     fn as_ref(&self) -> &[f64] {
         let raw_ptr = std::ptr::from_ref::<Coordinate2D>(self).cast::<f64>();
+        // SAFETY: `Coordinate2D` is `repr(C)` with two `f64`, so it has the layout of `[f64; 2]`
         unsafe { std::slice::from_raw_parts(raw_ptr, 2) }
     }
 }
@@ -462,46 +449,6 @@ mod test {
         assert_eq!(
             Coordinate2D::new(0., 0.).euclidean_distance(&(1., 1.).into()),
             2.0_f64.sqrt()
-        );
-    }
-
-    #[test]
-    fn test_concat() {
-        let array_a: arrow::array::FixedSizeListArray =
-            Coordinate2D::from_vec(vec![Coordinate2D::new(0., 0.), Coordinate2D::new(1., 1.)])
-                .unwrap();
-
-        let array_b: arrow::array::FixedSizeListArray =
-            Coordinate2D::from_vec(vec![Coordinate2D::new(2., 2.)]).unwrap();
-
-        let array_c: arrow::array::FixedSizeListArray = Coordinate2D::from_vec(vec![
-            Coordinate2D::new(0., 0.),
-            Coordinate2D::new(1., 1.),
-            Coordinate2D::new(2., 2.),
-        ])
-        .unwrap();
-
-        assert_eq!(Coordinate2D::concat(&array_a, &array_b).unwrap(), array_c);
-    }
-
-    #[test]
-    fn test_filter() {
-        let array: arrow::array::FixedSizeListArray = Coordinate2D::from_vec(vec![
-            Coordinate2D::new(0., 0.),
-            Coordinate2D::new(1., 1.),
-            Coordinate2D::new(2., 2.),
-        ])
-        .unwrap();
-
-        let filter = arrow::array::BooleanArray::from(vec![true, false, true]);
-
-        let result: arrow::array::FixedSizeListArray =
-            Coordinate2D::filter(&array, &filter).unwrap();
-
-        assert_eq!(
-            result,
-            Coordinate2D::from_vec(vec![Coordinate2D::new(0., 0.), Coordinate2D::new(2., 2.),])
-                .unwrap()
         );
     }
 

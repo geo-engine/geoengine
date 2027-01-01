@@ -173,8 +173,14 @@ pub enum RasterDataType {
 impl RasterDataType {
     /// Returns true if the given `value` is valid for the `RasterDataType` variant,
     /// i.e. it can be represented by a variable of the corresponding primitive data type
-    #[allow(clippy::float_cmp)]
-    #[allow(clippy::cast_lossless)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the value must survive the conversion unchanged"
+    )]
+    #[expect(
+        clippy::cast_lossless,
+        reason = "the same cast for all types is easier to compare"
+    )]
     pub fn is_valid(self, value: f64) -> bool {
         match self {
             RasterDataType::U8 => value as u8 as f64 == value,

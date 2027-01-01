@@ -185,7 +185,10 @@ fn descriptor_data_bounds(
 /// each time step of the source may have data anywhere. `output_bounds` tells for the boxes of the
 /// source of one time step in which pixels of the processor their data can end up (see
 /// [`source_box_mapping`]), or `None` if it cannot tell; then data can be anywhere in the query.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the source, the query and the parts of the subquery are independent"
+)]
 pub async fn subquery_footprints<'a, PixelType, RasterProcessor, SubQuery>(
     source: &'a RasterProcessor,
     output: &RasterResultDescriptor,
