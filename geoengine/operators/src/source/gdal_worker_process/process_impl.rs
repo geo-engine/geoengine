@@ -491,7 +491,8 @@ impl GdalDatasetHolder {
 
 /// The most bytes of source pixels that one GDAL read of a strided MD read loads, see
 /// [`read_md_slice`].
-const MD_STRIDED_READ_BYTES: usize = 64 * 1024 * 1024;
+const MAX_MD_STRIDED_READ_BYTES: NonZeroUsize =
+    NonZeroUsize::new(64 * 1024 * 1024).expect("64 MiB is not zero");
 
 /// The most coordinates that a header read loads for one axis (not for the area of the raster).
 ///
@@ -1260,7 +1261,7 @@ impl GdalHandling {
                 &array_count,
                 axis_mapping,
                 step,
-                MD_STRIDED_READ_BYTES,
+                MAX_MD_STRIDED_READ_BYTES,
             )?;
             // the server builds its grid from these bounds and would panic on a mismatch
             if data.len() != read_advise.read_window_bounds.number_of_elements() {
@@ -1439,7 +1440,7 @@ fn read_md_slice<T: Copy>(
     count: &[usize],
     axis_mapping: &[MdAxisMapping],
     step: NonZeroUsize,
-    max_bytes: usize,
+    max_bytes: NonZeroUsize,
 ) -> Result<Vec<T>, IpcProcessError> {
     if step == NonZeroUsize::MIN {
         let data = read(start, count.to_vec())?;
@@ -1451,7 +1452,7 @@ fn read_md_slice<T: Copy>(
         count[y_axis],
         count[md_axis_position(axis_mapping, MdAxisMapping::X)],
     );
-    let max_rows = max_bytes / (size_x * size_of::<T>()).max(1);
+    let max_rows = max_bytes.get() / (size_x * size_of::<T>()).max(1);
     // a strip starts and ends with a picked row, the rows up to the next strip are not read
     let strip_rows = max_rows.saturating_sub(1) / step * step.get() + 1;
 
@@ -3424,7 +3425,7 @@ mod md_slice_tests {
 
         const COLUMNS: usize = 9;
         // two rows of the window at most
-        const MAX_BYTES: usize = 2 * COLUMNS * size_of::<u32>();
+        const MAX_BYTES: NonZeroUsize = NonZeroUsize::new(2 * COLUMNS * size_of::<u32>()).unwrap();
 
         let window = GdalReadWindow::new([3, 2].into(), [11, COLUMNS].into());
         for mapping in [
@@ -3479,7 +3480,10 @@ mod md_slice_tests {
                     assert_eq!(reads.len(), 1);
                 } else {
                     assert!(reads.len() > 1);
-                    assert!(reads.iter().all(|&bytes| bytes <= MAX_BYTES), "{reads:?}");
+                    assert!(
+                        reads.iter().all(|&bytes| bytes <= MAX_BYTES.get()),
+                        "{reads:?}"
+                    );
                 }
             }
         }
