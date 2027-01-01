@@ -1904,6 +1904,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn it_names_the_md_presentations_raw_and_wrap180() {
+        for (presentation, name) in [
+            (MdPresentation::Raw, json!("raw")),
+            (MdPresentation::Wrap180, json!("wrap180")),
+        ] {
+            assert_eq!(serde_json::to_value(presentation).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<MdPresentation>(name).unwrap(),
+                presentation
+            );
+        }
+    }
+
+    #[test]
     fn ml_model_requires_the_output_measurement_and_the_dim_order() {
         let mut metadata = json!({
             "inputType": "F32",
