@@ -71,7 +71,7 @@ class TestGdalMdMetaData(unittest.TestCase):
                             null
                             ], )
                     ],
-                wrap = True,
+                presentation = 'raw',
                 cache_ttl = 0
             )
         else:
@@ -112,7 +112,7 @@ class TestGdalMdMetaData(unittest.TestCase):
                             null
                             ], )
                     ],
-                wrap = True,
+                presentation = 'raw',
         )
         """
 

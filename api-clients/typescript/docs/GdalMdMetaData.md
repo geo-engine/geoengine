@@ -9,7 +9,7 @@ Name | Type
 `type` | string
 `resultDescriptor` | [RasterResultDescriptor](RasterResultDescriptor.md)
 `variables` | [Array&lt;MdVariable&gt;](MdVariable.md)
-`wrap` | boolean
+`presentation` | [MdPresentation](MdPresentation.md)
 `cacheTtl` | number
 
 ## Example
@@ -22,7 +22,7 @@ const example = {
   "type": null,
   "resultDescriptor": null,
   "variables": null,
-  "wrap": null,
+  "presentation": null,
   "cacheTtl": null,
 } satisfies GdalMdMetaData
 

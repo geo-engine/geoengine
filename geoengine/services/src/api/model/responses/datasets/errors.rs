@@ -54,6 +54,11 @@ pub enum CreateDatasetError {
     MdVariablesInvalid {
         source: geoengine_operators::source::MdVariablesError,
     },
+    #[error(
+        invalid_input,
+        "The grid of the MD dataset exceeds the range of finite coordinates"
+    )]
+    MdGridNotFinite,
 }
 
 problem_response_error!(CreateDatasetError);
@@ -265,7 +270,7 @@ pub enum AddDatasetMdTilesError {
     },
     #[error(
         wrapping,
-        "MD tile '{file_path}' cannot be presented with the dataset's wrap setting"
+        "MD tile '{file_path}' does not fit the `presentation` of the dataset"
     )]
     MdTileUnpresentable {
         source: geoengine_operators::source::MultiDimensionalGdalSourceError,

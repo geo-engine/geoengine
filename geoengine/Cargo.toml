@@ -135,8 +135,8 @@ flexi_logger = { version = "0.32", features = ["trc"] }
 float-cmp = "0.10"
 futures = "0.3"
 futures-util = "0.3"
-gdal = "0.19"
-gdal-sys = "0.12"
+gdal = { git = "https://github.com/georust/gdal", rev = "8f8852bf43266d97814d99b823225a2a6b4d11b1" } # until the release that contains georust/gdal#749
+gdal-sys = { git = "https://github.com/georust/gdal", rev = "8f8852bf43266d97814d99b823225a2a6b4d11b1" } # same as `gdal`
 geo = "0.34.0" # when changing geo version also adapt the Cargo.toml in the expression "deps-workspace"!
 geodesy = { version = "0.15" }
 geojson = { version = "1.0", features = ["geo-types"] }

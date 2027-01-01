@@ -17,9 +17,10 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
 from typing_extensions import Annotated
+from geoengine_api_client.models.md_presentation import MdPresentation
 from geoengine_api_client.models.md_variable import MdVariable
 from geoengine_api_client.models.raster_result_descriptor import RasterResultDescriptor
 from typing import Optional, Set
@@ -33,9 +34,9 @@ class GdalMdMetaData(BaseModel):
     type: StrictStr
     result_descriptor: RasterResultDescriptor = Field(alias="resultDescriptor")
     variables: Annotated[List[MdVariable], Field(min_length=1)] = Field(description="The variables of the dataset; the index of a variable is its output band.")
-    wrap: StrictBool = Field(description="whether the stored 0..360 degree coverage is re-presented as -180..180")
+    presentation: MdPresentation = Field(description="How the stored longitudes are presented to queries.")
     cache_ttl: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(default=None, description="Dataset-level TTL fallback used when no tile-level TTL is provided.", alias="cacheTtl")
-    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "variables", "wrap", "cacheTtl"]
+    __properties: ClassVar[List[str]] = ["type", "resultDescriptor", "variables", "presentation", "cacheTtl"]
 
     @field_validator('type')
     def type_validate_enum(cls, value):
@@ -112,7 +113,7 @@ class GdalMdMetaData(BaseModel):
             "type": obj.get("type"),
             "resultDescriptor": RasterResultDescriptor.from_dict(obj["resultDescriptor"]) if obj.get("resultDescriptor") is not None else None,
             "variables": [MdVariable.from_dict(_item) for _item in obj["variables"]] if obj.get("variables") is not None else None,
-            "wrap": obj.get("wrap"),
+            "presentation": obj.get("presentation"),
             "cacheTtl": obj.get("cacheTtl")
         })
         return _obj

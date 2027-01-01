@@ -10,12 +10,15 @@ use crate::source::gdal_worker_process::{
     GdalDatasetGeoTransform, GdalDatasetParameters, GdalReaderMode,
     process_common::{GdalReadAdvise, GdalReadWindow},
 };
+use postgres_types::{FromSql, ToSql};
+use serde::{Deserialize, Serialize};
 
 /// How a stored MD grid is presented to queries.
 ///
 /// Stored metadata always holds the raw file values (south-up y, 0..360° longitudes). Every
 /// transform from raw to presented lives in this type, so the stored values never change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSql, FromSql)]
+#[serde(rename_all = "camelCase")]
 pub enum MdPresentation {
     /// the stored grid as it is
     Raw,
@@ -30,11 +33,6 @@ const WORLD_WIDTH_DEGREES: f64 = 360.0;
 const COORDINATE_TOLERANCE: f64 = 1e-6;
 
 impl MdPresentation {
-    #[must_use]
-    pub fn from_wrap(wrap: bool) -> Self {
-        if wrap { Self::Wrap180 } else { Self::Raw }
-    }
-
     /// Rejects a raw grid that this presentation cannot show.
     ///
     /// # Errors

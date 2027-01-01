@@ -1534,11 +1534,40 @@ pub struct GdalMdMetaData {
     /// The variables of the dataset; the index of a variable is its output band.
     #[schema(min_items = 1)]
     pub variables: Vec<MdVariable>,
-    /// whether the stored 0..360 degree coverage is re-presented as -180..180
-    pub wrap: bool,
+    /// How the stored longitudes are presented to queries.
+    pub presentation: MdPresentation,
     /// Dataset-level TTL fallback used when no tile-level TTL is provided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_ttl: Option<CacheTtlSeconds>,
+}
+
+/// How the stored longitudes of an MD dataset are presented to queries.
+///
+/// - `raw`: the longitudes are presented as they are stored.
+/// - `wrap180`: the longitudes are stored as 0..360 degrees and presented as -180..180 degrees.
+#[derive(PartialEq, Eq, Serialize, Deserialize, Debug, Clone, Copy, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MdPresentation {
+    Raw,
+    Wrap180,
+}
+
+impl From<MdPresentation> for geoengine_operators::source::MdPresentation {
+    fn from(value: MdPresentation) -> Self {
+        match value {
+            MdPresentation::Raw => Self::Raw,
+            MdPresentation::Wrap180 => Self::Wrap180,
+        }
+    }
+}
+
+impl From<geoengine_operators::source::MdPresentation> for MdPresentation {
+    fn from(value: geoengine_operators::source::MdPresentation) -> Self {
+        match value {
+            geoengine_operators::source::MdPresentation::Raw => Self::Raw,
+            geoengine_operators::source::MdPresentation::Wrap180 => Self::Wrap180,
+        }
+    }
 }
 
 /// One variable of an MD dataset: its name and the role of each of its source dimensions.
@@ -1613,7 +1642,7 @@ impl From<geoengine_operators::source::GdalMdMetaData> for GdalMdMetaData {
             r#type: Default::default(),
             result_descriptor: value.result_descriptor.into(),
             variables: value.variables.into_iter().map(Into::into).collect(),
-            wrap: value.wrap,
+            presentation: value.presentation.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
         }
     }
@@ -1624,7 +1653,7 @@ impl From<GdalMdMetaData> for geoengine_operators::source::GdalMdMetaData {
         Self {
             result_descriptor: value.result_descriptor.into(),
             variables: value.variables.into_iter().map(Into::into).collect(),
-            wrap: value.wrap,
+            presentation: value.presentation.into(),
             cache_ttl: value.cache_ttl.map(Into::into),
         }
     }

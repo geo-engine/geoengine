@@ -168,6 +168,7 @@ export * from './MdAxisMappingFixed';
 export * from './MdAxisMappingTime';
 export * from './MdAxisMappingX';
 export * from './MdAxisMappingY';
+export * from './MdPresentation';
 export * from './MdVariable';
 export * from './MeanRasterPixelValuesOverTime';
 export * from './MeanRasterPixelValuesOverTimeParameters';

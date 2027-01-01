@@ -184,6 +184,7 @@ __exportStar(require("./MdAxisMappingFixed"), exports);
 __exportStar(require("./MdAxisMappingTime"), exports);
 __exportStar(require("./MdAxisMappingX"), exports);
 __exportStar(require("./MdAxisMappingY"), exports);
+__exportStar(require("./MdPresentation"), exports);
 __exportStar(require("./MdVariable"), exports);
 __exportStar(require("./MeanRasterPixelValuesOverTime"), exports);
 __exportStar(require("./MeanRasterPixelValuesOverTimeParameters"), exports);

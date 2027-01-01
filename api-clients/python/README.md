@@ -378,6 +378,7 @@ Class | Method | HTTP request | Description
  - [MdAxisMappingTime](docs/MdAxisMappingTime.md)
  - [MdAxisMappingX](docs/MdAxisMappingX.md)
  - [MdAxisMappingY](docs/MdAxisMappingY.md)
+ - [MdPresentation](docs/MdPresentation.md)
  - [MdVariable](docs/MdVariable.md)
  - [MeanRasterPixelValuesOverTime](docs/MeanRasterPixelValuesOverTime.md)
  - [MeanRasterPixelValuesOverTimeParameters](docs/MeanRasterPixelValuesOverTimeParameters.md)

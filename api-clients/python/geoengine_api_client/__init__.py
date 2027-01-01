@@ -213,6 +213,7 @@ __all__ = [
     "MdAxisMappingTime",
     "MdAxisMappingX",
     "MdAxisMappingY",
+    "MdPresentation",
     "MdVariable",
     "MeanRasterPixelValuesOverTime",
     "MeanRasterPixelValuesOverTimeParameters",
@@ -716,6 +717,7 @@ from geoengine_api_client.models.md_axis_mapping_fixed import MdAxisMappingFixed
 from geoengine_api_client.models.md_axis_mapping_time import MdAxisMappingTime as MdAxisMappingTime
 from geoengine_api_client.models.md_axis_mapping_x import MdAxisMappingX as MdAxisMappingX
 from geoengine_api_client.models.md_axis_mapping_y import MdAxisMappingY as MdAxisMappingY
+from geoengine_api_client.models.md_presentation import MdPresentation as MdPresentation
 from geoengine_api_client.models.md_variable import MdVariable as MdVariable
 from geoengine_api_client.models.mean_raster_pixel_values_over_time import MeanRasterPixelValuesOverTime as MeanRasterPixelValuesOverTime
 from geoengine_api_client.models.mean_raster_pixel_values_over_time_parameters import MeanRasterPixelValuesOverTimeParameters as MeanRasterPixelValuesOverTimeParameters

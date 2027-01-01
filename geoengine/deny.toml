@@ -48,6 +48,8 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
+    # `gdal` with the getters of georust/gdal#749, which are not released yet
+    "https://github.com/georust/gdal",
     # `ogcapi-types` with features that are not released yet
     "https://github.com/georust/ogcapi",
 ]

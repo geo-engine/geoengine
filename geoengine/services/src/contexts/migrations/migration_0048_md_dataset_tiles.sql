@@ -23,13 +23,20 @@ CREATE TYPE "MdVariable" AS (
     axis_mapping "MdAxisMapping" []
 );
 
+-- how the stored longitudes are presented: as they are, or 0..360° as
+-- -180..180°
+CREATE TYPE "MdPresentation" AS ENUM (
+    'Raw',
+    'Wrap180'
+);
+
 -- Dataset level description of an MD dataset: the result descriptor, the
 -- variables (one per output band, with the axis roles of each variable)
 -- and the properties that are constant across all of its files.
 CREATE TYPE "GdalMdMetaData" AS (
     result_descriptor "RasterResultDescriptor",
     variables "MdVariable" [],
-    wrap boolean,
+    presentation "MdPresentation",
     -- dataset-level TTL fallback, mirroring `GdalMultiBand.cache_ttl`
     cache_ttl int
 );
@@ -42,7 +49,8 @@ CREATE TABLE dataset_md_tiles (
     -- rows go with their dataset
     dataset_id uuid NOT NULL REFERENCES datasets (id) ON DELETE CASCADE,
     time "TimeInterval" NOT NULL, -- noqa: references.keywords
-    -- the raw footprint in the file's own grid; wrap is applied at read time
+    -- the raw footprint in the file's own grid; `presentation` is applied at
+    -- read time
     bbox "SpatialPartition2D" NOT NULL,
     band oid NOT NULL,
     -- orders overlapping pieces of the same time step; the higher z_index wins
