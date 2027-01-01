@@ -696,6 +696,23 @@ pub enum Error {
         "Dataset tile z-index of files `{files:?}` conflict with existing tiles with the same z-indexes"
     )]
     DatasetTileZIndexConflict { files: Vec<String> },
+    #[error(
+        conflict,
+        "MD tiles of files `{files:?}` duplicate a tile of the same band, file, group and array"
+    )]
+    DuplicateMdTiles { files: Vec<String> },
+    #[error(
+        conflict,
+        "MD time steps `{first:?}` and `{second:?}` overlap without being equal, but the files of a dataset share one time axis"
+    )]
+    MdTileTimeConflict {
+        first: TimeInterval,
+        second: TimeInterval,
+    },
+    #[error(label, "Invalid MD metadata")]
+    InvalidMdMetaData {
+        source: Box<crate::api::model::responses::datasets::errors::CreateDatasetError>,
+    },
 }
 
 /// The classification of [`Error::Unauthorized`], which wraps every error of the authentication

@@ -18,6 +18,10 @@
 //! pool joins concurrent requests for the file headers that give the levels and block sizes, and
 //! reuses them.
 //!
+//! A z-slice of an MD array is read the same way, as a single level whose size comes from
+//! the file's parameters: its units are the whole slice if it is small enough, else virtual
+//! units, since the array's chunks are not known. No header is read for it.
+//!
 //! Blocks and headers live as long as the dataset's cache hint says, and at least for the cache's
 //! minimum block TTL. A dataset with a TTL of 0 still has its tiles computed anew, but they share
 //! the blocks and headers of its files.
@@ -28,7 +32,7 @@ use crate::cache::new_raster_cache::{
 };
 use crate::engine::QueryContext;
 use crate::source::gdal_worker_process::process_common::{
-    GdalReadAdvise, GdalReadWindow, IpcProcessError,
+    GdalReadAdvise, GdalReadWindow, IpcProcessError, MdArrayRead,
 };
 use crate::source::gdal_worker_process::reader::{GdalPoolReader, flip_grid_y_if_needed};
 use crate::source::gdal_worker_process::{
@@ -71,11 +75,10 @@ pub struct BlockIo {
     remote_only: bool,
 }
 
-/// The part of one level of a file that a read covers at native size.
+/// The part of a level of a file or of an MD slice that a read covers at native size, and the
+/// units and pieces it is read and cached in.
 #[derive(Clone, Copy)]
-struct LevelWindow {
-    /// the level is this many times coarser than the full resolution
-    factor: NonZeroUsize,
+struct UnitWindow {
     /// in the level's pixel space
     window: GridBoundingBox2D,
     /// the level's size, y then x
@@ -106,6 +109,32 @@ pub enum UnitRead {
     U64(UnitResult<u64>),
     F32(UnitResult<f32>),
     F64(UnitResult<f64>),
+}
+
+/// What a unit is read from: a level of a raster band or a z-slice of an MD array.
+#[derive(Clone)]
+enum UnitSource {
+    /// a level this many times coarser than the full resolution
+    Level(NonZeroUsize),
+    /// read at full resolution: its `step` is 1
+    Md(Arc<MdArrayRead>),
+}
+
+/// The units of one file: the file's id and what in it they are read from.
+#[derive(Clone)]
+struct UnitFile {
+    id: Arc<str>,
+    source: UnitSource,
+}
+
+impl UnitSource {
+    /// How many times coarser than the full resolution the units are; an MD slice has no levels.
+    fn factor(&self) -> NonZeroUsize {
+        match self {
+            Self::Level(factor) => *factor,
+            Self::Md(_) => NonZeroUsize::MIN,
+        }
+    }
 }
 
 impl BlockIo {
@@ -275,6 +304,10 @@ impl BlockIo {
             return Err(not_inside());
         };
 
+        let file = UnitFile {
+            id: file,
+            source: UnitSource::Level(file_level.factor),
+        };
         if let Some(picked) = picked {
             return self
                 .read_picked::<T>(
@@ -288,10 +321,69 @@ impl BlockIo {
                 .await;
         }
 
+        self.read_composed(params, &file, level_window, read_advise, cache_hint)
+            .await
+    }
+
+    /// Reads `window` of the z-slice `slice` of an MD file from whole units of the slice, placed
+    /// by `read_advise`. With `picked`, only those pixels of `window`, for a coarser read (see the
+    /// `step` of `GdalReadKind::MdArray` for one without blocks); else `read_advise` is `window`.
+    /// `None` if the blocks cannot serve `window`: it resamples or reaches beyond the slice, so the
+    /// caller reads it directly.
+    ///
+    /// # Errors
+    /// Returns an error if a unit read fails.
+    ///
+    /// # Panics
+    /// Never: an MD slice serializes to JSON.
+    pub(crate) async fn read_md<T>(
+        &self,
+        params: &GdalDatasetParameters,
+        slice: &Arc<MdArrayRead>,
+        window: GdalReadAdvise,
+        picked: Option<&Picked>,
+        read_advise: GdalReadAdvise,
+        cache_hint: CacheHint,
+    ) -> Result<Option<GdalProcessReadResult<T>>, GdalProcessPoolError>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
+        let Some(unit_window) = md_unit_window(params, window) else {
+            return Ok(None);
+        };
+        let file = UnitFile {
+            id: md_file_id(params, slice),
+            source: UnitSource::Md(Arc::clone(slice)),
+        };
+        match picked {
+            Some(picked) => {
+                self.read_picked(params, &file, &unit_window, picked, read_advise, cache_hint)
+                    .await
+            }
+            None => {
+                self.read_composed(params, &file, unit_window, read_advise, cache_hint)
+                    .await
+            }
+        }
+        .map(Some)
+    }
+
+    /// Composes `level_window` from its pieces, reading the units of the pieces not cached.
+    async fn read_composed<T>(
+        &self,
+        params: &GdalDatasetParameters,
+        file: &UnitFile,
+        level_window: UnitWindow,
+        read_advise: GdalReadAdvise,
+        cache_hint: CacheHint,
+    ) -> Result<GdalProcessReadResult<T>, GdalProcessPoolError>
+    where
+        T: Pixel + GdalType + FromPrimitive + SupportedRasterDataType,
+    {
         let blocks = try_join_all(
             level_window
                 .pieces_in(level_window.window)
-                .map(|piece| self.piece::<T>(params, &file, &level_window, piece, cache_hint)),
+                .map(|piece| self.piece::<T>(params, file, &level_window, piece, cache_hint)),
         )
         .await?;
         let Some(pieces) = blocks.into_iter().collect::<Option<Vec<_>>>() else {
@@ -337,8 +429,8 @@ impl BlockIo {
     async fn read_picked<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
-        level_window: &LevelWindow,
+        file: &UnitFile,
+        level_window: &UnitWindow,
         picked: &Picked,
         read_advise: GdalReadAdvise,
         cache_hint: CacheHint,
@@ -413,8 +505,8 @@ impl BlockIo {
     async fn piece<T>(
         &self,
         params: &GdalDatasetParameters,
-        file: &Arc<str>,
-        level_window: &LevelWindow,
+        file: &UnitFile,
+        level_window: &UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
     ) -> UnitResult<T>
@@ -423,7 +515,7 @@ impl BlockIo {
     {
         match self
             .cache
-            .get_block::<T>(block_key::<T>(file, level_window, piece))
+            .get_block::<T>(block_key::<T>(&file.id, file.source.factor(), piece))
             .await
         {
             Ok(Some(tile)) => {
@@ -442,14 +534,14 @@ impl BlockIo {
         }
 
         let this = self.clone();
-        let (params, file_id, level_window) = (params.clone(), file.clone(), *level_window);
-        let unit_key = block_key::<T>(file, &level_window, level_window.unit_of(piece));
+        let (params, file, level_window) = (params.clone(), file.clone(), *level_window);
+        let unit_key = block_key::<T>(&file.id, file.source.factor(), level_window.unit_of(piece));
         let unit = self
             .cache
             .block_reads()
             .read(unit_key, async move {
                 T::map_unit_to_enum(
-                    this.read_unit::<T>(params, file_id, level_window, piece, cache_hint)
+                    this.read_unit::<T>(params, file, level_window, piece, cache_hint)
                         .await,
                 )
             })
@@ -466,8 +558,8 @@ impl BlockIo {
     async fn read_unit<T>(
         self,
         params: GdalDatasetParameters,
-        file: Arc<str>,
-        level_window: LevelWindow,
+        UnitFile { id: file, source }: UnitFile,
+        level_window: UnitWindow,
         piece: [usize; 2],
         cache_hint: CacheHint,
     ) -> UnitResult<T>
@@ -481,11 +573,20 @@ impl BlockIo {
             bounds_of_target: unit_bounds,
             flip_y: false,
         };
-        let data = match self
-            .reader
-            .read_level_data::<T>(params, level_window.factor, read_advise)
-            .await?
-        {
+        let factor = source.factor();
+        let read = match source {
+            UnitSource::Level(factor) => {
+                self.reader
+                    .read_level_data::<T>(params, factor, read_advise)
+                    .await?
+            }
+            UnitSource::Md(slice) => {
+                self.reader
+                    .read_md_slice_data::<T>(params, read_advise, Arc::unwrap_or_clone(slice))
+                    .await?
+            }
+        };
+        let data = match read {
             GdalProcessReadResult::Grid(data) => *data,
             GdalProcessReadResult::FileNotFoundAsNoData => return Ok(None),
         };
@@ -503,7 +604,7 @@ impl BlockIo {
                 block_cache_hint(cache_hint, self.min_ttl),
             );
             self.cache
-                .insert_block(block_key::<T>(&file, &level_window, other), tile)
+                .insert_block(block_key::<T>(&file, factor, other), tile)
         });
         for inserted in join_all(inserts).await {
             if let Err(err) = inserted {
@@ -515,7 +616,7 @@ impl BlockIo {
     }
 }
 
-impl LevelWindow {
+impl UnitWindow {
     /// The pieces that intersect `bounds`.
     fn pieces_in(&self, bounds: GridBoundingBox2D) -> impl Iterator<Item = [usize; 2]> + use<> {
         let [piece_y, piece_x] = self.piece_size;
@@ -598,9 +699,9 @@ struct LevelRead {
 
 /// Pixels of a level that a read takes, per axis, counted in the level from 0 and ascending. The
 /// output pixel (i, j) is the level pixel (`rows[i]`, `columns[j]`).
-struct Picked {
-    rows: Vec<usize>,
-    columns: Vec<usize>,
+pub(crate) struct Picked {
+    pub(crate) rows: Vec<usize>,
+    pub(crate) columns: Vec<usize>,
 }
 
 impl Picked {
@@ -766,6 +867,16 @@ fn grid_error(
     .into()
 }
 
+/// The id of an MD slice in the cache: its file and the slice.
+fn md_file_id(params: &GdalDatasetParameters, slice: &MdArrayRead) -> Arc<str> {
+    format!(
+        "{}{}",
+        file_id(params),
+        serde_json::to_string(slice).expect("an MD slice serializes to JSON")
+    )
+    .into()
+}
+
 /// Identifies a file and everything that changes how its pixels and properties are read.
 ///
 /// It keys the file's blocks and its header in the pool's header cache, so a header cached
@@ -779,10 +890,10 @@ pub fn file_id(params: &GdalDatasetParameters) -> Arc<str> {
         .into()
 }
 
-fn block_key<T: Pixel>(file: &Arc<str>, level_window: &LevelWindow, block: [usize; 2]) -> BlockKey {
+fn block_key<T: Pixel>(file: &Arc<str>, factor: NonZeroUsize, block: [usize; 2]) -> BlockKey {
     BlockKey {
         file: file.clone(),
-        factor: level_window.factor,
+        factor,
         block,
         data_type: T::TYPE,
     }
@@ -803,19 +914,12 @@ fn level_window(
     level: usize,
     factor: NonZeroUsize,
     read_advise: GdalReadAdvise,
-) -> Option<LevelWindow> {
+) -> Option<UnitWindow> {
     let level_layout = info.levels.get(level)?;
-    let window = level_read_advise(read_advise, factor)?.gdal_read_widow;
-    let (x_min, y_min) = window.gdal_window_start();
-    let (size_x, size_y) = window.gdal_window_size();
-    let (x_min, y_min) = (usize::try_from(x_min).ok()?, usize::try_from(y_min).ok()?);
-    if size_x == 0 || size_y == 0 {
-        return None;
-    }
-    let (x_max, y_max) = (x_min + size_x - 1, y_min + size_y - 1);
-    if x_max >= level_layout.size_x || y_max >= level_layout.size_y {
-        return None;
-    }
+    let window = window_bounds(
+        level_read_advise(read_advise, factor)?.gdal_read_widow,
+        [level_layout.size_y, level_layout.size_x],
+    )?;
 
     let block_pixels = level_layout.block_size_x * level_layout.block_size_y;
     let block_size = if (MIN_BLOCK_PIXELS..=MAX_BLOCK_PIXELS).contains(&block_pixels) {
@@ -826,24 +930,67 @@ fn level_window(
         [VIRTUAL_UNIT_SIZE, VIRTUAL_UNIT_SIZE]
     };
 
-    Some(LevelWindow {
-        factor,
-        window: GridBoundingBox2D::new_min_max(
-            y_min as isize,
-            y_max as isize,
-            x_min as isize,
-            x_max as isize,
-        )
-        .ok()?,
+    Some(UnitWindow {
+        window,
         level_size: [level_layout.size_y, level_layout.size_x],
         block_size,
-        piece_size: block_size.map(|size| {
-            if size.is_multiple_of(PIECE_SIZE) {
-                PIECE_SIZE
-            } else {
-                size
-            }
-        }),
+        piece_size: piece_size(block_size),
+    })
+}
+
+/// The bounds of `window` in a raster of `size`, y then x. `None` if it is empty or reaches
+/// beyond the raster.
+fn window_bounds(window: GdalReadWindow, size: [usize; 2]) -> Option<GridBoundingBox2D> {
+    let (x_min, y_min) = window.gdal_window_start();
+    let (size_x, size_y) = window.gdal_window_size();
+    let (x_min, y_min) = (usize::try_from(x_min).ok()?, usize::try_from(y_min).ok()?);
+    if size_x == 0 || size_y == 0 || y_min + size_y > size[0] || x_min + size_x > size[1] {
+        return None;
+    }
+    GridBoundingBox2D::new_min_max(
+        y_min as isize,
+        (y_min + size_y - 1) as isize,
+        x_min as isize,
+        (x_min + size_x - 1) as isize,
+    )
+    .ok()
+}
+
+/// The window of an MD read in its z-slice, which is `params.width` x `params.height`. `None`
+/// if the read resamples or reaches beyond the slice.
+fn md_unit_window(
+    params: &GdalDatasetParameters,
+    read_advise: GdalReadAdvise,
+) -> Option<UnitWindow> {
+    let window = window_bounds(read_advise.gdal_read_widow, [params.height, params.width])?;
+    // a window of another size than its target is resampled
+    if window.grid_shape() != read_advise.read_window_bounds.grid_shape() {
+        return None;
+    }
+
+    // the array's chunks are not known: read the whole slice if it is small enough
+    let block_size = if params.width * params.height <= MAX_BLOCK_PIXELS {
+        [params.height, params.width]
+    } else {
+        [VIRTUAL_UNIT_SIZE, VIRTUAL_UNIT_SIZE]
+    };
+
+    Some(UnitWindow {
+        window,
+        level_size: [params.height, params.width],
+        block_size,
+        piece_size: piece_size(block_size),
+    })
+}
+
+/// Units that divide into pieces of `PIECE_SIZE` are cached in those, others whole.
+fn piece_size(block_size: [usize; 2]) -> [usize; 2] {
+    block_size.map(|size| {
+        if size.is_multiple_of(PIECE_SIZE) {
+            PIECE_SIZE
+        } else {
+            size
+        }
     })
 }
 

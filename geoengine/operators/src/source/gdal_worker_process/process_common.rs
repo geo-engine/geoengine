@@ -48,6 +48,96 @@ pub struct GdalReadWindow {
     pub(crate) size_y: usize,
 }
 
+/// The role of one source-array dimension in a multidimensional raster read.
+///
+/// A dimension that is neither spatial nor time is pinned with [`Self::Fixed`], so a source
+/// whose band or level dimension is not the time axis is read as one variable per fixed index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
+pub enum MdAxisMapping {
+    X,
+    Y,
+    /// The z axis as time steps: every slice is one time step of the array.
+    Time,
+    Fixed {
+        index: u64,
+    },
+}
+
+/// Why an axis mapping is invalid, on its own or for an array.
+#[classified_error(strict)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub enum MdAxisMappingError {
+    #[error(
+        invalid_input,
+        "The axis mapping must contain exactly one X and one Y, and at most one Time axis; found {x} X, {y} Y and {time} Time"
+    )]
+    AxisRoles { x: usize, y: usize, time: usize },
+
+    #[error(
+        invalid_input,
+        "The axis mapping has {entries} entries for an array with {dimensions} dimensions"
+    )]
+    DimensionCount { entries: usize, dimensions: usize },
+
+    #[error(
+        invalid_input,
+        "The fixed index {index} for dimension {dimension} is outside its size {size}"
+    )]
+    FixedIndexOutOfRange {
+        index: u64,
+        dimension: usize,
+        size: usize,
+    },
+}
+
+/// Validates the roles of an axis mapping: exactly one X, exactly one Y, at most one Time.
+///
+/// Needs no axis sizes, so it also runs where the array is not opened (e.g. external MD rows).
+pub fn validate_md_axis_roles(mapping: &[MdAxisMapping]) -> Result<(), MdAxisMappingError> {
+    let (mut x, mut y, mut time) = (0, 0, 0);
+    for role in mapping {
+        match role {
+            MdAxisMapping::X => x += 1,
+            MdAxisMapping::Y => y += 1,
+            MdAxisMapping::Time => time += 1,
+            MdAxisMapping::Fixed { .. } => {}
+        }
+    }
+
+    if (x, y) != (1, 1) || time > 1 {
+        return Err(MdAxisMappingError::AxisRoles { x, y, time });
+    }
+
+    Ok(())
+}
+
+/// Validates one mapping entry per source dimension and checks fixed indices against sizes.
+pub fn validate_md_axis_mapping(
+    mapping: &[MdAxisMapping],
+    axis_sizes: &[usize],
+) -> Result<(), MdAxisMappingError> {
+    if mapping.len() != axis_sizes.len() {
+        return Err(MdAxisMappingError::DimensionCount {
+            entries: mapping.len(),
+            dimensions: axis_sizes.len(),
+        });
+    }
+
+    for (dimension, (&role, &size)) in mapping.iter().zip(axis_sizes).enumerate() {
+        if let MdAxisMapping::Fixed { index } = role
+            && !usize::try_from(index).is_ok_and(|index| index < size)
+        {
+            return Err(MdAxisMappingError::FixedIndexOutOfRange {
+                index,
+                dimension,
+                size,
+            });
+        }
+    }
+
+    validate_md_axis_roles(mapping)
+}
+
 impl GdalReadWindow {
     pub fn new(start: GridIdx2D, size: GridShape2D) -> Self {
         Self {
@@ -67,7 +157,7 @@ impl GdalReadWindow {
     }
 }
 
-/// What a [`IpcChannelMessagePayload`] asks the worker for: pixels, or only the header.
+/// What a [`IpcChannelMessagePayload`] asks the worker for: pixels, or only a header.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
 pub enum GdalRequest {
     /// Read pixels of the window `read_advise` as `data_type`.
@@ -75,6 +165,17 @@ pub enum GdalRequest {
         read_advise: GdalReadAdvise,
         /// We use this to know what type we serialize
         data_type: RasterDataType,
+        kind: GdalReadKind,
+    },
+    /// Read a header only, without any pixel data.
+    Header(GdalHeaderKind),
+}
+
+/// The kind of pixel read: a classic 2D rasterband read or a multidimensional (MD) array read.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
+pub enum GdalReadKind {
+    /// Classic 2D rasterband read (`rasterband_channel` selects the band).
+    Raster {
         /// `None`: read `gdal_read_widow` from the full-resolution band, resampled to
         /// `read_window_bounds`. `Some(factor)`: read it at one level of the band, at native size
         /// and without resampling: 1 is the full resolution, `f` the overview of size
@@ -82,8 +183,37 @@ pub enum GdalRequest {
         /// the window's size. A missing level is an error, never a resampled read.
         level_factor: Option<NonZeroUsize>,
     },
-    /// Read the data type and levels of band `rasterband_channel` and the dataset's CRS.
-    Header,
+    /// Multidim array read, see [`MdArrayRead`].
+    MdArray(MdArrayRead),
+}
+
+/// A multidim array read: read the array `array_name` (in the MD group `group`, `None` = root
+/// group) at the z-slice `z_index` (file-local).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
+pub struct MdArrayRead {
+    /// The MD group to read the array from, or `None` for the root group.
+    pub group: Option<String>,
+    /// The name of the array to read.
+    pub array_name: String,
+    /// The z-slice index to read, in file-local coordinates.
+    pub z_index: usize,
+    /// Role of each source-array dimension, in source order.
+    pub axis_mapping: Vec<MdAxisMapping>,
+    /// Every `step`-th row and column of the window, from its first, for a coarser level of
+    /// the slice; `read_window_bounds` has their shape. 1 reads all of them.
+    pub step: NonZeroUsize,
+}
+
+/// The kind of header read.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Hash)]
+pub enum GdalHeaderKind {
+    /// The data type and levels of band `rasterband_channel` and the dataset's CRS.
+    Raster,
+    /// The data type, shape and declared CRS of the MD array `array_name` (in `group`).
+    MdArray {
+        group: Option<String>,
+        array_name: String,
+    },
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone, PartialEq)]
@@ -100,16 +230,19 @@ impl IpcChannelMessagePayload {
     /// The pixels of the file a read covers, in full-resolution pixels, so that reads of different
     /// levels compare; `None` for header reads.
     pub fn full_resolution_read_bounds(&self) -> Option<GridBoundingBox2D> {
-        let (read_advise, level_factor) = match &self.request {
-            GdalRequest::Read {
-                read_advise,
-                level_factor,
-                ..
-            } => (read_advise, level_factor),
-            GdalRequest::Header => return None,
+        let GdalRequest::Read {
+            read_advise, kind, ..
+        } = &self.request
+        else {
+            return None;
         };
-        // a resampled read (`None`) reads its window from the full resolution
-        let factor = level_factor.map_or(1, |factor| factor.get() as isize);
+        // a resampled read (`None`) and an MD read read their window from the full resolution
+        let factor = match kind {
+            GdalReadKind::Raster {
+                level_factor: Some(factor),
+            } => factor.get() as isize,
+            _ => 1,
+        };
         let (x, y) = read_advise.gdal_read_widow.gdal_window_start();
         let (size_x, size_y) = read_advise.gdal_read_widow.gdal_window_size();
         GridBoundingBox2D::new_min_max(
@@ -122,12 +255,15 @@ impl IpcChannelMessagePayload {
     }
 }
 
-/// Result payload of a worker read.
+/// Result payload of a worker request: the pixels of a read, or a header.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub enum IpcChannelResult {
-    /// Result of [`GdalRequest::Read`].
+    /// Result of a [`GdalRequest::Read`]: a rasterband read, or the z-slice of an MD array
+    /// read, gathered into rows and columns by the worker.
     Raster(GdalIpcBytePayload),
-    /// Result of [`GdalRequest::Header`].
+    /// Header result of [`GdalHeaderKind::MdArray`].
+    MdArrayInfo(MdArrayInfo),
+    /// Header result of [`GdalHeaderKind::Raster`].
     RasterInfo(RasterInfo),
 }
 
@@ -202,6 +338,30 @@ pub struct RasterLevelLayout {
     pub size_y: usize,
     pub block_size_x: usize,
     pub block_size_y: usize,
+}
+
+/// The data type, shape and declared CRS of a multidim array, as read from its header.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct MdArrayInfo {
+    /// the stored type, before scale and offset are applied, as an MD read returns its values
+    pub data_type: RasterDataType,
+    /// the size of each array dimension, in source order
+    pub axis_sizes: Vec<usize>,
+    /// the array's CRS as GDAL resolves it, else its `crs`, `spatial_ref` or `grid_mapping`
+    /// attribute, if any
+    pub crs: Option<geoengine_datatypes::spatial_reference::SpatialReference>,
+    /// one entry per dimension, in source order: its coordinate variable, if it has a 1-D one
+    /// in degrees or metres
+    pub coordinates: Vec<Option<MdAxisCoordinates>>,
+}
+
+/// The cell-centre coordinates along one dimension of an MD array.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq)]
+pub struct MdAxisCoordinates {
+    pub first: geoengine_datatypes::util::FiniteF64,
+    pub last: geoengine_datatypes::util::FiniteF64,
+    /// whether the spacing is constant, i.e. an affine transform can describe the axis
+    pub uniform: bool,
 }
 
 pub type IpcProcessRasterResult = Result<IpcChannelResult, IpcProcessError>;
@@ -632,6 +792,23 @@ pub enum IpcProcessError {
     #[error(internal, "Unhandled worker exception: {msg}")]
     IpcOther { msg: String },
 
+    #[error(wrapping, "Cannot open MD group '{group}' of array '{array}'")]
+    OpenMdGroup {
+        group: String,
+        array: String,
+        source: Box<IpcProcessError>,
+    },
+
+    #[error(
+        internal,
+        caused_by,
+        "The axis mapping does not fit the MD array '{array}'"
+    )]
+    InvalidMdAxisMapping {
+        array: String,
+        source: MdAxisMappingError,
+    },
+
     #[error(
         internal,
         "File {file} has no overview level {factor}, but its dataset declares it"
@@ -655,6 +832,22 @@ pub enum IpcProcessError {
         "The dataset uses alpha mask but its not allowed in dataset params"
     )]
     AlphaBandAsMaskNotAllowed,
+
+    #[error(
+        internal,
+        "The coordinate variable of MD dimension `{dimension}` is not finite"
+    )]
+    NonFiniteMdCoordinate { dimension: String },
+
+    #[error(
+        internal,
+        "The coordinate variable of MD dimension `{dimension}` has {size} values, more than the {limit} that are read"
+    )]
+    TooManyMdCoordinates {
+        dimension: String,
+        size: usize,
+        limit: usize,
+    },
 }
 
 impl std::fmt::Display for IpcProcessGdalErrorKind {
@@ -903,7 +1096,6 @@ impl IpcChannelMessage {
 
     pub fn full_hash<H: Hasher>(&self, state: &mut H) {
         self.0.dataset_params.full_hash(state);
-
         self.0.request.hash(state);
     }
 }
@@ -911,6 +1103,49 @@ impl IpcChannelMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_keeps_md_axis_mappings_over_ipc() {
+        let mapping = vec![
+            MdAxisMapping::Time,
+            MdAxisMapping::Fixed { index: 3 },
+            MdAxisMapping::Y,
+            MdAxisMapping::X,
+        ];
+        let (sender, receiver) = ipc_channel::ipc::channel::<Vec<MdAxisMapping>>().unwrap();
+        sender.send(mapping.clone()).unwrap();
+
+        assert_eq!(receiver.recv().unwrap(), mapping);
+    }
+
+    #[test]
+    fn it_validates_md_axis_mappings() {
+        use MdAxisMapping::{Fixed, Time, X, Y};
+
+        assert!(validate_md_axis_mapping(&[Y, X], &[10, 20]).is_ok());
+        assert!(validate_md_axis_mapping(&[Time, Y, X], &[3, 10, 20]).is_ok());
+        assert!(
+            validate_md_axis_mapping(&[Fixed { index: 1 }, Time, Y, X], &[2, 3, 10, 20]).is_ok()
+        );
+
+        assert!(validate_md_axis_mapping(&[Time, Time, Y, X], &[3, 2, 10, 20]).is_err());
+        assert!(validate_md_axis_mapping(&[Time, Y], &[3, 10]).is_err());
+        assert!(validate_md_axis_mapping(&[Y, X, X], &[10, 20, 20]).is_err());
+        assert!(validate_md_axis_mapping(&[Fixed { index: 2 }, Y, X], &[2, 10, 20]).is_err());
+        assert!(validate_md_axis_mapping(&[Y, X], &[10]).is_err());
+    }
+
+    #[test]
+    fn it_validates_md_axis_roles_without_sizes() {
+        use MdAxisMapping::{Fixed, Time, X, Y};
+
+        assert!(validate_md_axis_roles(&[Y, X]).is_ok());
+        assert!(validate_md_axis_roles(&[Fixed { index: 7 }, Time, Y, X]).is_ok());
+
+        assert!(validate_md_axis_roles(&[Time, Time, Y, X]).is_err());
+        assert!(validate_md_axis_roles(&[Y]).is_err());
+        assert!(validate_md_axis_roles(&[Y, X, X]).is_err());
+    }
 
     fn to_grid(data_variant: GdalDataGridVariant<f32>) -> GridOrEmpty<GridBoundingBox2D, f32> {
         GridAndProperties::from(GdalIpcPayload {

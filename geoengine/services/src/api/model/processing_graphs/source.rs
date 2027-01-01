@@ -13,6 +13,8 @@ use geoengine_operators::{
         GdalSourceParameters as OperatorsGdalSourceParameters,
         MultiBandGdalSource as OperatorsMultiBandGdalSource,
         MultiBandGdalSourceParameters as OperatorsMultiBandGdalSourceParameters,
+        MultiDimensionalGdalSource as OperatorsMultiDimensionalGdalSource,
+        MultiDimensionalGdalSourceParameters as OperatorsMultiDimensionalGdalSourceParameters,
         OgrSource as OperatorsOgrSource,
     },
 };
@@ -80,6 +82,40 @@ impl TryFrom<MultiBandGdalSource> for OperatorsMultiBandGdalSource {
     fn try_from(value: MultiBandGdalSource) -> Result<Self, Self::Error> {
         Ok(OperatorsMultiBandGdalSource {
             params: OperatorsMultiBandGdalSourceParameters {
+                data: value.params.data.into(),
+                overview_level: None,
+            },
+        })
+    }
+}
+
+/// The [`MultiDimensionalGdalSource`] is a source operator that reads multidimensional (netCDF/Zarr) arrays
+/// through GDAL, emitting one 2D raster tile per z slice.
+///
+/// ## Errors
+///
+/// If the given dataset does not exist, is not readable, or the requested bands are not
+/// part of the dataset, an error is thrown.
+///
+#[api_operator(
+    title = "Multidimensional GDAL Source",
+    examples(json!({
+        "type": "MultiDimensionalGdalSource",
+        "params": {
+            "data": "era5-timeseries"
+        }
+    }))
+)]
+pub struct MultiDimensionalGdalSource {
+    pub params: GdalSourceParameters,
+}
+
+impl TryFrom<MultiDimensionalGdalSource> for OperatorsMultiDimensionalGdalSource {
+    type Error = anyhow::Error;
+
+    fn try_from(value: MultiDimensionalGdalSource) -> Result<Self, Self::Error> {
+        Ok(OperatorsMultiDimensionalGdalSource {
+            params: OperatorsMultiDimensionalGdalSourceParameters {
                 data: value.params.data.into(),
                 overview_level: None,
             },

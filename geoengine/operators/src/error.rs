@@ -452,6 +452,11 @@ pub enum Error {
         source: crate::source::GdalSourceError,
     },
 
+    #[error(label, no_context, "MultiDimensionalGdalSource error")]
+    MultiDimensionalGdalSource {
+        source: crate::source::MultiDimensionalGdalSourceError,
+    },
+
     #[error(label, no_context, "MultiBandGdalSource error: {source}")]
     MultiBandGdalSource {
         source: crate::source::MultiBandGdalSourceError,

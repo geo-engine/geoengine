@@ -25,6 +25,7 @@ const Expression_1 = require("./Expression");
 const GdalSource_1 = require("./GdalSource");
 const Interpolation_1 = require("./Interpolation");
 const MultiBandGdalSource_1 = require("./MultiBandGdalSource");
+const MultiDimensionalGdalSource_1 = require("./MultiDimensionalGdalSource");
 const NeighborhoodAggregate_1 = require("./NeighborhoodAggregate");
 const Onnx_1 = require("./Onnx");
 const PolygonRasterization_1 = require("./PolygonRasterization");
@@ -63,6 +64,8 @@ function RasterOperatorFromJSONTyped(json, ignoreDiscriminator) {
             return Object.assign({}, (0, Interpolation_1.InterpolationFromJSONTyped)(json, true), { type: 'Interpolation' });
         case 'MultiBandGdalSource':
             return Object.assign({}, (0, MultiBandGdalSource_1.MultiBandGdalSourceFromJSONTyped)(json, true), { type: 'MultiBandGdalSource' });
+        case 'MultiDimensionalGdalSource':
+            return Object.assign({}, (0, MultiDimensionalGdalSource_1.MultiDimensionalGdalSourceFromJSONTyped)(json, true), { type: 'MultiDimensionalGdalSource' });
         case 'NeighborhoodAggregate':
             return Object.assign({}, (0, NeighborhoodAggregate_1.NeighborhoodAggregateFromJSONTyped)(json, true), { type: 'NeighborhoodAggregate' });
         case 'Onnx':
@@ -119,6 +122,8 @@ function RasterOperatorToJSONTyped(value, ignoreDiscriminator = false) {
             return Object.assign({}, (0, Interpolation_1.InterpolationToJSON)(value), { 'type': 'Interpolation' });
         case 'MultiBandGdalSource':
             return Object.assign({}, (0, MultiBandGdalSource_1.MultiBandGdalSourceToJSON)(value), { 'type': 'MultiBandGdalSource' });
+        case 'MultiDimensionalGdalSource':
+            return Object.assign({}, (0, MultiDimensionalGdalSource_1.MultiDimensionalGdalSourceToJSON)(value), { 'type': 'MultiDimensionalGdalSource' });
         case 'NeighborhoodAggregate':
             return Object.assign({}, (0, NeighborhoodAggregate_1.NeighborhoodAggregateToJSON)(value), { 'type': 'NeighborhoodAggregate' });
         case 'Onnx':
@@ -163,6 +168,7 @@ function instanceOfRasterOperator(value) {
         || (0, GdalSource_1.instanceOfGdalSource)(value)
         || (0, Interpolation_1.instanceOfInterpolation)(value)
         || (0, MultiBandGdalSource_1.instanceOfMultiBandGdalSource)(value)
+        || (0, MultiDimensionalGdalSource_1.instanceOfMultiDimensionalGdalSource)(value)
         || (0, NeighborhoodAggregate_1.instanceOfNeighborhoodAggregate)(value)
         || (0, Onnx_1.instanceOfOnnx)(value)
         || (0, PolygonRasterization_1.instanceOfPolygonRasterization)(value)

@@ -185,6 +185,11 @@ impl RasterBandDescriptors {
 
         Ok(Self(bands))
     }
+
+    /// The number of bands.
+    pub fn count(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl<'de> Deserialize<'de> for RasterBandDescriptors {
@@ -1521,6 +1526,139 @@ impl From<GdalMultiBand> for geoengine_operators::source::GdalMultiBand {
     }
 }
 
+#[type_tag(value = "GdalMdMetaData")]
+#[derive(PartialEq, Serialize, Deserialize, Debug, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct GdalMdMetaData {
+    pub result_descriptor: RasterResultDescriptor,
+    /// The variables of the dataset; the index of a variable is its output band.
+    #[schema(min_items = 1)]
+    pub variables: Vec<MdVariable>,
+    /// How the stored longitudes are presented to queries.
+    pub presentation: MdPresentation,
+    /// Dataset-level TTL fallback used when no tile-level TTL is provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_ttl: Option<CacheTtlSeconds>,
+}
+
+/// How the stored longitudes of an MD dataset are presented to queries.
+///
+/// - `raw`: the longitudes are presented as they are stored.
+/// - `wrap180`: the longitudes are stored as 0..360 degrees and presented as -180..180 degrees.
+#[derive(PartialEq, Eq, Serialize, Deserialize, Debug, Clone, Copy, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum MdPresentation {
+    Raw,
+    Wrap180,
+}
+
+impl From<MdPresentation> for geoengine_operators::source::MdPresentation {
+    fn from(value: MdPresentation) -> Self {
+        match value {
+            MdPresentation::Raw => Self::Raw,
+            MdPresentation::Wrap180 => Self::Wrap180,
+        }
+    }
+}
+
+impl From<geoengine_operators::source::MdPresentation> for MdPresentation {
+    fn from(value: geoengine_operators::source::MdPresentation) -> Self {
+        match value {
+            geoengine_operators::source::MdPresentation::Raw => Self::Raw,
+            geoengine_operators::source::MdPresentation::Wrap180 => Self::Wrap180,
+        }
+    }
+}
+
+/// One variable of an MD dataset: its name and the role of each of its source dimensions.
+#[derive(PartialEq, Serialize, Deserialize, Debug, Clone, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MdVariable {
+    /// unique within the dataset
+    pub name: String,
+    /// Required role for each source-array dimension, in source order.
+    pub axis_mapping: Vec<MdAxisMapping>,
+}
+
+/// The role of one source-array dimension in an MD raster read.
+#[derive(PartialEq, Serialize, Deserialize, Debug, Clone, Copy, ToSchema)]
+#[serde(tag = "role", rename_all = "camelCase")]
+pub enum MdAxisMapping {
+    #[schema(title = "MdAxisMappingX")]
+    X,
+    #[schema(title = "MdAxisMappingY")]
+    Y,
+    /// The z axis as time steps: every slice is one time step of the array.
+    #[schema(title = "MdAxisMappingTime")]
+    Time,
+    /// A fixed index into a dimension that is not sliced (a band or level dimension).
+    #[schema(title = "MdAxisMappingFixed")]
+    Fixed { index: u64 },
+}
+
+impl From<MdAxisMapping> for geoengine_operators::source::MdAxisMapping {
+    fn from(value: MdAxisMapping) -> Self {
+        match value {
+            MdAxisMapping::X => Self::X,
+            MdAxisMapping::Y => Self::Y,
+            MdAxisMapping::Time => Self::Time,
+            MdAxisMapping::Fixed { index } => Self::Fixed { index },
+        }
+    }
+}
+
+impl From<geoengine_operators::source::MdAxisMapping> for MdAxisMapping {
+    fn from(value: geoengine_operators::source::MdAxisMapping) -> Self {
+        match value {
+            geoengine_operators::source::MdAxisMapping::X => Self::X,
+            geoengine_operators::source::MdAxisMapping::Y => Self::Y,
+            geoengine_operators::source::MdAxisMapping::Time => Self::Time,
+            geoengine_operators::source::MdAxisMapping::Fixed { index } => Self::Fixed { index },
+        }
+    }
+}
+
+impl From<geoengine_operators::source::MdVariable> for MdVariable {
+    fn from(value: geoengine_operators::source::MdVariable) -> Self {
+        Self {
+            name: value.name,
+            axis_mapping: value.axis_mapping.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<MdVariable> for geoengine_operators::source::MdVariable {
+    fn from(value: MdVariable) -> Self {
+        Self {
+            name: value.name,
+            axis_mapping: value.axis_mapping.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<geoengine_operators::source::GdalMdMetaData> for GdalMdMetaData {
+    fn from(value: geoengine_operators::source::GdalMdMetaData) -> Self {
+        Self {
+            r#type: Default::default(),
+            result_descriptor: value.result_descriptor.into(),
+            variables: value.variables.into_iter().map(Into::into).collect(),
+            presentation: value.presentation.into(),
+            cache_ttl: value.cache_ttl.map(Into::into),
+        }
+    }
+}
+
+impl From<GdalMdMetaData> for geoengine_operators::source::GdalMdMetaData {
+    fn from(value: GdalMdMetaData) -> Self {
+        Self {
+            result_descriptor: value.result_descriptor.into(),
+            variables: value.variables.into_iter().map(Into::into).collect(),
+            presentation: value.presentation.into(),
+            cache_ttl: value.cache_ttl.map(Into::into),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum CsvHeader {
@@ -1764,6 +1902,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn it_names_the_md_presentations_raw_and_wrap180() {
+        for (presentation, name) in [
+            (MdPresentation::Raw, json!("raw")),
+            (MdPresentation::Wrap180, json!("wrap180")),
+        ] {
+            assert_eq!(serde_json::to_value(presentation).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<MdPresentation>(name).unwrap(),
+                presentation
+            );
+        }
+    }
 
     #[test]
     fn ml_model_requires_the_output_measurement_and_the_dim_order() {

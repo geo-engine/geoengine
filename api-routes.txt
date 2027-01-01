@@ -12,6 +12,7 @@ POST    /dataset/{dataset}                                                      
 DELETE  /dataset/{dataset}                                                                                                             delete_dataset_handler
 GET     /dataset/{dataset}/loadingInfo                                                                                                 get_loading_info_handler
 PUT     /dataset/{dataset}/loadingInfo                                                                                                 update_loading_info_handler
+POST    /dataset/{dataset}/mdTiles                                                                                                     add_md_dataset_tiles_handler
 PUT     /dataset/{dataset}/provenance                                                                                                  update_dataset_provenance_handler
 PUT     /dataset/{dataset}/symbology                                                                                                   update_dataset_symbology_handler
 POST    /dataset/{dataset}/tiles                                                                                                       add_dataset_tiles_handler

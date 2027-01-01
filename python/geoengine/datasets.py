@@ -727,6 +727,49 @@ def add_dataset_tiles(dataset: DatasetName | str, tiles: list[MultiBandGdalFileS
         )
 
 
+def add_md_dataset_tiles(
+    dataset: DatasetName | str,
+    tiles: list[geoengine_api_client.AddDatasetMdTile],
+    timeout: int = 600,
+) -> None:
+    """Add MD array files to an existing `MultiDimensionalGdalSource` dataset.
+
+    One row per file and variable, covering all of that file's z slices - see
+    `python/examples/multi_dimensional_gdal_source_dataset.ipynb` for how a row is built by hand. A row's
+    `band` selects the variable it belongs to.
+
+    How an array's dimensions are read is not set per row: each variable of the dataset's
+    `GdalMdMetaData` has a required `axis_mapping`, the role of each array dimension in source
+    order. `[Time, Y, X]` reads a 3D `(time, y, x)` array; for a 4D `(time, depth, y, x)` array,
+    `[Time, Fixed(index=2), Y, X]` reads depth 2.
+
+    The rows are posted in sequential chunks of about 5 MB of JSON, each with `timeout`.
+    The chunks are not atomic: after a failure the earlier chunks stay added, and posting
+    them again is rejected as duplicates, so retry with the remaining rows only.
+    """
+    if not isinstance(dataset, DatasetName):
+        dataset = DatasetName(dataset)
+
+    session = get_session()
+
+    with geoengine_api_client.ApiClient(session.configuration) as api_client:
+        datasets_api = geoengine_api_client.DatasetsApi(api_client)
+
+        # the server limits a dataset request's JSON to 10 MB by default
+        max_chunk_bytes = 5_000_000
+        chunk: list[geoengine_api_client.AddDatasetMdTile] = []
+        chunk_bytes = 0
+        for tile in tiles:
+            tile_bytes = len(tile.to_json())
+            if chunk and chunk_bytes + tile_bytes > max_chunk_bytes:
+                datasets_api.add_md_dataset_tiles_handler(str(dataset), chunk, _request_timeout=timeout)
+                chunk, chunk_bytes = [], 0
+            chunk.append(tile)
+            chunk_bytes += tile_bytes
+        if chunk or not tiles:  # an empty list is still posted, so the server checks the dataset
+            datasets_api.add_md_dataset_tiles_handler(str(dataset), chunk, _request_timeout=timeout)
+
+
 def add_multiband_gdal_source(
     name: str,
     bands: list[RasterBandDescriptor],
