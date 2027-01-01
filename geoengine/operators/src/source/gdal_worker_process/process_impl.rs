@@ -493,9 +493,13 @@ impl GdalDatasetHolder {
 /// [`read_md_slice`].
 const MD_STRIDED_READ_BYTES: usize = 64 * 1024 * 1024;
 
-/// The most coordinates of one axis that a header read loads, far more than any raster has rows or
-/// columns.
-const MD_MAX_COORDINATES: usize = 10_000_000;
+/// The most coordinates that a header read loads for one axis (not for the area of the raster).
+///
+/// It protects the worker's memory: a file only declares the size of an axis, so a few bytes of a
+/// broken or malicious one can ask for terabytes. Any generous bound works. This one allows 80 MB
+/// of `f64`s per axis and is more than twice what the largest realistic axis needs: a global grid
+/// with pixels of 10 m has about 4 million columns.
+const MAX_MD_COORDINATES_PER_AXIS: usize = 10_000_000;
 
 /// Builds GDAL's per-dimension `[start, count]` vectors from the explicit axis mapping.
 fn md_read_window(
@@ -1383,7 +1387,7 @@ fn md_array_info(
 /// The coordinate variable of `dimension`, by the CF/Zarr convention of an array with the
 /// dimension's name. Only degrees and metres are read, the units a geo transform is stated in;
 /// e.g. the scan angles of a geostationary product are skipped. Fails if the first or last
-/// coordinate is not finite, or if there are more than [`MD_MAX_COORDINATES`].
+/// coordinate is not finite, or if there are more than [`MAX_MD_COORDINATES_PER_AXIS`].
 fn md_axis_coordinates(
     group: &gdal::raster::Group<'_>,
     dimension: &gdal::raster::Dimension<'_>,
@@ -1396,11 +1400,11 @@ fn md_axis_coordinates(
         return Ok(None);
     }
     // the size is only declared: a small file can state one that does not fit into memory
-    if dimension.size() > MD_MAX_COORDINATES {
+    if dimension.size() > MAX_MD_COORDINATES_PER_AXIS {
         return Err(IpcProcessError::TooManyMdCoordinates {
             dimension: dimension.name(),
             size: dimension.size(),
-            limit: MD_MAX_COORDINATES,
+            limit: MAX_MD_COORDINATES_PER_AXIS,
         });
     }
     let Ok(values) = coordinates.read_as::<f64>(vec![0], vec![dimension.size()]) else {
