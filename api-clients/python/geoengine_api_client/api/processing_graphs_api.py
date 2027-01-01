@@ -65,7 +65,7 @@ class ProcessingGraphsApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> TaskResponse:
-        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
 
 
         :param id: Processing graph id (required)
@@ -135,7 +135,7 @@ class ProcessingGraphsApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> ApiResponse[TaskResponse]:
-        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
 
 
         :param id: Processing graph id (required)
@@ -205,7 +205,7 @@ class ProcessingGraphsApi:
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
     ) -> RESTResponseType:
-        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+        """Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
 
 
         :param id: Processing graph id (required)

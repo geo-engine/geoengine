@@ -143,7 +143,7 @@ export class GeoEngineTestInstance {
 
 async function buildBinaries(): Promise<void> {
     if (process.env[SKIP_BUILD_VAR]?.toLowerCase() === 'true') {
-        for (const binary of ['geoengine-server', 'geoengine-cli', 'gdalsource-process']) {
+        for (const binary of ['geoengine-server', 'geoengine-cli', 'gdalsource-process', 'gdalwriter-process']) {
             if (!existsSync(join(BINARY_DIRECTORY, binary))) {
                 throw new Error(`${binary} is missing in ${BINARY_DIRECTORY}, but ${SKIP_BUILD_VAR} skips the build`);
             }

@@ -404,6 +404,23 @@ def add_dataset_tiles(dataset: DatasetName | str,
 
 Add files (tiles) to an existing `MultiBandGdalSource` dataset
 
+#### import\_dataset
+
+```python
+def import_dataset(folder: Path | str,
+                   volume: str,
+                   path_in_volume: str,
+                   timeout: int = 600) -> DatasetName
+```
+
+Import a dataset that was created from a processing graph into a volume. Requires an admin session.
+
+Export: copy the dataset&#x27;s upload folder, which contains its files and a `dataset.json`, to a folder
+inside the volume `volume` of the target Geo Engine, at the relative path `path_in_volume`.
+Import: call this function with that folder. It reads `folder/dataset.json`, creates the dataset on the
+volume and adds its files as tiles. The server checks every file, so `timeout` (per request) is generous.
+If adding the tiles fails, the created dataset is deleted again.
+
 #### add\_md\_dataset\_tiles
 
 ```python

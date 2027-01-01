@@ -396,7 +396,8 @@ OMP_NUM_THREADS = "1"
 [gdal_process_pool.worker.logging]
 # Logging for the GDAL worker processes. Independent from the main `[logging]` section because
 # there are many worker processes and their log volume differs from the main process.
-# Must include `gdalsource_process` (the binary crate) to export worker-level spans.
+# `geoengine=info` exports the `gdal_worker` span of each worker process, `gdalsource_process=debug`
+# (the binary crate) also one span per read.
 log_spec = "gdalsource_process=info,geoengine=info,info"
 log_to_file = false
 filename_prefix = "geo_engine_worker"

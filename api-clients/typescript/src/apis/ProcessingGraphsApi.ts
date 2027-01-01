@@ -231,7 +231,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+     * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
      */
     async datasetFromProcessingGraphHandlerRaw(requestParameters: DatasetFromProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<TaskResponse>> {
         const requestOptions = await this.datasetFromProcessingGraphHandlerRequestOpts(requestParameters);
@@ -241,7 +241,7 @@ export class ProcessingGraphsApi extends runtime.BaseAPI {
     }
 
     /**
-     * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+     * Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
      */
     async datasetFromProcessingGraphHandler(requestParameters: DatasetFromProcessingGraphHandlerRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<TaskResponse> {
         const response = await this.datasetFromProcessingGraphHandlerRaw(requestParameters, initOverrides);

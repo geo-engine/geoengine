@@ -29,7 +29,7 @@ class TestProcessingGraphsApi(unittest.TestCase):
     def test_dataset_from_processing_graph_handler(self) -> None:
         """Test case for dataset_from_processing_graph_handler
 
-        Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. Returns the id of the created task
+        Create a task for creating a new dataset from the result of the processing graph given by its `id` and the dataset parameters in the request body. The dataset consists of whole tiles, so it can cover more than the requested spatial bounds. Returns the id of the created task
         """
         pass
 

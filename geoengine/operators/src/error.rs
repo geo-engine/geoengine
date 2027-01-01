@@ -271,6 +271,18 @@ pub enum Error {
     #[error(internal, "Error when joining task")]
     TokioJoin { source: tokio::task::JoinError },
 
+    #[error(internal, caused_by, "The GDAL writer process failed")]
+    GdalWriterProcess {
+        source: crate::source::gdal_worker_process::process_common::IpcProcessError,
+    },
+
+    #[error(
+        invalid_input,
+        "The requested raster of {width} x {height} pixels is too large to be written, the limit is {} pixels per axis",
+        i32::MAX
+    )]
+    RasterTooLargeToWrite { width: usize, height: usize },
+
     #[error(invalid_input)]
     OgrSourceColumnsSpecMissing,
 
@@ -542,12 +554,6 @@ pub enum Error {
 
     #[error(internal)]
     AtLeastOneStreamRequired,
-
-    #[error(
-        invalid_input,
-        "Operation {operation:?} does not support queries with multiple bands."
-    )]
-    OperationDoesNotSupportMultiBandQueriesYet { operation: &'static str },
 
     #[error(
         invalid_input,
