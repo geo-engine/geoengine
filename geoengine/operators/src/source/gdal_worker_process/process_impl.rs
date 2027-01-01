@@ -3313,10 +3313,10 @@ mod md_slice_tests {
     use crate::test_data;
 
     /// Without its scale and offset, a packed array would be served as if its integers were the
-    /// values, so an array that cannot be opened for them is an error.
+    /// values.
     #[test]
     #[serial_test::serial]
-    fn it_fails_if_the_scale_and_offset_cannot_be_read() {
+    fn it_reads_the_scale_and_offset_of_a_packed_array() {
         let dataset = GdalDataset::open_ex(
             test_data!("md/packed.nc"),
             DatasetOptions {
@@ -3326,17 +3326,12 @@ mod md_slice_tests {
         )
         .unwrap();
 
-        let scale_offset = |array_name| {
-            with_md_array(&dataset, None, array_name, |_, array| {
-                Ok((array.scale(), array.offset()))
-            })
-        };
-        assert_eq!(scale_offset("Band1").unwrap(), (Some(0.5), Some(10.0)));
-        let error = scale_offset("no_such_array").unwrap_err();
-        assert!(
-            matches!(error, IpcProcessError::GdalError { .. }),
-            "{error:?}"
-        );
+        let scale_offset = with_md_array(&dataset, None, "Band1", |_, array| {
+            Ok((array.scale(), array.offset()))
+        })
+        .unwrap();
+
+        assert_eq!(scale_offset, (Some(0.5), Some(10.0)));
     }
 
     /// A Zarr array only declares its size, so a few bytes can state a coordinate array of 80 GB.

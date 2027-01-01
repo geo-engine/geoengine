@@ -56,9 +56,9 @@ pub enum CreateDatasetError {
     },
     #[error(
         invalid_input,
-        "The grid of the MD dataset exceeds the range of finite coordinates"
+        "The grid of the MD dataset is out of range, its indices or coordinates are too large"
     )]
-    MdGridNotFinite,
+    MdGridOutOfRange,
 }
 
 problem_response_error!(CreateDatasetError);
